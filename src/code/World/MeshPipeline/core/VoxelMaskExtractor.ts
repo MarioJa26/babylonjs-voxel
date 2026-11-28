@@ -10,7 +10,6 @@ import {
 	FACE_PZ,
 } from "../../Shape/BlockShapes";
 import { getSourceBlockId } from "../../Texture/BlockMaterial";
-import type { BlockShapeInfo } from "../types/MeshTypes";
 import { computeAO } from "./AOPipeline";
 import {
 	FLAG_GREEDY,
@@ -18,11 +17,8 @@ import {
 	FLAG_SOLID,
 	FLAG_TRANSPARENT,
 	FLAG_WATER_GLASS,
-	getCachedFlagsAndId,
-	getFlagsFromCombined,
-	getIdFromCombined,
-	getShapeInfo,
-	isGlassBlock,
+	CLOSED_FACES_LUT,
+	GLASS_ID_LUT,
 } from "./BlockInfoCache";
 import { quantizeByteForLOD } from "./LightPipeline";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
@@ -47,8 +43,6 @@ const WATER_LEVEL_BITS =
 
 const WATER_PAIR_LEVEL_CLEAR = ~WATER_LEVEL_BITS;
 
-type WritableNumberArray = number[] | Int32Array | Uint16Array | Uint32Array;
-
 export function extractAllSliceMasksX(
 	session: MeshBuildSession,
 	maskBank: Int32Array,
@@ -62,7 +56,7 @@ export function extractAllSliceMasksX(
 	const area = gridSize * gridSize;
 	const bankLength = (gridSize + 1) * area;
 
-	maskBank.fill(0, 0, bankLength);
+	session.prepareMaskBank(maskBank, bankLength);
 
 	const occupancy = session.ensureSliceOccupancy(gridSize + 1);
 	occupancy.fill(0, 0, gridSize + 1);
@@ -98,7 +92,10 @@ export function extractAllSliceMasksX(
 				const neighborIndex = currentIndex - 1;
 				const outputIndex = outputRow + cy;
 
-				if ((opaque[currentIndex] & opaque[neighborIndex]) !== 0) {
+				if (
+					(block[currentIndex] | block[neighborIndex]) === 0 ||
+					(opaque[currentIndex] & opaque[neighborIndex]) !== 0
+				) {
 					continue;
 				}
 
@@ -146,7 +143,10 @@ export function extractAllSliceMasksX(
 				const neighborIndex = currentIndex + step;
 				const outputIndex = (slice + 1) * area + outputCell + cy;
 
-				if ((opaque[currentIndex] & opaque[neighborIndex]) !== 0) {
+				if (
+					(block[currentIndex] | block[neighborIndex]) === 0 ||
+					(opaque[currentIndex] & opaque[neighborIndex]) !== 0
+				) {
 					continue;
 				}
 
@@ -186,7 +186,10 @@ export function extractAllSliceMasksX(
 			const neighborIndex = currentIndex + step;
 			const outputIndex = gridSize * area + outputCell + cy;
 
-			if ((opaque[currentIndex] & opaque[neighborIndex]) !== 0) {
+			if (
+				(block[currentIndex] | block[neighborIndex]) === 0 ||
+				(opaque[currentIndex] & opaque[neighborIndex]) !== 0
+			) {
 				continue;
 			}
 
@@ -232,7 +235,7 @@ export function extractAllSliceMasksY(
 	const area = gridSize * gridSize;
 	const bankLength = (gridSize + 1) * area;
 
-	maskBank.fill(0, 0, bankLength);
+	session.prepareMaskBank(maskBank, bankLength);
 
 	const occupancy = session.ensureSliceOccupancy(gridSize + 1);
 	occupancy.fill(0, 0, gridSize + 1);
@@ -261,7 +264,10 @@ export function extractAllSliceMasksY(
 				const currentIndex = inputBase + vx;
 				const neighborIndex = currentIndex + yStep;
 
-				if ((opaque[currentIndex] & opaque[neighborIndex]) === 0) {
+				if (
+					(block[currentIndex] | block[neighborIndex]) !== 0 &&
+					(opaque[currentIndex] & opaque[neighborIndex]) === 0
+				) {
 					processCell(
 						session,
 						block,
@@ -312,7 +318,10 @@ export function extractAllSliceMasksY(
 			const currentIndex = inputBase + vx;
 			const neighborIndex = currentIndex + yStep;
 
-			if ((opaque[currentIndex] & opaque[neighborIndex]) === 0) {
+			if (
+				(block[currentIndex] | block[neighborIndex]) !== 0 &&
+				(opaque[currentIndex] & opaque[neighborIndex]) === 0
+			) {
 				processCell(
 					session,
 					block,
@@ -358,7 +367,7 @@ export function extractAllSliceMasksZ(
 	const area = gridSize * gridSize;
 	const bankLength = (gridSize + 1) * area;
 
-	maskBank.fill(0, 0, bankLength);
+	session.prepareMaskBank(maskBank, bankLength);
 
 	const occupancy = session.ensureSliceOccupancy(gridSize + 1);
 	occupancy.fill(0, 0, gridSize + 1);
@@ -395,7 +404,10 @@ export function extractAllSliceMasksZ(
 				const neighborIndex = currentIndex - ps2;
 				const outputIndex = outputRow + cx;
 
-				if ((opaque[currentIndex] & opaque[neighborIndex]) !== 0) {
+				if (
+					(block[currentIndex] | block[neighborIndex]) === 0 ||
+					(opaque[currentIndex] & opaque[neighborIndex]) !== 0
+				) {
 					continue;
 				}
 
@@ -447,7 +459,10 @@ export function extractAllSliceMasksZ(
 				const neighborIndex = currentIndex + zStep;
 				const outputIndex = outputSliceBase + cx;
 
-				if ((opaque[currentIndex] & opaque[neighborIndex]) !== 0) {
+				if (
+					(block[currentIndex] | block[neighborIndex]) === 0 ||
+					(opaque[currentIndex] & opaque[neighborIndex]) !== 0
+				) {
 					continue;
 				}
 
@@ -494,7 +509,10 @@ export function extractAllSliceMasksZ(
 			const neighborIndex = currentIndex + zStep;
 			const outputIndex = outputSliceBase + cx;
 
-			if ((opaque[currentIndex] & opaque[neighborIndex]) !== 0) {
+			if (
+				(block[currentIndex] | block[neighborIndex]) === 0 ||
+				(opaque[currentIndex] & opaque[neighborIndex]) !== 0
+			) {
 				continue;
 			}
 
@@ -545,24 +563,14 @@ function processCell(
 	currentFaceBit: number,
 	neighborFaceBit: number,
 	outputIndex: number,
-	mask: WritableNumberArray,
-	lightMask: WritableNumberArray,
+	mask: Int32Array,
+	lightMask: Uint16Array,
 ): void {
 	const currentPacked = block[currentIndex];
 	const neighborPacked = block[neighborIndex];
-
-	if ((currentPacked | neighborPacked) === 0) {
-		return;
-	}
-
-	const currentCombined =
-		currentPacked === 0 ? 0 : getCachedFlagsAndId(currentPacked);
-
-	const neighborCombined =
-		neighborPacked === 0 ? 0 : getCachedFlagsAndId(neighborPacked);
-
-	const currentFlags = getFlagsFromCombined(currentCombined);
-	const neighborFlags = getFlagsFromCombined(neighborCombined);
+	const cellFlags = session.cellFlags;
+	const currentFlags = cellFlags[currentIndex];
+	const neighborFlags = cellFlags[neighborIndex];
 
 	const currentSolid = currentFlags & FLAG_SOLID;
 	const neighborSolid = neighborFlags & FLAG_SOLID;
@@ -618,8 +626,8 @@ function processCell(
 	let sameLiquid = false;
 
 	if (bothWaterGlass) {
-		currentId = getIdFromCombined(currentCombined);
-		neighborId = getIdFromCombined(neighborCombined);
+		currentId = currentPacked & BLOCK_ID_MASK;
+		neighborId = neighborPacked & BLOCK_ID_MASK;
 
 		currentSourceId = getSourceBlockId(currentId);
 		neighborSourceId = getSourceBlockId(neighborId);
@@ -659,28 +667,23 @@ function processCell(
 		neighborTransparent !== 0 &&
 		currentSourceId !== neighborSourceId;
 
-	let currentShape: BlockShapeInfo | null = null;
-	let neighborShape: BlockShapeInfo | null = null;
-
 	if (
 		!preserveInterface &&
 		!bothCubes &&
 		currentSolid !== 0 &&
 		neighborSolid !== 0
 	) {
-		currentShape = getShapeInfo(currentPacked);
-		neighborShape = getShapeInfo(neighborPacked);
-
 		if (
-			(currentShape.closedFaceMask & currentFaceBit) !== 0 &&
-			(neighborShape.closedFaceMask & neighborFaceBit) !== 0
+			(CLOSED_FACES_LUT[currentPacked] & currentFaceBit) !== 0 &&
+			(CLOSED_FACES_LUT[neighborPacked] & neighborFaceBit) !== 0
 		) {
 			return;
 		}
 	}
 
 	if (preserveInterface) {
-		const preferCurrent = isGlassBlock(currentId) || !isGlassBlock(neighborId);
+		const preferCurrent =
+			GLASS_ID_LUT[currentId] !== 0 || GLASS_ID_LUT[neighborId] === 0;
 
 		let packedMask: number;
 		let packedAO: number;
@@ -691,11 +694,9 @@ function processCell(
 				return;
 			}
 
-			currentShape ??= getShapeInfo(currentPacked);
-
 			packedMask =
 				(currentPacked & PACKED_ID_STATE_MASK) |
-				(currentShape.isCube ? 0 : NON_CUBE_MASK);
+				(currentPartial === 0 ? 0 : NON_CUBE_MASK);
 
 			packedAO = disableAO ? 0 : computeAO(session, nx, ny, nz, uAxis, vAxis);
 
@@ -705,11 +706,9 @@ function processCell(
 				return;
 			}
 
-			neighborShape ??= getShapeInfo(neighborPacked);
-
 			packedMask =
 				(neighborPacked & PACKED_ID_STATE_MASK) |
-				(neighborShape.isCube ? 0 : NON_CUBE_MASK) |
+				(neighborPartial === 0 ? 0 : NON_CUBE_MASK) |
 				BACK_FACE_MASK;
 
 			packedAO = disableAO ? 0 : computeAO(session, bx, by, bz, uAxis, vAxis);
@@ -753,13 +752,11 @@ function processCell(
 	let currentClosesFace = 0;
 
 	if (neighborSolid !== 0) {
-		neighborShape ??= getShapeInfo(neighborPacked);
-		neighborClosesFace = neighborShape.closedFaceMask & neighborFaceBit;
+		neighborClosesFace = CLOSED_FACES_LUT[neighborPacked] & neighborFaceBit;
 	}
 
 	if (currentSolid !== 0) {
-		currentShape ??= getShapeInfo(currentPacked);
-		currentClosesFace = currentShape.closedFaceMask & currentFaceBit;
+		currentClosesFace = CLOSED_FACES_LUT[currentPacked] & currentFaceBit;
 	}
 
 	let emitCurrent =
@@ -795,13 +792,9 @@ function processCell(
 	let emittingWaterGlass: boolean;
 
 	if (emitCurrent) {
-		if (!currentShape) {
-			return;
-		}
-
 		packedMask =
 			(currentPacked & PACKED_ID_STATE_MASK) |
-			(currentShape.isCube ? 0 : NON_CUBE_MASK);
+			(currentPartial === 0 ? 0 : NON_CUBE_MASK);
 
 		packedAO = disableAO ? 0 : computeAO(session, nx, ny, nz, uAxis, vAxis);
 
@@ -810,15 +803,15 @@ function processCell(
 		emittingSourceId =
 			currentSourceId !== -1
 				? currentSourceId
-				: getSourceBlockId(getIdFromCombined(currentCombined));
+				: getSourceBlockId(currentPacked & BLOCK_ID_MASK);
 	} else {
-		if (!emitNeighbor || !neighborShape) {
+		if (!emitNeighbor) {
 			return;
 		}
 
 		packedMask =
 			(neighborPacked & PACKED_ID_STATE_MASK) |
-			(neighborShape.isCube ? 0 : NON_CUBE_MASK) |
+			(neighborPartial === 0 ? 0 : NON_CUBE_MASK) |
 			BACK_FACE_MASK;
 
 		packedAO = disableAO ? 0 : computeAO(session, bx, by, bz, uAxis, vAxis);
@@ -828,7 +821,7 @@ function processCell(
 		emittingSourceId =
 			neighborSourceId !== -1
 				? neighborSourceId
-				: getSourceBlockId(getIdFromCombined(neighborCombined));
+				: getSourceBlockId(neighborPacked & BLOCK_ID_MASK);
 	}
 
 	if (emittingWaterGlass && isLiquidSourceId(emittingSourceId)) {
@@ -904,8 +897,8 @@ function processCell(
 }
 
 function writeOutput(
-	mask: WritableNumberArray,
-	lightMask: WritableNumberArray,
+	mask: Int32Array,
+	lightMask: Uint16Array,
 	outputIndex: number,
 	packedMask: number,
 	packedAO: number,

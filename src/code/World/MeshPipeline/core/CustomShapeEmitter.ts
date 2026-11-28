@@ -37,9 +37,9 @@ import {
 	FLAG_WATER_GLASS,
 	getCachedBlockId,
 	getCachedFlags,
-	getMaterialType,
 	getRuntimeShapeBoxes,
 	getShapeInfo,
+	MATERIAL_TYPE_LUT,
 } from "./BlockInfoCache";
 import type { QuadBuffer } from "./QuadBuffer";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
@@ -88,7 +88,7 @@ export function emitCustomShapes(session: MeshBuildSession): void {
 
 	const blocks = session.block;
 	const lights = session.light;
-	const needsCustom = session.needsCustom;
+	const customList = session.customList;
 
 	const isLOD2 = session.lod >= 2;
 
@@ -101,141 +101,124 @@ export function emitCustomShapes(session: MeshBuildSession): void {
 	// forwarded directly without allocating a wrapper closure per build.
 	const fenceGetBlock = session.getBlock;
 
-	for (let y = -1; y <= size; y++) {
-		const paddedY = (y + 1) * ps;
+	for (let listIndex = 0; listIndex < session.needsCustomCount; listIndex++) {
+		const paddedIndex = customList[listIndex];
+		const z = Math.floor(paddedIndex / ps2) - 1;
+		const zBase = (z + 1) * ps2;
+		const remainder = paddedIndex - zBase;
+		const y = Math.floor(remainder / ps) - 1;
+		const x = remainder - (y + 1) * ps - 1;
+		const packed = blocks[paddedIndex];
 
-		for (let z = -1; z <= size; z++) {
-			const rowBase = paddedY + (z + 1) * ps2;
-			let paddedIndex = rowBase;
+		// needsCustom should guarantee a nonzero custom block, but
+		// retain this guard for stale or externally supplied grids.
+		if (packed === 0) continue;
 
-			for (let x = -1; x <= size; x++, paddedIndex++) {
-				if (needsCustom[paddedIndex] === 0) {
-					continue;
-				}
+		const flags = getCachedFlags(packed);
+		const blockId = getCachedBlockId(packed);
+		const sourceBlockId = getSourceBlockId(blockId);
+		const materialType = MATERIAL_TYPE_LUT[blockId] as MaterialType;
+		const baseLight = lights[paddedIndex];
 
-				const packed = blocks[paddedIndex];
+		let out: QuadBuffer;
 
-				// needsCustom should guarantee a nonzero custom block, but
-				// retain this guard for stale or externally supplied grids.
-				if (packed === 0) {
-					continue;
-				}
+		if (materialType === MaterialType.Cutout) {
+			out = cutoutOut;
+		} else if ((flags & FLAG_WATER_GLASS) === 0) {
+			out = opaqueOut;
+		} else {
+			const liquidDef = getLiquidDefinitionBySourceId(sourceBlockId);
 
-				const flags = getCachedFlags(packed);
-				const blockId = getCachedBlockId(packed);
-				const sourceBlockId = getSourceBlockId(blockId);
-				const materialType = getMaterialType(blockId);
-				const baseLight = lights[paddedIndex];
+			if (liquidDef !== null && liquidDef.renderBucket === "water") {
+				out = waterOut;
+			} else {
+				out = cutoutOut;
+			}
+		}
 
-				let out: QuadBuffer;
+		if ((flags & FLAG_CUSTOM_CROSS) !== 0) {
+			emitCrossShapeAtBlock(x, y, z, blockId, baseLight, materialType, out);
+			continue;
+		}
 
-				if (materialType === MaterialType.Cutout) {
-					out = cutoutOut;
-				} else if ((flags & FLAG_WATER_GLASS) === 0) {
-					out = opaqueOut;
-				} else {
-					const liquidDef = getLiquidDefinitionBySourceId(sourceBlockId);
-
-					if (liquidDef !== null && liquidDef.renderBucket === "water") {
-						out = waterOut;
-					} else {
-						out = cutoutOut;
-					}
-				}
-
-				if ((flags & FLAG_CUSTOM_CROSS) !== 0) {
-					emitCrossShapeAtBlock(x, y, z, blockId, baseLight, materialType, out);
-					continue;
-				}
-
-				if ((flags & FLAG_CUSTOM_CROSS_DIAGONAL) !== 0) {
-					if (isLOD2) {
-						emitLOD2CrossBillboard(
-							x,
-							y,
-							z,
-							blockId,
-							baseLight,
-							materialType,
-							out,
-						);
-					} else {
-						emitCrossDiagonalAtBlock(
-							x,
-							y,
-							z,
-							blockId,
-							baseLight,
-							materialType,
-							out,
-						);
-					}
-
-					continue;
-				}
-
-				const currentShape = getShapeInfo(packed);
-
-				if ((flags & FLAG_CUSTOM_FENCE) !== 0) {
-					const neighborMask = computeFenceNeighborMask(x, y, z, fenceGetBlock);
-
-					const boxes = getFenceDynamicShape(neighborMask).boxes;
-
-					emitShapeBoxes(
-						session,
-						x,
-						y,
-						z,
-						blockId,
-						sourceBlockId,
-						packed,
-						currentShape,
-						materialType,
-						baseLight,
-						boxes,
-						size,
-						out,
-					);
-
-					continue;
-				}
-
-				const boxes = getRuntimeShapeBoxes(packed);
-
-				if (boxes.length === 0) {
-					continue;
-				}
-
-				emitShapeBoxes(
-					session,
+		if ((flags & FLAG_CUSTOM_CROSS_DIAGONAL) !== 0) {
+			if (isLOD2) {
+				emitLOD2CrossBillboard(x, y, z, blockId, baseLight, materialType, out);
+			} else {
+				emitCrossDiagonalAtBlock(
 					x,
 					y,
 					z,
 					blockId,
-					sourceBlockId,
-					packed,
-					currentShape,
-					materialType,
 					baseLight,
-					boxes,
-					size,
+					materialType,
 					out,
 				);
-
-				// A cauldron holding liquid gets a flat surface quad inside
-				// its opening (same idea as the top face of a liquid column).
-				if (blockId === BlockType.Cauldron) {
-					emitCauldronLiquidSurface(
-						x,
-						y,
-						z,
-						packed,
-						baseLight,
-						waterOut,
-						cutoutOut,
-					);
-				}
 			}
+
+			continue;
+		}
+
+		const currentShape = getShapeInfo(packed);
+
+		if ((flags & FLAG_CUSTOM_FENCE) !== 0) {
+			const neighborMask = computeFenceNeighborMask(x, y, z, fenceGetBlock);
+
+			const boxes = getFenceDynamicShape(neighborMask).boxes;
+
+			emitShapeBoxes(
+				session,
+				x,
+				y,
+				z,
+				blockId,
+				sourceBlockId,
+				packed,
+				currentShape,
+				materialType,
+				baseLight,
+				boxes,
+				size,
+				out,
+			);
+
+			continue;
+		}
+
+		const boxes = getRuntimeShapeBoxes(packed);
+
+		if (boxes.length === 0) {
+			continue;
+		}
+
+		emitShapeBoxes(
+			session,
+			x,
+			y,
+			z,
+			blockId,
+			sourceBlockId,
+			packed,
+			currentShape,
+			materialType,
+			baseLight,
+			boxes,
+			size,
+			out,
+		);
+
+		// A cauldron holding liquid gets a flat surface quad inside
+		// its opening (same idea as the top face of a liquid column).
+		if (blockId === BlockType.Cauldron) {
+			emitCauldronLiquidSurface(
+				x,
+				y,
+				z,
+				packed,
+				baseLight,
+				waterOut,
+				cutoutOut,
+			);
 		}
 	}
 }
@@ -694,7 +677,9 @@ function emitBoxFace(
 		if (neighborPacked !== 0) {
 			const neighborBlockId = unpackBlockId(neighborPacked);
 			const neighborShape = getShapeInfo(neighborPacked);
-			const neighborMaterialType = getMaterialType(neighborBlockId);
+			const neighborMaterialType = MATERIAL_TYPE_LUT[
+				neighborBlockId
+			] as MaterialType;
 
 			const oppositeFaceBit = getFaceBit(axis, back ^ 1);
 

@@ -47,6 +47,10 @@ export type PaddedGrids = {
 	light: Uint8Array<ArrayBuffer>;
 	opaque: Uint8Array<ArrayBuffer>;
 	needsCustom: Uint8Array<ArrayBuffer>;
+	cellFlags: Uint8Array<ArrayBuffer>;
+	aoOcc: Uint8Array<ArrayBuffer>;
+	customList: Int32Array<ArrayBuffer>;
+	customCount: number;
 	/**
 	 * Per-chunk border-top cache for LOD skirts (4 sides × size columns:
 	 * slot 0=-X indexed by z, 1=+X by z, 2=-Z by x, 3=+Z by x).
@@ -191,6 +195,9 @@ export class MeshBuildSession implements MeshContext {
 	public light = new Uint8Array(0);
 	public opaque = new Uint8Array(0);
 	public needsCustom = new Uint8Array(0);
+	public cellFlags = new Uint8Array(0);
+	public aoOcc = new Uint8Array(0);
+	public customList = new Int32Array(0);
 	public ps = 0;
 	public ps2 = 0;
 	public axisOffsets = new Int32Array(3);
@@ -201,6 +208,9 @@ export class MeshBuildSession implements MeshContext {
 	private ownedLight = new Uint8Array(0);
 	private ownedOpaque = new Uint8Array(0);
 	private ownedNeedsCustom = new Uint8Array(0);
+	private ownedCellFlags = new Uint8Array(0);
+	private ownedAoOcc = new Uint8Array(0);
+	private ownedCustomList = new Int32Array(0);
 
 	// --- quad output buffers ---
 	public quadOpaque = new QuadBuffer();
@@ -223,12 +233,24 @@ export class MeshBuildSession implements MeshContext {
 	// the next axis only starts after the current axis' merge completed.
 	public maskBank = new Int32Array(0);
 	public lightBank = new Uint16Array(0);
+	public maskBankClean = true;
 
 	public ensureMaskBank(minLength: number): Int32Array {
 		if (this.maskBank.length < minLength) {
 			this.maskBank = new Int32Array(minLength);
+			this.maskBankClean = true;
 		}
 		return this.maskBank;
+	}
+
+	/** Prepare a bank for an extraction pass, clearing only after an aborted pass. */
+	public prepareMaskBank(maskBank: Int32Array, length: number): void {
+		if (!this.maskBankClean) maskBank.fill(0, 0, length);
+		this.maskBankClean = false;
+	}
+
+	public markMaskBankClean(): void {
+		this.maskBankClean = true;
 	}
 
 	public ensureLightBank(minLength: number): Uint16Array {
@@ -341,18 +363,29 @@ export class MeshBuildSession implements MeshContext {
 				grids.block.length < psVol ||
 				grids.light.length < psVol ||
 				grids.opaque.length < psVol ||
-				grids.needsCustom.length < psVol
+				grids.needsCustom.length < psVol ||
+				grids.cellFlags.length < psVol ||
+				grids.aoOcc.length < psVol ||
+				grids.customList.length < psVol
 			) {
 				grids.block = new Uint16Array(psVol);
 				grids.light = new Uint8Array(psVol);
 				grids.opaque = new Uint8Array(psVol);
 				grids.needsCustom = new Uint8Array(psVol);
+				grids.cellFlags = new Uint8Array(psVol);
+				grids.aoOcc = new Uint8Array(psVol);
+				grids.customList = new Int32Array(psVol);
+				grids.customCount = 0;
 			}
 
 			this.block = grids.block;
 			this.light = grids.light;
 			this.opaque = grids.opaque;
 			this.needsCustom = grids.needsCustom;
+			this.cellFlags = grids.cellFlags;
+			this.aoOcc = grids.aoOcc;
+			this.customList = grids.customList;
+			this.needsCustomCount = skipBlockFill ? grids.customCount : 0;
 		} else {
 			this.ensureOwnedPaddedCapacity(psVol);
 
@@ -360,6 +393,10 @@ export class MeshBuildSession implements MeshContext {
 			this.light = this.ownedLight;
 			this.opaque = this.ownedOpaque;
 			this.needsCustom = this.ownedNeedsCustom;
+			this.cellFlags = this.ownedCellFlags;
+			this.aoOcc = this.ownedAoOcc;
+			this.customList = this.ownedCustomList;
+			if (skipBlockFill) this.needsCustomCount = 0;
 		}
 
 		const padded = this.block;
@@ -646,6 +683,9 @@ export class MeshBuildSession implements MeshContext {
 		this.ownedLight = new Uint8Array(psVol);
 		this.ownedOpaque = new Uint8Array(psVol);
 		this.ownedNeedsCustom = new Uint8Array(psVol);
+		this.ownedCellFlags = new Uint8Array(psVol);
+		this.ownedAoOcc = new Uint8Array(psVol);
+		this.ownedCustomList = new Int32Array(psVol);
 	}
 
 	// ── Persistent packed-block classification cache ────────────────────────
@@ -664,6 +704,7 @@ export class MeshBuildSession implements MeshContext {
 	// If block definitions can ever be reloaded at runtime, an explicit
 	// blockClassification.fill(0) must be added at that point.
 	private readonly blockClassification = new Uint8Array(0x1_0000);
+	private readonly blockFlagsByPacked = new Uint8Array(0x1_0000);
 
 	/**
 	 * Return classification bits:
@@ -682,7 +723,9 @@ export class MeshBuildSession implements MeshContext {
 			return cached - 1;
 		}
 
-		const flags = getCachedFlagsAndId(blockId) & 0xffff;
+		const combined = getCachedFlagsAndId(packed);
+		const flags = combined & 0xff;
+		this.blockFlagsByPacked[packed] = flags;
 
 		let classification = 0;
 
@@ -719,181 +762,38 @@ export class MeshBuildSession implements MeshContext {
 		const blocks = this.block;
 		const opaque = this.opaque;
 		const custom = this.needsCustom;
+		const cellFlags = this.cellFlags;
+		const aoOcc = this.aoOcc;
+		const customList = this.customList;
 		const cache = this.blockClassification;
+		const flagsByPacked = this.blockFlagsByPacked;
 
 		let customCount = 0;
-		let index = 0;
+		for (let index = 0; index < psVol; index++) {
+			const packed = blocks[index];
+			let encoded = cache[packed];
 
-		if (computeCustom) {
-			const bulkEnd = psVol & ~3;
-
-			for (; index < bulkEnd; index += 4) {
-				let blockId = blocks[index];
-				let encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				let classification = encoded - 1;
-				opaque[index] = classification & 1;
-
-				let customBit = classification >>> 1;
-				custom[index] = customBit;
-				customCount += customBit;
-
-				blockId = blocks[index + 1];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				classification = encoded - 1;
-				opaque[index + 1] = classification & 1;
-
-				customBit = classification >>> 1;
-				custom[index + 1] = customBit;
-				customCount += customBit;
-
-				blockId = blocks[index + 2];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				classification = encoded - 1;
-				opaque[index + 2] = classification & 1;
-
-				customBit = classification >>> 1;
-				custom[index + 2] = customBit;
-				customCount += customBit;
-
-				blockId = blocks[index + 3];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				classification = encoded - 1;
-				opaque[index + 3] = classification & 1;
-
-				customBit = classification >>> 1;
-				custom[index + 3] = customBit;
-				customCount += customBit;
+			if (encoded === 0) {
+				encoded = this.classifyPackedBlock(packed) + 1;
 			}
 
-			for (; index < psVol; index++) {
-				const blockId = blocks[index];
-				let encoded = cache[blockId];
+			const classification = encoded - 1;
+			const flags = flagsByPacked[packed];
+			const customBit = computeCustom ? classification >>> 1 : 0;
 
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
+			opaque[index] = classification & 1;
+			custom[index] = customBit;
+			cellFlags[index] = flags;
+			aoOcc[index] =
+				(flags & FLAG_SOLID) !== 0 && (flags & FLAG_PARTIAL) === 0 ? 1 : 0;
 
-				const classification = encoded - 1;
-				const customBit = classification >>> 1;
-
-				opaque[index] = classification & 1;
-				custom[index] = customBit;
-				customCount += customBit;
-			}
-		} else {
-			const bulkEnd = psVol & ~7;
-
-			/*
-			 * Reduced LOD does not consume needsCustom. Use a wider unrolled loop
-			 * because only one output byte is written per cell.
-			 */
-			for (; index < bulkEnd; index += 8) {
-				let blockId = blocks[index];
-				let encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index] = (encoded - 1) & 1;
-
-				blockId = blocks[index + 1];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index + 1] = (encoded - 1) & 1;
-
-				blockId = blocks[index + 2];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index + 2] = (encoded - 1) & 1;
-
-				blockId = blocks[index + 3];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index + 3] = (encoded - 1) & 1;
-
-				blockId = blocks[index + 4];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index + 4] = (encoded - 1) & 1;
-
-				blockId = blocks[index + 5];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index + 5] = (encoded - 1) & 1;
-
-				blockId = blocks[index + 6];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index + 6] = (encoded - 1) & 1;
-
-				blockId = blocks[index + 7];
-				encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index + 7] = (encoded - 1) & 1;
-			}
-
-			for (; index < psVol; index++) {
-				const blockId = blocks[index];
-				let encoded = cache[blockId];
-
-				if (encoded === 0) {
-					encoded = this.classifyPackedBlock(blockId) + 1;
-				}
-
-				opaque[index] = (encoded - 1) & 1;
-			}
+			if (customBit !== 0) customList[customCount++] = index;
 		}
 
 		this.needsCustomCount = customCount;
+		if (this.activeGrids !== undefined) {
+			this.activeGrids.customCount = customCount;
+		}
 	}
 }
 

@@ -4,24 +4,17 @@ import type { GreedyFaceDescriptor } from "../types/MeshTypes";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
 
 /**
- * Writable numeric arrays accepted by the greedy pipeline.
+ * The greedy pipeline's scratch storage is always typed-array backed.
  *
  * - mask uses Int32 because idState may carry high-bit markers
  *   such as BACK_FACE_MASK / NON_CUBE_MASK.
- * - light uses Uint16 because packed light stores:
- *     low 8 bits  = AO
- *     high 8 bits = packed light
+ * - light uses Uint16 because packed light stores low 8 bits = AO and high
+ *   8 bits = packed light.
  */
-export type WritableNumberArray =
-	| number[]
-	| Int32Array
-	| Uint16Array
-	| Uint32Array;
-
 export type MaskExtractor = (
 	slice: number,
-	mask: WritableNumberArray,
-	light: WritableNumberArray,
+	mask: Int32Array,
+	light: Uint16Array,
 ) => void;
 
 export type FaceEmitterCallback = (desc: GreedyFaceDescriptor) => void;
@@ -50,8 +43,8 @@ export function greedyMesh(
 		throw new Error("greedyMesh requires extractMask or mask banks");
 	}
 
-	let mask: WritableNumberArray;
-	let lights: WritableNumberArray;
+	let mask: Int32Array;
+	let lights: Uint16Array;
 
 	if (banked) {
 		mask = maskBank;
@@ -194,4 +187,6 @@ export function greedyMesh(
 			}
 		}
 	}
+
+	if (banked) session.markMaskBankClean();
 }

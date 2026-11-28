@@ -714,8 +714,14 @@ export class LevelDbChunkStore implements ChunkStorage {
 		const db = this.db;
 		if (!db) return false;
 
-		const value = await db.get(key ?? chunkKey(cx, cy, cz));
-		return value != null && !pendingDeletes.has(nk);
+		/*
+		 * Existence check only. db.get() would read the value and, in the
+		 * browser, inflate the whole blob just to test for presence.
+		 * _hasMany uses getKey (IndexedDB) / raw getMany (Node): no decode.
+		 */
+		const k = key ?? chunkKey(cx, cy, cz);
+		const found = await this._hasMany([k]);
+		return found.has(k) && !pendingDeletes.has(nk);
 	}
 
 	async hasChunks(coords: readonly ChunkCoord[]): Promise<Set<string>> {
@@ -1329,11 +1335,7 @@ export class LevelDbChunkStore implements ChunkStorage {
 			return;
 		}
 
-		await this.publishCommittedOperations(
-			preparedJobs,
-			preparedOps,
-			preparedCount,
-		);
+		this.publishCommittedOperations(preparedJobs, preparedOps, preparedCount);
 
 		this.clearPreparedScratch(preparedCount);
 		this.skipCancelledEntries();
@@ -1440,11 +1442,11 @@ export class LevelDbChunkStore implements ChunkStorage {
 		);
 	}
 
-	private async publishCommittedOperations(
+	private publishCommittedOperations(
 		preparedJobs: readonly WriteJob[],
 		preparedOps: readonly WriteOperation[],
 		preparedCount: number,
-	): Promise<void> {
+	): void {
 		const pendingDeletes = this.pendingDeletes;
 		const cache = this.cache;
 		const touched = this.touched;

@@ -757,6 +757,10 @@ function getOrCreateRelightEntry(
 			light: new Uint8Array(0),
 			opaque: new Uint8Array(0),
 			needsCustom: new Uint8Array(0),
+			cellFlags: new Uint8Array(0),
+			aoOcc: new Uint8Array(0),
+			customList: new Int32Array(0),
+			customCount: 0,
 		},
 		neighbors,
 	};

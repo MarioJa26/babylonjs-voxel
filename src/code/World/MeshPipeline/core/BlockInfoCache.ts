@@ -68,7 +68,7 @@ export const FLAG_CUSTOM_CROSS_DIAGONAL = 1 << 6;
 export const FLAG_CUSTOM_FENCE = 1 << 7;
 
 // ---------------------------------------------------------------------------
-// Cache entry layout (Uint32 per packed value):
+// Cache entry layout (Int32 per packed value):
 //   bit 31     = ready
 //   bit 30     = isCube
 //   bits 16-25 = block id (BLOCK_ID_BITS = 10)
@@ -84,7 +84,10 @@ const FIC_ID_SHIFT = 16;
 const FIC_ID_MASK = 0x3ff << FIC_ID_SHIFT;
 const FIC_FLAGS_MASK = 0xffff;
 
-const ENTRIES = new Uint32Array(DENSE_CACHE_SIZE);
+// The ready bit is the sign bit. Keeping entries signed lets the dense hot
+// path test readiness with one numeric comparison instead of carrying every
+// ready value as an unsigned 32-bit number/double.
+const ENTRIES = new Int32Array(DENSE_CACHE_SIZE);
 const SHAPES: (BlockShapeInfo | undefined)[] = new Array(DENSE_CACHE_SIZE).fill(
 	undefined,
 );
@@ -197,7 +200,9 @@ export function getBlockTint(blockId: number): number {
 }
 
 const MATERIAL_TYPE_LUT_SIZE = 2048;
-const MATERIAL_TYPE_LUT: Uint8Array = new Uint8Array(MATERIAL_TYPE_LUT_SIZE);
+export const MATERIAL_TYPE_LUT: Uint8Array = new Uint8Array(
+	MATERIAL_TYPE_LUT_SIZE,
+);
 // Every liquid renders through the transparent (water/cutout) pipeline.
 for (const id of [WATER_BLOCK_ID, LAVA_BLOCK_ID, OIL_BLOCK_ID, 60, 61]) {
 	MATERIAL_TYPE_LUT[id] = MaterialType.WaterOrGlass;
@@ -659,16 +664,16 @@ function buildEntry(packed: number): number {
 
 	if (canUseDenseCache(packed)) {
 		CLOSED_FACES_LUT[packed] = shapeInfo.closedFaceMask;
-		ENTRIES[packed] = entry >>> 0;
+		ENTRIES[packed] = entry | 0;
 		SHAPES[packed] = shapeInfo;
 		BOXES[packed] = boxes;
 	} else {
-		ENTRIES_OVERFLOW.set(packed, entry >>> 0);
+		ENTRIES_OVERFLOW.set(packed, entry | 0);
 		SHAPES_OVERFLOW.set(packed, shapeInfo);
 		BOXES_OVERFLOW.set(packed, boxes);
 	}
 
-	return entry >>> 0;
+	return entry | 0;
 }
 
 /**
@@ -681,7 +686,7 @@ function getEntry(packed: number): number {
 
 	if (canUseDenseCache(packed)) {
 		const e = ENTRIES[packed];
-		if (e & FIC_READY) return e;
+		if (e < 0) return e;
 		return buildEntry(packed);
 	}
 

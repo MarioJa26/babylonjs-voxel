@@ -257,6 +257,12 @@ export function isLiquidBlockId(blockId: number): boolean {
 	);
 }
 
+/** Direct block-id lookup for mesh/emitter hot paths (all packed ids are < 1024). */
+export const LIQUID_BLOCK_LUT = new Uint8Array(2048);
+for (let id = 0; id < LIQUID_BLOCK_LUT.length; id++) {
+	LIQUID_BLOCK_LUT[id] = isLiquidBlockId(id) ? 1 : 0;
+}
+
 /** Liquid definition for a source block ID, or null. */
 export function getLiquidDefinitionBySourceId(
 	sourceId: number,

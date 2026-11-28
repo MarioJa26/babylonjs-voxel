@@ -1,9 +1,6 @@
 // MeshPipeline/core/AOPipeline.ts
 
-import {
-	BLOCK_ID_BITS,
-	BLOCK_ID_MASK,
-} from "../../Chunk/DataStructures/BlockEncoding";
+import { BLOCK_ID_BITS } from "../../Chunk/DataStructures/BlockEncoding";
 import {
 	FLAG_PARTIAL,
 	FLAG_SOLID,
@@ -16,26 +13,19 @@ import type { MeshBuildSession } from "./WorkerMeshHelpers";
  *   1 = solid, non-partial block
  *   0 = transparent or partial block
  *
- * Initialized lazily to preserve the original initialization behavior.
+ * Built eagerly so computeAO only performs byte loads in the hot path.
  */
-let AO_OPAQUE_LUT: Uint8Array | null = null;
-
-function getAOOpaqueLut(): Uint8Array {
-	const cached = AO_OPAQUE_LUT;
-	if (cached !== null) return cached;
-
+export const AO_OPAQUE_LUT: Uint8Array = (() => {
 	const lut = new Uint8Array(1 << BLOCK_ID_BITS);
 
 	for (let id = 0; id < lut.length; id++) {
 		const flags = getCachedFlagsAndId(id);
-
 		lut[id] =
 			(flags & FLAG_SOLID) !== 0 && (flags & FLAG_PARTIAL) === 0 ? 1 : 0;
 	}
 
-	AO_OPAQUE_LUT = lut;
 	return lut;
-}
+})();
 
 /**
  * Four 2-bit AO corner values packed into one byte.
@@ -88,8 +78,7 @@ export function computeAO(
 	uAxis: number,
 	vAxis: number,
 ): number {
-	const blockArr = session.block;
-	const aoOpaque = getAOOpaqueLut();
+	const aoOcc = session.aoOcc;
 	const axisOffsets = session.axisOffsets;
 
 	const uOff = axisOffsets[uAxis];
@@ -104,21 +93,21 @@ export function computeAO(
 
 	let occupancyMask = 0;
 
-	occupancyMask |= aoOpaque[blockArr[minusUIdx] & BLOCK_ID_MASK];
+	occupancyMask |= aoOcc[minusUIdx];
 
-	occupancyMask |= aoOpaque[blockArr[plusUIdx] & BLOCK_ID_MASK] << 1;
+	occupancyMask |= aoOcc[plusUIdx] << 1;
 
-	occupancyMask |= aoOpaque[blockArr[baseIdx - vOff] & BLOCK_ID_MASK] << 2;
+	occupancyMask |= aoOcc[baseIdx - vOff] << 2;
 
-	occupancyMask |= aoOpaque[blockArr[baseIdx + vOff] & BLOCK_ID_MASK] << 3;
+	occupancyMask |= aoOcc[baseIdx + vOff] << 3;
 
-	occupancyMask |= aoOpaque[blockArr[minusUIdx - vOff] & BLOCK_ID_MASK] << 4;
+	occupancyMask |= aoOcc[minusUIdx - vOff] << 4;
 
-	occupancyMask |= aoOpaque[blockArr[plusUIdx - vOff] & BLOCK_ID_MASK] << 5;
+	occupancyMask |= aoOcc[plusUIdx - vOff] << 5;
 
-	occupancyMask |= aoOpaque[blockArr[plusUIdx + vOff] & BLOCK_ID_MASK] << 6;
+	occupancyMask |= aoOcc[plusUIdx + vOff] << 6;
 
-	occupancyMask |= aoOpaque[blockArr[minusUIdx + vOff] & BLOCK_ID_MASK] << 7;
+	occupancyMask |= aoOcc[minusUIdx + vOff] << 7;
 
 	return AO_LUT[occupancyMask];
 }

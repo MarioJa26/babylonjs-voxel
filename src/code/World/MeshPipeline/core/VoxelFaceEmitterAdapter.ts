@@ -3,7 +3,7 @@
 import { unpackBlockId } from "../../Chunk/DataStructures/BlockEncoding";
 import {
 	getLiquidDefinitionByBlockId,
-	isLiquidBlockId,
+	LIQUID_BLOCK_LUT,
 } from "../../Liquid/LiquidRegistry";
 import {
 	FACE_NX,
@@ -15,7 +15,7 @@ import {
 } from "../../Shape/BlockShapes";
 import { type FaceName, getFaceName } from "../../Texture/FaceName";
 import { type GreedyFaceDescriptor, MaterialType } from "../types/MeshTypes";
-import { getMaterialType, getRuntimeShapeBoxes } from "./BlockInfoCache";
+import { MATERIAL_TYPE_LUT, getRuntimeShapeBoxes } from "./BlockInfoCache";
 import type { QuadBuffer } from "./QuadBuffer";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
 
@@ -76,7 +76,7 @@ function needsRawDim(blockId: number, width: number, height: number): boolean {
 		return true;
 	}
 
-	return !isLiquidBlockId(blockId);
+	return LIQUID_BLOCK_LUT[blockId] === 0;
 }
 
 type SplitTransparentSession = MeshBuildSession & {
@@ -115,7 +115,7 @@ export class VoxelFaceEmitterAdapter {
 		}
 
 		const blockId = unpackBlockId(packedBlock);
-		const materialType = getMaterialType(blockId);
+		const materialType = MATERIAL_TYPE_LUT[blockId] as MaterialType;
 		const isTransparent = materialType === MaterialType.WaterOrGlass;
 
 		// Liquids flow and sink by level, so they reuse the water face path

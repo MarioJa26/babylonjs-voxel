@@ -69,12 +69,16 @@ const _scratch: [number, number, number] = [0, 0, 0];
 export function unpackChunkKeyFast(
 	key: number,
 ): readonly [number, number, number] {
-	const cz = (key % RANGE_XZ) - BIAS_XZ;
-	const rest = Math.floor(key / RANGE_XZ);
-	const cy = (rest % RANGE_Y) - BIAS_Y;
-	const cx = Math.floor(rest / RANGE_Y) - BIAS_XZ;
-	_scratch[0] = cx;
-	_scratch[1] = cy;
-	_scratch[2] = cz;
+	// Layout (see packChunkKeyFast): cx:21 | cy:11 | cz:21 = 53 bits, so the low
+	// 32 bits hold cy and cz exactly and the high 21 bits hold cx. Int32 bit ops
+	// replace two float modulos, two floors and three divisions.
+	// Split with float math first: `key >>> 0` on a >2^32 double hits V8's slow
+	// truncation path (measured slower than the original). `| 0` on the already
+	// reduced remainder is a plain uint32->int32 reinterpret.
+	const hi = Math.floor(key / 4294967296);
+	const lo = (key - hi * 4294967296) | 0;
+	_scratch[0] = hi - BIAS_XZ;
+	_scratch[1] = (lo >>> 21) - BIAS_Y;
+	_scratch[2] = (lo & (RANGE_XZ - 1)) - BIAS_XZ;
 	return _scratch;
 }
