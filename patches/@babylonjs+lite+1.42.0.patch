@@ -1,0 +1,264 @@
+diff --git a/node_modules/@babylonjs/lite/index.d.ts b/node_modules/@babylonjs/lite/index.d.ts
+index 06785f1..e4a941f 100644
+--- a/node_modules/@babylonjs/lite/index.d.ts
++++ b/node_modules/@babylonjs/lite/index.d.ts
+@@ -16089,6 +16089,16 @@ declare const storageBufferBrand: unique symbol;
+  *  Writable/vertex/index/indirect allocations keep no CPU mirror and require recreation after device loss. */
+ export declare interface StorageBufferOptions {
+     readonly label?: string;
++    /**
++     * CPU recovery-data policy for read-only STORAGE-only buffers.
++     *
++     * `"copy"` stores a private copy of the uploaded bytes.
++     * `"source"` aliases the supplied array's backing memory. The caller must
++     * keep that memory alive and treat it as the authoritative recovery copy.
++     *
++     * Ignored for writable, vertex, index, and indirect allocations.
++     */
++    readonly cpuShadow?: "copy" | "source";
+     /** Bind as `var<storage, read_write>` so shaders — including compute — can write it.
+      *
+      *  A writable allocation keeps NO CPU shadow copy: its contents are produced on the
+diff --git a/node_modules/@babylonjs/lite/lib/material/shader/shader-thin-instance.js b/node_modules/@babylonjs/lite/lib/material/shader/shader-thin-instance.js
+index de5e51b..1acb848 100644
+--- a/node_modules/@babylonjs/lite/lib/material/shader/shader-thin-instance.js
++++ b/node_modules/@babylonjs/lite/lib/material/shader/shader-thin-instance.js
+@@ -1,37 +1,86 @@
+ import { syncThinInstanceBuffers, syncThinInstanceForDraw } from "../../mesh/thin-instance-gpu.js";
+ import { _rightHanded } from "#coordinate-system";
+ // src/material/shader/shader-thin-instance.ts
+-/** Append matching GPU layouts and WGSL inputs from the same matrix-row locations. */
+-function appendInstanceInputs(layouts, baseLocation, hasColor) {
+-	const attributes = [];
+-	let source = ``;
+-	for (let row = 0; row < 4; row++) {
+-		const shaderLocation = baseLocation + row;
+-		attributes.push({
+-			shaderLocation,
+-			offset: row * 16,
+-			format: "float32x4"
+-		});
+-		source = `${source}@location(${shaderLocation})world${row}:vec4<f32>,`;
++/*
++ * Cache immutable input descriptions and WGSL fragments across materials,
++ * meshes, and scenes. The numeric key avoids allocating a key string.
++ */
++const instanceInputCache = new Map();
++const variantKeyCache = new Map();
++
++function getInstanceInputs(baseLocation, hasColor, compact, compactConstant) {
++	const mode = (compact ? 1 : 0) | (compactConstant ? 2 : 0) | (hasColor ? 4 : 0);
++	const key = baseLocation * 8 + mode;
++	let cached = instanceInputCache.get(key);
++	if (cached) return cached;
++
++	const attributeCount = compact ? 1 : 4;
++	const attributes = new Array(attributeCount);
++	let source;
++
++	if (compact) {
++		attributes[0] = { shaderLocation: baseLocation, offset: 0, format: "float32x4" };
++		source = `@location(${baseLocation})instData:vec4<f32>,`;
+ 	}
+-	layouts.push({
+-		arrayStride: 64,
+-		stepMode: "instance",
++	else {
++		const l1 = baseLocation + 1;
++		const l2 = baseLocation + 2;
++		const l3 = baseLocation + 3;
++		attributes[0] = { shaderLocation: baseLocation, offset: 0, format: "float32x4" };
++		attributes[1] = { shaderLocation: l1, offset: 16, format: "float32x4" };
++		attributes[2] = { shaderLocation: l2, offset: 32, format: "float32x4" };
++		attributes[3] = { shaderLocation: l3, offset: 48, format: "float32x4" };
++		source = `@location(${baseLocation})world0:vec4<f32>,@location(${l1})world1:vec4<f32>,@location(${l2})world2:vec4<f32>,@location(${l3})world3:vec4<f32>,`;
++	}
++
++	const cachedLayouts = [{
++		arrayStride: compact ? 16 : 64,
++		stepMode: compactConstant ? "vertex" : "instance",
+ 		attributes
+-	});
++	}];
++
+ 	if (hasColor) {
+-		layouts.push({
++		const colorLocation = baseLocation + attributeCount;
++		cachedLayouts.push({
+ 			arrayStride: 16,
+ 			stepMode: "instance",
+ 			attributes: [{
+-				shaderLocation: baseLocation + 4,
++				shaderLocation: colorLocation,
+ 				offset: 0,
+ 				format: "float32x4"
+ 			}]
+ 		});
+-		source = `${source}@location(${baseLocation + 4})instanceColor:vec4<f32>,`;
++		source += `@location(${colorLocation})instanceColor:vec4<f32>,`;
++	}
++
++	cached = { layouts: cachedLayouts, source };
++	instanceInputCache.set(key, cached);
++	return cached;
++}
++
++/** Append matching GPU layouts and WGSL inputs from the same matrix-row locations. */
++function appendInstanceInputs(layouts, baseLocation, hasColor, compact, compactConstant) {
++	const cached = getInstanceInputs(baseLocation, hasColor, compact, compactConstant);
++	const cachedLayouts = cached.layouts;
++	for (let index = 0; index < cachedLayouts.length; index++) {
++		layouts.push(cachedLayouts[index]);
++	}
++	return cached.source;
++}
++
++function getVariantKey(layoutKey, hasColor, compact, compactConstant) {
++	const mode = (hasColor ? 1 : 0) | (compact ? 2 : 0) | (compactConstant ? 4 : 0);
++	let byMode = variantKeyCache.get(layoutKey);
++	if (!byMode) {
++		byMode = new Array(8);
++		variantKeyCache.set(layoutKey, byMode);
++	}
++	let key = byMode[mode];
++	if (key === void 0) {
++		key = `${mode}:${layoutKey}`;
++		byMode[mode] = key;
+ 	}
+-	return source;
++	return key;
+ }
+ /** Group entry point used whenever a ShaderMaterial scene has at least one
+ *  thin-instanced mesh. Plain meshes flow through the passed-in `buildPlain`.
+@@ -43,10 +92,15 @@ function buildShaderRenderablesWithInstancing(scene, meshes, buildPlain, createP
+ 		const mesh = packet.mesh;
+ 		const ti = mesh.thinInstances;
+ 		const hasColor = !!ti.colors && material._tic != 0;
++		const compact = ti.compact === true;
++		const compactConstant = compact && ti.compactConstant === true;
+ 		const baseLocation = material.attributes.length;
+-		const variantKey = _rightHanded && (mesh._primitiveFeatures ?? 0) & 2048 ? `${+hasColor}${vertexLayout?._key ?? mesh._gpu._vbKey ?? ""}|ccw` : `${+hasColor}${vertexLayout?._key ?? mesh._gpu._vbKey ?? ""}`;
+-		const vertexBuffers = [...vertexLayout?._vbs ?? bindings.vertexBuffers];
+-		const instanceAttrs = appendInstanceInputs(vertexBuffers, baseLocation, hasColor);
++		const layoutKey = vertexLayout?._key ?? mesh._gpu._vbKey ?? "";
++		const variantBase = getVariantKey(layoutKey, hasColor, compact, compactConstant);
++		const variantKey = _rightHanded && (mesh._primitiveFeatures ?? 0) & 2048 ? `${variantBase}|ccw` : variantBase;
++		const sourceVertexBuffers = vertexLayout?._vbs ?? bindings.vertexBuffers;
++		const vertexBuffers = sourceVertexBuffers.slice();
++		const instanceAttrs = appendInstanceInputs(vertexBuffers, baseLocation, hasColor, compact, compactConstant);
+ 		if (!vertexLayout && mesh._gpu._vbLayout) for (let index = 0; index < material.attributes.length; index++) {
+ 			const packing = mesh._gpu._vbLayout[material.attributes[index]];
+ 			if (packing) {
+diff --git a/node_modules/@babylonjs/lite/lib/mesh/thin-instance-gpu.js b/node_modules/@babylonjs/lite/lib/mesh/thin-instance-gpu.js
+index 12a18f9..7ac0d35 100644
+--- a/node_modules/@babylonjs/lite/lib/mesh/thin-instance-gpu.js
++++ b/node_modules/@babylonjs/lite/lib/mesh/thin-instance-gpu.js
+@@ -11,33 +11,46 @@ import { writeMeshIndexedIndirectArgs } from "./mesh-indexed-indirect.js";
+ function syncThinInstanceGpuData(engine, ti, hasColor) {
+ 	const device = engine._device;
+ 	const needsStorage = ti._gpuCullingEnabled;
++	// Compact instance mode (patch-package): one vec4 per instance instead of a mat4.
++	// In constant mode `count` is the draw count while the buffer holds only the
++	// four shared records, so size/uploads must use the record count instead.
++	const compact = ti.compact === true;
++	const constantRecords = compact && ti.compactConstant === true;
++	const instanceBytes = compact ? 16 : 64;
++	const floatsPerInstance = compact ? 4 : 16;
++	const recordCount = constantRecords ? Math.min(4, ti._capacity ?? 4) : ti.count;
+ 	let retiredMatrix = null;
+ 	let retiredColor = null;
+ 	let recreated = false;
+ 	if (ti._version !== ti._gpuVersion) {
+-		const byteSize = ti.count * 64;
++		const byteSize = recordCount * instanceBytes;
+ 		let bufferRecreated = false;
+ 		if (!ti._gpuBuffer || ti._gpuBuffer.size < byteSize) {
+ 			if (ti._gpuBuffer) retiredMatrix = ti._gpuBuffer;
+ 			ti._gpuBuffer = device.createBuffer({
+ 				label: "thin-instance-matrices",
+-				size: Math.max(ti._capacity * 64, 4),
++				size: Math.max(ti._capacity * instanceBytes, 4),
+ 				usage: BU.VERTEX | BU.COPY_DST | BU.STORAGE
+ 			});
+ 			bufferRecreated = true;
+ 			recreated = true;
+ 		}
+ 		const dirtyMin = bufferRecreated ? 0 : ti._dirtyMin;
+-		const dirtyMax = bufferRecreated ? ti.count : Math.min(ti._dirtyMax, ti.count);
++		const dirtyMax = bufferRecreated ? recordCount : Math.min(ti._dirtyMax, recordCount);
+ 		if (dirtyMax > dirtyMin) {
+-			const minByte = dirtyMin * 64;
+-			const maxByte = dirtyMax * 64;
++			const minByte = dirtyMin * instanceBytes;
++			const maxByte = dirtyMax * instanceBytes;
+ 			if (ti.matrices instanceof F32) device.queue.writeBuffer(ti._gpuBuffer, minByte, ti.matrices.buffer, ti.matrices.byteOffset + minByte, maxByte - minByte);
+ 			else {
+-				const neededFloats = ti._capacity * 16;
++				const neededFloats = ti._capacity * floatsPerInstance;
+ 				if (!ti._uploadF32 || ti._uploadF32.length < neededFloats) ti._uploadF32 = new F32(neededFloats);
+ 				const upload = ti._uploadF32;
+-				for (let i = dirtyMin; i < dirtyMax; i++) packMat4IntoF32(upload, ti.matrices, i * 16, i * 16);
++				if (compact) {
++					for (let i = dirtyMin * 4; i < dirtyMax * 4; i++) upload[i] = ti.matrices[i];
++				}
++				else {
++					for (let i = dirtyMin; i < dirtyMax; i++) packMat4IntoF32(upload, ti.matrices, i * 16, i * 16);
++				}
+ 				device.queue.writeBuffer(ti._gpuBuffer, minByte, upload.buffer, upload.byteOffset + minByte, maxByte - minByte);
+ 			}
+ 		}
+diff --git a/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js b/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js
+index dc3d437..0b49c05 100644
+--- a/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js
++++ b/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js
+@@ -11,7 +11,17 @@ import { createMappedBuffer } from "./mapped-buffer.js";
+ *  (at least four, even for an empty source) and must fit the device's maxBufferSize.
+ *  Defaults to a read-only, CPU-initialized buffer — pass `writable`/`vertex` to opt in. */
+ function createStorageBuffer(engine, source, labelOrOptions) {
+-	const { label, writable = false, vertex = false, index = false, indirect = false } = typeof labelOrOptions === "string" || labelOrOptions === void 0 ? { label: labelOrOptions } : labelOrOptions;
++	const {
++		label,
++		writable = false,
++		vertex = false,
++		index = false,
++		indirect = false,
++		cpuShadow = "copy"
++	} = typeof labelOrOptions === "string" || labelOrOptions === void 0 ? { label: labelOrOptions } : labelOrOptions;
++	if (cpuShadow !== "copy" && cpuShadow !== "source") {
++		throw new TypeError('StorageBufferOptions.cpuShadow must be either "copy" or "source".');
++	}
+ 	const isByteLength = typeof source === "number";
+ 	const requested = isByteLength ? source : source.byteLength;
+ 	if (!Number.isSafeInteger(requested) || requested < 0) ThrowLiteError(859, requested);
+@@ -19,8 +29,14 @@ function createStorageBuffer(engine, source, labelOrOptions) {
+ 	const maxBufferSize = engine._device.limits.maxBufferSize;
+ 	if (!Number.isSafeInteger(byteLength) || byteLength > maxBufferSize) ThrowLiteError(860, byteLength, maxBufferSize);
+ 	const usage = BU.STORAGE | (vertex ? BU.VERTEX : 0) | (index ? BU.INDEX : 0) | (indirect ? BU.INDIRECT : 0) | (writable ? BU.COPY_SRC : 0);
+-	const bytes = usage === BU.STORAGE ? new Uint8Array(byteLength) : null;
+-	if (bytes && !isByteLength) bytes.set(new Uint8Array(source.buffer, source.byteOffset, source.byteLength));
++	const keepsCpuShadow = usage === BU.STORAGE;
++	const sourceShadow = keepsCpuShadow && cpuShadow === "source" && !isByteLength && source.byteLength === byteLength
++		? new Uint8Array(source.buffer, source.byteOffset, byteLength)
++		: null;
++	const bytes = keepsCpuShadow ? sourceShadow ?? new Uint8Array(byteLength) : null;
++	if (bytes && !sourceShadow && !isByteLength) {
++		bytes.set(new Uint8Array(source.buffer, source.byteOffset, source.byteLength));
++	}
+ 	const initialData = bytes ?? (isByteLength ? null : source);
+ 	const buffer = initialData ? createMappedBuffer(engine, initialData, usage, label) : engine._device.createBuffer({
+ 		label,
+@@ -73,7 +89,13 @@ function updateStorageBuffer(engine, buffer, data, byteOffset = 0) {
+ 	if (data.byteLength === 0) return;
+ 	engine._device.queue.writeBuffer(buffer._buffer, byteOffset, data.buffer, data.byteOffset, data.byteLength);
+ 	const shadow = buffer._data;
+-	if (shadow) {
++	const aliasesMatchingShadowRange =
++		shadow &&
++		shadow.buffer === data.buffer &&
++		data.byteOffset === shadow.byteOffset + byteOffset &&
++		byteOffset >= 0 &&
++		byteOffset + data.byteLength <= shadow.byteLength;
++	if (shadow && !aliasesMatchingShadowRange) {
+ 		const bytes = data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+ 		shadow.set(bytes, byteOffset);
+ 	}

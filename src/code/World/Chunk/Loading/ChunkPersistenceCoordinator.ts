@@ -33,7 +33,10 @@ export class ChunkPersistenceCoordinator {
 	// Scratch storage. Only use before the first await in each flush pass.
 	private readonly modifiedChunksScratch: Chunk[] = [];
 	private readonly candidateChunkIdsScratch: bigint[] = [];
-	private readonly batchItemsScratch: { chunkId: bigint; entities: import("../../WorldStorage").SavedChunkEntityData[] }[] = [];
+	private readonly batchItemsScratch: {
+		chunkId: bigint;
+		entities: import("../../WorldStorage").SavedChunkEntityData[];
+	}[] = [];
 
 	public constructor(
 		private readonly adapter: ChunkPersistenceCoordinatorAdapter,
@@ -190,7 +193,8 @@ export class ChunkPersistenceCoordinator {
 		await WorldStorage.saveChunkEntitiesBatch(items);
 
 		for (let i = 0; i < items.length; i++) {
-			if (items[i].entities.length > 0) this.lastPersistedEntityChunkIds.add(items[i].chunkId);
+			if (items[i].entities.length > 0)
+				this.lastPersistedEntityChunkIds.add(items[i].chunkId);
 			else this.lastPersistedEntityChunkIds.delete(items[i].chunkId);
 		}
 		items.length = 0;

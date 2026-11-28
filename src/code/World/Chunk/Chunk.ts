@@ -227,10 +227,20 @@ export class Chunk {
 	public isTerrainScheduled = false;
 	private _isLightDirty = false;
 
-	get isModified(): boolean { return this._isModified; }
-	set isModified(v: boolean) { this._isModified = v; if (v) persistDirtyChunks.add(this); }
-	get isLightDirty(): boolean { return this._isLightDirty; }
-	set isLightDirty(v: boolean) { this._isLightDirty = v; if (v) persistDirtyChunks.add(this); }
+	get isModified(): boolean {
+		return this._isModified;
+	}
+	set isModified(v: boolean) {
+		this._isModified = v;
+		if (v) persistDirtyChunks.add(this);
+	}
+	get isLightDirty(): boolean {
+		return this._isLightDirty;
+	}
+	set isLightDirty(v: boolean) {
+		this._isLightDirty = v;
+		if (v) persistDirtyChunks.add(this);
+	}
 	public persistenceRevision = 0;
 	public remeshQueued = false;
 	/**

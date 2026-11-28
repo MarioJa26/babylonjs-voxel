@@ -1796,8 +1796,12 @@ export function updatePackedChunkMesh(
 		return mesh;
 	}
 
-	const oldArenaIndex = state.faceArena;
-	const oldBase = state.faceBase;
+	// `allocFaces` may compact an arena before returning. Keep these mutable so
+	// the old block is always released at its post-compaction coordinates. Using
+	// the coordinates captured before allocFaces() can release a different mesh's
+	// relocated block and leaves the two meshes effectively transposed.
+	let oldArenaIndex = state.faceArena;
+	let oldBase = state.faceBase;
 	const oldCount = state.faceCount;
 	const oldMatrices = state.instanceMatrices;
 	const oldValid = state.instanceLanesValid ?? oldCount;
@@ -1934,6 +1938,16 @@ export function updatePackedChunkMesh(
 	}
 
 	let allocation = allocFaces(faceCount);
+
+	/*
+	 * allocFaces() can have moved this mesh while defragmenting. Refresh the
+	 * source block coordinates before any free/snapshot below. The compacted
+	 * metadata was already patched by compactArena(), and candidateMatrices is
+	 * the same retained array, so only the coordinates need to be re-read here.
+	 */
+	oldArenaIndex = state.faceArena;
+	oldBase = state.faceBase;
+
 	let oldBlockFreed = false;
 	let snapshot: Uint32Array | null = null;
 
@@ -1955,6 +1969,14 @@ export function updatePackedChunkMesh(
 
 		freeFaces(oldArenaIndex, oldBase, oldCount);
 		oldBlockFreed = true;
+
+		/*
+		 * The old block is now a hole. Hide it from a possible retry compaction;
+		 * otherwise compactArena() would still collect this state as a live mesh
+		 * and copy data out of the block that was just freed.
+		 */
+		state.faceCount = 0;
+		state.instanceLanesValid = 0;
 		allocation = allocFaces(faceCount);
 
 		if (allocation.arena < 0) {

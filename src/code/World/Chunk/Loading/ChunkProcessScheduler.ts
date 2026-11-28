@@ -473,7 +473,10 @@ export class ChunkProcessScheduler {
 								(chunk.isModified || chunk.isLightDirty)
 							) {
 								this._saveScratch.push(chunk);
-								state.savedChunkRevisions.set(chunk.numericId, chunk.persistenceRevision);
+								state.savedChunkRevisions.set(
+									chunk.numericId,
+									chunk.persistenceRevision,
+								);
 							}
 						}
 
@@ -521,7 +524,9 @@ export class ChunkProcessScheduler {
 							}
 
 							const isDirty = chunk.isModified || chunk.isLightDirty;
-							const savedRevision = state.savedChunkRevisions.get(chunk.numericId);
+							const savedRevision = state.savedChunkRevisions.get(
+								chunk.numericId,
+							);
 							const canUnload =
 								!isDirty || savedRevision === chunk.persistenceRevision;
 
@@ -531,25 +536,25 @@ export class ChunkProcessScheduler {
 								continue;
 							}
 
-						// B5 sync fast path: no bound entities -> no await/Promise/timer/suspend.
-						if (this.adapter.hasChunkBoundEntities?.(chunk) !== false) {
-							this.markSuspend();
+							// B5 sync fast path: no bound entities -> no await/Promise/timer/suspend.
+							if (this.adapter.hasChunkBoundEntities?.(chunk) !== false) {
+								this.markSuspend();
 
-							try {
-								await this.withIoTimeout(
-									"unloadChunkBoundEntitiesForChunk",
-									this.adapter.unloadChunkBoundEntitiesForChunk(chunk),
-								);
-							} catch (error) {
-								console.warn("Failed to unload chunk entities", error);
-								unloadQueueSet.add(chunk);
-								state.unloadBatchIndex++;
-								continue;
-							} finally {
-								this.markResume();
-								this.beginSlice(state);
+								try {
+									await this.withIoTimeout(
+										"unloadChunkBoundEntitiesForChunk",
+										this.adapter.unloadChunkBoundEntitiesForChunk(chunk),
+									);
+								} catch (error) {
+									console.warn("Failed to unload chunk entities", error);
+									unloadQueueSet.add(chunk);
+									state.unloadBatchIndex++;
+									continue;
+								} finally {
+									this.markResume();
+									this.beginSlice(state);
+								}
 							}
-						}
 
 							if (!chunk.isLoaded || chunk.isBoatChunk) {
 								state.unloadBatchIndex++;
@@ -557,7 +562,9 @@ export class ChunkProcessScheduler {
 							}
 
 							const dirtyAfterAwait = chunk.isModified || chunk.isLightDirty;
-							const currentSavedRevision = state.savedChunkRevisions.get(chunk.numericId);
+							const currentSavedRevision = state.savedChunkRevisions.get(
+								chunk.numericId,
+							);
 
 							if (
 								dirtyAfterAwait &&

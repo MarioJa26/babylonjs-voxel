@@ -992,9 +992,7 @@ export class NetworkManager {
 			reasonText = "invalid edit";
 		}
 
-		this.hud.addSystemMessage(
-			`Block edit rejected (${reasonText}) — reverted`,
-		);
+		this.hud.addSystemMessage(`Block edit rejected (${reasonText}) — reverted`);
 	}
 
 	private sampleBreakLight(x: number, y: number, z: number): number {

@@ -1,5 +1,5 @@
-import { getUpdateChunksPercentiles } from "@/code/Lib/StreamingMetrics";
 import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
+import { getUpdateChunksPercentiles } from "@/code/Lib/StreamingMetrics";
 import { playFootstep } from "../Audio/SurfaceAudio";
 import { CustomBoat } from "../Entities/CustomBoat";
 import { MobTypeId } from "../Entities/MobConfig";
@@ -31,7 +31,6 @@ import {
 import { ChunkWorkerPool } from "../World/Chunk/ChunkWorkerPool";
 import {
 	ChunkPipelineStage,
-	getChunkLatencyPercentiles,
 	getChunkInFlight,
 	getChunkLatencyPercentilesInto,
 	getChunkStageCountsInto,
@@ -1478,7 +1477,10 @@ export class PlayerLoopController {
 		const pipeline = getPipelineStats();
 		getChunkLatencyPercentilesInto(_latency);
 		const latency = _latency;
-		_updPct.p50 = 0; _updPct.p99 = 0; _updPct.max = 0; getUpdateChunksPercentiles(_updPct);
+		_updPct.p50 = 0;
+		_updPct.p99 = 0;
+		_updPct.max = 0;
+		getUpdateChunksPercentiles(_updPct);
 		getChunkStageCountsInto(_stageCounts);
 		const stageCounts = _stageCounts;
 		// Aggregate frame budget. Every chunk-pipeline subsystem draws from this
@@ -1506,7 +1508,7 @@ export class PlayerLoopController {
 				`store:${stageCounts[ChunkPipelineStage.Persisted]} ` +
 				`live:${getChunkInFlight()} ` +
 				`drop:${pipeline.chunksAbandoned}` +
-					` upd p50:${_updPct.p50.toFixed(2)} p99:${_updPct.p99.toFixed(2)} max:${_updPct.max.toFixed(2)}`,
+				` upd p50:${_updPct.p50.toFixed(2)} p99:${_updPct.p99.toFixed(2)} max:${_updPct.max.toFixed(2)}`,
 			"workers",
 		);
 		PlayerHud.updateDebugInfo(

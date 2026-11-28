@@ -12,8 +12,8 @@ import {
 	isOceanFloorBandChunk,
 } from "@/code/Generation/TerrainHeightMap";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "@/code/Lib/FrameWorkBudget";
-import { recordUpdateChunksMs } from "@/code/Lib/StreamingMetrics";
 import { isInCave } from "@/code/Lib/GameRuntimeState";
+import { recordUpdateChunksMs } from "@/code/Lib/StreamingMetrics";
 import { CHUNK_SHIFT } from "@/code/Lib/VoxelMath";
 import { FarTileManager } from "../../FarTiles/FarTileManager";
 import { SETTING_PARAMS } from "../../SETTINGS_PARAMS";
@@ -632,7 +632,13 @@ export class ChunkStreamingController {
 				// a newer request may already exist for this chunk.
 				if (!this.loadQueueRequestMap.has(numericId)) {
 					retained.cancelled = false;
-					retained.priority = this.computePriority(chunk, retained.desiredLod, this._pcx, this._pcy, this._pcz);
+					retained.priority = this.computePriority(
+						chunk,
+						retained.desiredLod,
+						this._pcx,
+						this._pcy,
+						this._pcz,
+					);
 					this.loadQueueRequestMap.set(numericId, retained);
 					this.adapter.getLoadQueue().push(retained);
 				}
@@ -770,33 +776,63 @@ export class ChunkStreamingController {
 		let packed: number;
 		if (id < this._desired.length) {
 			const v = this._desired[id];
-			if (v === 0) { const m = this._desiredFallback.get(id); if (m === undefined) return undefined; packed = m; }
-			else packed = v - 1;
+			if (v === 0) {
+				const m = this._desiredFallback.get(id);
+				if (m === undefined) return undefined;
+				packed = m;
+			} else packed = v - 1;
 		} else {
 			const m = this._desiredFallback.get(id);
 			if (m === undefined) return undefined;
 			packed = m;
 		}
-		if (unpackRevision(packed) < this.streamRevision - 2 * ChunkStreamingController.DESIRED_STATE_REVISION_RETENTION) return undefined;
+		if (
+			unpackRevision(packed) <
+			this.streamRevision -
+				2 * ChunkStreamingController.DESIRED_STATE_REVISION_RETENTION
+		)
+			return undefined;
 		return packed;
 	}
 
 	/** Size of the desired-state map; a runaway value means pruning has stalled. */
-	public getDesiredStateCount(): number { return this._desiredCount; }
+	public getDesiredStateCount(): number {
+		return this._desiredCount;
+	}
 
-	private trackDesiredState(numericId: number, packed: number, revision: number): void {
+	private trackDesiredState(
+		numericId: number,
+		packed: number,
+		revision: number,
+	): void {
 		this._desiredWrites++;
-		if (numericId >= this._desiredMax) { this._desiredFallback.set(numericId, packed); this._desiredCount++; return; }
+		if (numericId >= this._desiredMax) {
+			this._desiredFallback.set(numericId, packed);
+			this._desiredCount++;
+			return;
+		}
 		if (numericId >= this._desired.length) {
-			const next = new Float64Array(Math.min(this._desiredMax, Math.max(numericId + 1, this._desired.length * 2)));
+			const next = new Float64Array(
+				Math.min(
+					this._desiredMax,
+					Math.max(numericId + 1, this._desired.length * 2),
+				),
+			);
 			next.set(this._desired);
 			this._desired = next;
 		}
-		if (numericId < this._desired.length && this._desired[numericId] === 0 && !this._desiredFallback.has(numericId)) this._desiredCount++;
+		if (
+			numericId < this._desired.length &&
+			this._desired[numericId] === 0 &&
+			!this._desiredFallback.has(numericId)
+		)
+			this._desiredCount++;
 		this._desired[numericId] = packed + 1;
 	}
 
-	private pruneDesiredStates(_currentRevision: number): void { /* lazy prune via getDesiredState */ }
+	private pruneDesiredStates(_currentRevision: number): void {
+		/* lazy prune via getDesiredState */
+	}
 
 	private nextRuleGeneration(): number {
 		this._ruleSetGeneration++;
@@ -913,25 +949,51 @@ export class ChunkStreamingController {
 		}
 	}
 
-	private refreshIndex(rx: number, ry: number, rz: number, prevLod: number): number {
-		const ax = rx + this._rH, az = rz + this._rH, ay = ry + this._rV;
-		const wX = 2 * this._rH + 1, wY = 2 * this._rV + 1;
-		if (ax < 0 || ax >= wX || az < 0 || az >= wX || ay < 0 || ay >= wY) return -1;
+	private refreshIndex(
+		rx: number,
+		ry: number,
+		rz: number,
+		prevLod: number,
+	): number {
+		const ax = rx + this._rH,
+			az = rz + this._rH,
+			ay = ry + this._rV;
+		const wX = 2 * this._rH + 1,
+			wY = 2 * this._rV + 1;
+		if (ax < 0 || ax >= wX || az < 0 || az >= wX || ay < 0 || ay >= wY)
+			return -1;
 		return ((ay * wX + az) * wX + ax) * 8 + (prevLod & 7);
 	}
 
-	private getCachedDecisionLod(rx: number, ry: number, rz: number, chunkY: number, prevLod: number, isDirty: boolean): number {
+	private getCachedDecisionLod(
+		rx: number,
+		ry: number,
+		rz: number,
+		chunkY: number,
+		prevLod: number,
+		isDirty: boolean,
+	): number {
 		if (isDirty || chunkY < 0) return -1;
 		const arr = this._refreshArr;
 		if (arr !== null) {
 			const i = this.refreshIndex(rx, ry, rz, prevLod);
 			return i < 0 ? -1 : arr[i];
 		}
-		const v = this._refreshFallback.get(packOffsetKey(rx, ry, rz, chunkY, prevLod));
+		const v = this._refreshFallback.get(
+			packOffsetKey(rx, ry, rz, chunkY, prevLod),
+		);
 		return v === undefined ? -1 : v;
 	}
 
-	private setCachedDecisionLod(rx: number, ry: number, rz: number, chunkY: number, prevLod: number, lod: number, isDirty: boolean): void {
+	private setCachedDecisionLod(
+		rx: number,
+		ry: number,
+		rz: number,
+		chunkY: number,
+		prevLod: number,
+		lod: number,
+		isDirty: boolean,
+	): void {
 		if (isDirty || chunkY < 0) return;
 		const arr = this._refreshArr;
 		if (arr !== null) {
@@ -1298,7 +1360,8 @@ export class ChunkStreamingController {
 					lodRuleSet,
 				);
 			}
-			if (DEV_VERIFY_DELTAS && !fullBand) this.verifyBandDelta(chunkX, chunkY, chunkZ, lodRuleSet);
+			if (DEV_VERIFY_DELTAS && !fullBand)
+				this.verifyBandDelta(chunkX, chunkY, chunkZ, lodRuleSet);
 			this._lastBandGen = lodRuleSet.revision;
 			this._lastBandCave = caveState;
 
@@ -1388,9 +1451,42 @@ export class ChunkStreamingController {
 				const R1 = lodRuleSet.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
 				const V1 = undergroundVerticalRange(lodRuleSet);
 				unloadScratch.length = 0;
-				this.collectTrailing(chunkX, chunkY, chunkZ, dx, dy, dz, R0, V0, false, unloadScratch);
-				this.collectTrailing(chunkX, chunkY, chunkZ, dx, dy, dz, R1, V1, false, unloadScratch);
-				this.collectTrailing(chunkX, chunkY, chunkZ, dx, dy, dz, UNDERGROUND_CULL_EXEMPT_RADIUS, V0, true, unloadScratch);
+				this.collectTrailing(
+					chunkX,
+					chunkY,
+					chunkZ,
+					dx,
+					dy,
+					dz,
+					R0,
+					V0,
+					false,
+					unloadScratch,
+				);
+				this.collectTrailing(
+					chunkX,
+					chunkY,
+					chunkZ,
+					dx,
+					dy,
+					dz,
+					R1,
+					V1,
+					false,
+					unloadScratch,
+				);
+				this.collectTrailing(
+					chunkX,
+					chunkY,
+					chunkZ,
+					dx,
+					dy,
+					dz,
+					UNDERGROUND_CULL_EXEMPT_RADIUS,
+					V0,
+					true,
+					unloadScratch,
+				);
 			}
 
 			this._scanCave = caveState;
@@ -1657,10 +1753,16 @@ export class ChunkStreamingController {
 	 * permanent record, and it self-prunes every pass.
 	 */
 	/** Warm columnProfile for columns about to enter the ring (B3). Call from frame loop after streaming. */
-	public prefetchColumnProfiles(pcx: number, pcz: number, budgetMs: number): void {
-		const mx = this.lastMoveDx, mz = this.lastMoveDz;
+	public prefetchColumnProfiles(
+		pcx: number,
+		pcz: number,
+		budgetMs: number,
+	): void {
+		const mx = this.lastMoveDx,
+			mz = this.lastMoveDz;
 		if (mx === 0 && mz === 0) return;
-		if (!FRAME_WORK_BUDGET.canContinue(FrameWorkKind.Streaming, budgetMs)) return;
+		if (!FRAME_WORK_BUDGET.canContinue(FrameWorkKind.Streaming, budgetMs))
+			return;
 		ensureColumnProfileSeed();
 		const R = this._lastMaxH;
 		const t0 = performance.now();
@@ -1670,14 +1772,26 @@ export class ChunkStreamingController {
 				const x = pcx + mx * (R + k);
 				for (let z = pcz - R; z <= pcz + R; z++) {
 					columnProfile(x, z);
-					if ((++n & 15) === 0 && performance.now() - t0 >= budgetMs) { FRAME_WORK_BUDGET.record(FrameWorkKind.Streaming, performance.now() - t0); return; }
+					if ((++n & 15) === 0 && performance.now() - t0 >= budgetMs) {
+						FRAME_WORK_BUDGET.record(
+							FrameWorkKind.Streaming,
+							performance.now() - t0,
+						);
+						return;
+					}
 				}
 			}
 			if (mz !== 0) {
 				const z = pcz + mz * (R + k);
 				for (let x = pcx - R; x <= pcx + R; x++) {
 					columnProfile(x, z);
-					if ((++n & 15) === 0 && performance.now() - t0 >= budgetMs) { FRAME_WORK_BUDGET.record(FrameWorkKind.Streaming, performance.now() - t0); return; }
+					if ((++n & 15) === 0 && performance.now() - t0 >= budgetMs) {
+						FRAME_WORK_BUDGET.record(
+							FrameWorkKind.Streaming,
+							performance.now() - t0,
+						);
+						return;
+					}
 				}
 			}
 		}
@@ -2050,7 +2164,11 @@ export class ChunkStreamingController {
 		const hDist = chebyH(x - cx, z - cz);
 		const profile = columnProfile(x, z);
 		let y0 = startY;
-		if (!caveState && hDist > UNDERGROUND_CULL_EXEMPT_RADIUS && y0 < profile.buriedTopY) {
+		if (
+			!caveState &&
+			hDist > UNDERGROUND_CULL_EXEMPT_RADIUS &&
+			y0 < profile.buriedTopY
+		) {
 			y0 = profile.buriedTopY;
 		}
 		for (let y = y0; y <= endY; y++) {
@@ -2058,7 +2176,12 @@ export class ChunkStreamingController {
 		}
 	}
 
-	private ensureUndergroundBand(cx: number, cy: number, cz: number, rules: ChunkLodRuleSet): void {
+	private ensureUndergroundBand(
+		cx: number,
+		cy: number,
+		cz: number,
+		rules: ChunkLodRuleSet,
+	): void {
 		const r = rules.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
 		const vr = undergroundVerticalRange(rules);
 		const endY = Math.min(-1, cy + vr);
@@ -2068,7 +2191,17 @@ export class ChunkStreamingController {
 		const caveState = frameCacheActive ? frameInCaveCache : isInCave();
 		for (let x = cx - r; x <= cx + r; x++)
 			for (let z = cz - r; z <= cz + r; z++)
-				this.scanUndergroundColumn(x, z, cx, cy, cz, startY, endY, caveState, rules);
+				this.scanUndergroundColumn(
+					x,
+					z,
+					cx,
+					cy,
+					cz,
+					startY,
+					endY,
+					caveState,
+					rules,
+				);
 	}
 
 	private ensureUndergroundBandDelta(
@@ -2093,11 +2226,31 @@ export class ChunkStreamingController {
 			const skipZ = dz !== 0 ? cz + (dz > 0 ? h : -h) : 0;
 			if (dx !== 0)
 				for (let z = cz - h; z <= cz + h; z++)
-					this.scanUndergroundColumn(skipX, z, cx, cy, cz, startY, endY, caveState, rules);
+					this.scanUndergroundColumn(
+						skipX,
+						z,
+						cx,
+						cy,
+						cz,
+						startY,
+						endY,
+						caveState,
+						rules,
+					);
 			if (dz !== 0)
 				for (let x = cx - h; x <= cx + h; x++) {
 					if (dx !== 0 && x === skipX) continue;
-					this.scanUndergroundColumn(x, skipZ, cx, cy, cz, startY, endY, caveState, rules);
+					this.scanUndergroundColumn(
+						x,
+						skipZ,
+						cx,
+						cy,
+						cz,
+						startY,
+						endY,
+						caveState,
+						rules,
+					);
 				}
 		};
 
@@ -2114,12 +2267,30 @@ export class ChunkStreamingController {
 	}
 
 	// Dev-only parity verifier (A1). DEV_VERIFY_DELTAS=false in production.
-	private verifyBandDelta(cx: number, cy: number, cz: number, rules: ChunkLodRuleSet): void {
+	private verifyBandDelta(
+		cx: number,
+		cy: number,
+		cz: number,
+		rules: ChunkLodRuleSet,
+	): void {
 		const w0 = this._desiredWrites;
 		const n0 = Chunk.chunkInstances.size + this.loadQueueRequestMap.size;
 		this.ensureUndergroundBand(cx, cy, cz, rules);
-		if (this._desiredWrites !== w0 || Chunk.chunkInstances.size + this.loadQueueRequestMap.size !== n0) {
-			console.error("[band-delta] full scan still found work at " + cx + "," + cy + "," + cz + " (writes +" + (this._desiredWrites - w0) + ")");
+		if (
+			this._desiredWrites !== w0 ||
+			Chunk.chunkInstances.size + this.loadQueueRequestMap.size !== n0
+		) {
+			console.error(
+				"[band-delta] full scan still found work at " +
+					cx +
+					"," +
+					cy +
+					"," +
+					cz +
+					" (writes +" +
+					(this._desiredWrites - w0) +
+					")",
+			);
 		}
 	}
 
@@ -2318,35 +2489,85 @@ export class ChunkStreamingController {
 
 	/** Collect chunks that just crossed the (R horizontal, V vertical) boundary on the trailing side. */
 	private collectTrailing(
-		cx: number, cy: number, cz: number,
-		dx: number, dy: number, dz: number,
-		R: number, V: number, horizontalOnly: boolean, out: Chunk[],
+		cx: number,
+		cy: number,
+		cz: number,
+		dx: number,
+		dy: number,
+		dz: number,
+		R: number,
+		V: number,
+		horizontalOnly: boolean,
+		out: Chunk[],
 	): void {
 		const idx = Chunk.loadedChunkIndex;
 		const m = 1;
 		if (dx !== 0) {
 			const x = dx > 0 ? cx - R - 1 : cx + R + 1;
-			idx.queryCollectBox(x - m, x + m, cy - V - m, cy + V + m, cz - R - m, cz + R + m, out);
+			idx.queryCollectBox(
+				x - m,
+				x + m,
+				cy - V - m,
+				cy + V + m,
+				cz - R - m,
+				cz + R + m,
+				out,
+			);
 		}
 		if (dz !== 0) {
 			const z = dz > 0 ? cz - R - 1 : cz + R + 1;
-			idx.queryCollectBox(cx - R - m, cx + R + m, cy - V - m, cy + V + m, z - m, z + m, out);
+			idx.queryCollectBox(
+				cx - R - m,
+				cx + R + m,
+				cy - V - m,
+				cy + V + m,
+				z - m,
+				z + m,
+				out,
+			);
 		}
 		if (dy !== 0 && !horizontalOnly) {
 			const y = dy > 0 ? cy - V - 1 : cy + V + 1;
-			idx.queryCollectBox(cx - R - m, cx + R + m, y - m, y + m, cz - R - m, cz + R + m, out);
+			idx.queryCollectBox(
+				cx - R - m,
+				cx + R + m,
+				y - m,
+				y + m,
+				cz - R - m,
+				cz + R + m,
+				out,
+			);
 		}
 	}
 
 	// Dev-only parity verifier (A2).
-	private verifyUnloadSlab(cx: number, cy: number, cz: number, R: number, V: number, rules: ChunkLodRuleSet): void {
+	private verifyUnloadSlab(
+		cx: number,
+		cy: number,
+		cz: number,
+		R: number,
+		V: number,
+		rules: ChunkLodRuleSet,
+	): void {
 		const set = this.adapter.getUnloadQueueSet();
 		const before = set.size;
 		_verifyScratch.length = 0;
 		const buf = SETTING_PARAMS.CHUNK_UNLOAD_DISTANCE_BUFFER;
-		Chunk.loadedChunkIndex.queryCollect(cx, cy, cz, R + buf + 8, V + buf + 8, _verifyScratch);
+		Chunk.loadedChunkIndex.queryCollect(
+			cx,
+			cy,
+			cz,
+			R + buf + 8,
+			V + buf + 8,
+			_verifyScratch,
+		);
 		this.queueUnloading(cx, cy, cz, R, V, rules, _verifyScratch);
-		if (set.size !== before) console.error("[unload-slab] full scan evicted " + (set.size - before) + " the slab missed");
+		if (set.size !== before)
+			console.error(
+				"[unload-slab] full scan evicted " +
+					(set.size - before) +
+					" the slab missed",
+			);
 	}
 
 	public queueUnloading(
@@ -2483,7 +2704,9 @@ export class ChunkStreamingController {
 		});
 	}
 
-	public onLoadRequestsDequeued(requests: ReadonlyArray<QueuedChunkRequest>): void {
+	public onLoadRequestsDequeued(
+		requests: ReadonlyArray<QueuedChunkRequest>,
+	): void {
 		// O(1) repair: dispatchLoad is idempotent; if it did not do the
 		// bookkeeping (chunk already deriving Loading) move the request to
 		// in-flight here so it is not left in loadQueueRequestMap.
@@ -2673,14 +2896,22 @@ export class ChunkStreamingController {
 		loadQueue.sort(compareQueuedChunkRequestPriority);
 	}
 
-	private computePriority(chunk: Chunk, desiredLod: number, pcx: number, pcy: number, pcz: number): number {
+	private computePriority(
+		chunk: Chunk,
+		desiredLod: number,
+		pcx: number,
+		pcy: number,
+		pcz: number,
+	): number {
 		const dx = chunk.chunkX - pcx;
 		const dy = chunk.chunkY - pcy;
 		const dz = chunk.chunkZ - pcz;
 		let p = chunkPriorityRelative(dx, dy, dz, desiredLod, 0);
 		if (SETTING_PARAMS.COLUMN_STREAMING_ENABLED) {
-			const mx = this.lastMoveDx, mz = this.lastMoveDz;
-			if ((mx !== 0 || mz !== 0) && dx * mx + dz * mz > 0) p -= SETTING_PARAMS.COLUMN_AHEAD_BONUS;
+			const mx = this.lastMoveDx,
+				mz = this.lastMoveDz;
+			if ((mx !== 0 || mz !== 0) && dx * mx + dz * mz > 0)
+				p -= SETTING_PARAMS.COLUMN_AHEAD_BONUS;
 		}
 		return p;
 	}

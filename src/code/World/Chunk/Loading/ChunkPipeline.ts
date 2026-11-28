@@ -322,9 +322,17 @@ export function getChunkInFlight(): number {
 	return inFlight;
 }
 
-export function getChunkLatencyPercentilesInto(out: ChunkLatencyPercentiles): void {
+export function getChunkLatencyPercentilesInto(
+	out: ChunkLatencyPercentiles,
+): void {
 	const count = latencyCount;
-	if (count === 0) { out.p50 = 0; out.p90 = 0; out.p99 = 0; out.max = 0; return; }
+	if (count === 0) {
+		out.p50 = 0;
+		out.p90 = 0;
+		out.p99 = 0;
+		out.max = 0;
+		return;
+	}
 	copyLatencyRingTo(percentileScratch);
 	percentileScratch.subarray(0, count).sort();
 	const last = count - 1;

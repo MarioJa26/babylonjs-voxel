@@ -105,7 +105,7 @@ export function makeStationItem(stack: ItemStack | null): Item | null {
 
 /** One-line status for the panel. */
 export function describeStation(state: StationState): string {
-	if (state.output !== null) return "Ready â€” take the result";
+	if (state.output !== null) return "Ready — take the result";
 
 	const recipe = findStationRecipe(state.kind, state.input?.itemId ?? 0);
 
@@ -145,7 +145,7 @@ function stationKindFromId(id: number): StationKind | undefined {
  * Progress fraction for a raw tick count received from the server.
  *
  * Deliberately not `stationProgress`, which resolves the recipe from local
- * state â€” in multiplayer the local state is not authoritative, so the recipe is
+ * state — in multiplayer the local state is not authoritative, so the recipe is
  * looked up by kind and the input the client last saw.
  */
 function progressFraction(
@@ -642,7 +642,7 @@ export class StationUi {
 
 	/**
 	 * Close when the player walks out of range. Singleplayer has no server-side
-	 * reach check â€” multiplayer rejects per message instead â€” so without this the
+	 * reach check — multiplayer rejects per message instead — so without this the
 	 * panel would follow the player around the world.
 	 */
 	public update(): void {

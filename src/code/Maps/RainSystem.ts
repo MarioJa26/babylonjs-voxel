@@ -1,7 +1,7 @@
 import {
 	type AxisLockedBillboardSpriteSystem,
-	addAxisLockedBillboardSystem,
 	addBillboardSpriteIndex,
+	addBillboardSystemToScene,
 	billboardBlendAlpha,
 	clearBillboardSprites,
 	createAxisLockedBillboardSystem,
@@ -252,7 +252,7 @@ export function initRain(engine: EngineContext, scene: SceneContext): void {
 
 		system.visible = false;
 
-		addAxisLockedBillboardSystem(scene, system);
+		addBillboardSystemToScene(scene, system);
 
 		billboard = system;
 	} catch (error: unknown) {

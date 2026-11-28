@@ -15,10 +15,7 @@ export class SabPool {
 	}
 
 	release(buf: SharedArrayBuffer): void {
-		if (
-			buf.byteLength === this.byteLength &&
-			this.free.length < this.max
-		) {
+		if (buf.byteLength === this.byteLength && this.free.length < this.max) {
 			this.free.push(buf);
 		}
 	}

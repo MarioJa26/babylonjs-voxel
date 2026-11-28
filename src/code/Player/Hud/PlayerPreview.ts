@@ -1,6 +1,6 @@
 import {
 	addBillboardSpriteIndex,
-	addFacingBillboardSystem,
+	addBillboardSystemToScene,
 	addToScene,
 	billboardBlendAlpha,
 	createArcRotateCamera,
@@ -350,7 +350,7 @@ export class PlayerPreview {
 			blendMode: billboardBlendAlpha,
 		});
 
-		addFacingBillboardSystem(scene, billboard);
+		addBillboardSystemToScene(scene, billboard);
 
 		addBillboardSpriteIndex(billboard, {
 			position: [0, PLAYER_MODEL_HEIGHT + 0.2, 0],

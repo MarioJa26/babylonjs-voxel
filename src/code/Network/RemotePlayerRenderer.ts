@@ -13,7 +13,7 @@ import type {
 } from "@babylonjs/lite";
 import {
 	addBillboardSpriteIndex,
-	addFacingBillboardSystem,
+	addBillboardSystemToScene,
 	addToScene,
 	billboardBlendAlpha,
 	clearBillboardSprites,
@@ -64,7 +64,7 @@ import {
 	type RemotePlayerRenderSnapshot,
 } from "./RemotePlayerInterpolation";
 
-// Flush billboard deferred builders that `addFacingBillboardSystem` registers.
+// Flush billboard deferred builders that `addBillboardSystemToScene` registers.
 // Lite only drains `_deferredBuilders` in `buildScene` (at `registerScene`);
 // any system added after that (remote players) must be flushed manually —
 // `rebuildSceneRenderables` does NOT handle them, which is why a new player
@@ -530,7 +530,7 @@ export class RemotePlayerVisual {
 			blendMode: billboardBlendAlpha,
 		});
 
-		addFacingBillboardSystem(scene, this.billboard);
+		addBillboardSystemToScene(scene, this.billboard);
 		// Billboard systems are deferred builders, not shader groups.
 		// `rebuildSceneRenderables` does not drain them — flush explicitly
 		// like `BlockBreakParticles` does, otherwise the name tag stays

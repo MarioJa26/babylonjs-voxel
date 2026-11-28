@@ -409,7 +409,7 @@ export class TestScene {
 
 		/*
 		 * Rain is registered here, before `registerScene` runs in init().
-		 * addFacingBillboardSystem uses the scene's deferred-renderable
+		 * addBillboardSystemToScene uses the scene's deferred-renderable
 		 * hook, and registerScene is what builds it — registering the
 		 * system any later leaves it without a GPU renderable.
 		 */

@@ -1,6 +1,6 @@
 import {
 	addBillboardSpriteIndex,
-	addFacingBillboardSystem,
+	addBillboardSystemToScene,
 	billboardBlendAlpha,
 	clearBillboardSprites,
 	createFacingBillboardSystem,
@@ -290,7 +290,7 @@ async function initializeBillboard(scene: SceneContext): Promise<void> {
 			blendMode: billboardBlendAlpha,
 		});
 
-		addFacingBillboardSystem(scene, system);
+		addBillboardSystemToScene(scene, system);
 		await flushDeferredRenderables(scene);
 
 		billboard = system;

@@ -1169,16 +1169,18 @@
 :root {
 	--stats-offset-bottom: 20px; /* distance of the stats block from the viewport bottom */
 	--stats-bar-height: 12px;
-	--stats-bar-count: 4;
+	--stats-bar-count: 5; /* health, hunger, stamina, mana, xp */
 	--stats-bar-gap: 8px;
+	--stats-label-height: 14px; /* XP level label below the bars */
 	--chat-input-height: 40px; /* chat input bar height */
-	/* Derived: vertical top edge shared by the bars block and the chat position */
+	/* Derived: vertical top edge of the stats block (bars + label) */
 	--stats-top: calc(
 		var(--stats-offset-bottom) +
 		var(--stats-bar-count) *
 		var(--stats-bar-height) +
 		(var(--stats-bar-count) - 1) *
-		var(--stats-bar-gap)
+		var(--stats-bar-gap) +
+		var(--stats-label-height)
 	);
 	/* Input bar bottom offset: sits just above the stats block */
 	--chat-input-bottom: calc(var(--stats-top) + 24px);

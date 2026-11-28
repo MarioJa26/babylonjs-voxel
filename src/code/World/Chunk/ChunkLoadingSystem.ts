@@ -182,7 +182,8 @@ const persistenceCoordinator = new ChunkPersistenceCoordinator({
 	getChunkSaveBatchSize: getUnloadBatchSize,
 	getChunkEntitySaveBatchSize: getUnloadBatchSize,
 	onChunksFlushed: (chunks) => {
-		for (const c of chunks) if (!c.isModified && !c.isLightDirty) persistDirtyChunks.delete(c);
+		for (const c of chunks)
+			if (!c.isModified && !c.isLightDirty) persistDirtyChunks.delete(c);
 	},
 });
 
