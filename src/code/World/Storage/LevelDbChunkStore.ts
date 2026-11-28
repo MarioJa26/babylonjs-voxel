@@ -1,6 +1,23 @@
 import { mapInWaves } from "../../Lib/yieldToEventLoop";
-import { compressBlob, decompressBlob } from "./BlobCompression";
+import {
+	BLOB_MARKER_DEFLATE,
+	BLOB_MARKER_RAW,
+	compressBlob,
+	decompressBlob,
+} from "./BlobCompression";
 import { BIAS_XZ, BIAS_Y, RANGE_XZ, RANGE_Y } from "./ChunkKey";
+
+/**
+ * Cache budget, in BYTES, for decoded chunk blobs.
+ *
+ * A chunk-count budget does not bound memory: with 33-98 KB chunks, 512
+ * chunks is 17-50 MB, and one unusually large chunk can blow past it
+ * entirely. Budgeting by bytes makes the ceiling real.
+ *
+ * Start conservative; tune from heap profiles if the streaming path shows
+ * cache misses.
+ */
+const DEFAULT_MAX_CACHE_BYTES = 32 * 1024 * 1024;
 
 const CODEC_WAVE_SIZE = 64;
 
@@ -180,11 +197,37 @@ type QueueEntry =
 			reject: (error: Error) => void;
 			discardPendingWrites: boolean;
 			metaGeneration: number;
+			/**
+			 * Write generation captured when clear() was called. Only chunk
+			 * writes/deletes enqueued BEFORE this generation are dropped from
+			 * the pending maps; ones queued after the clear entry keep their
+			 * visibility tracking.
+			 */
+			chunkGeneration: number;
 	  };
 
 type PendingMeta = {
 	value: string | Uint8Array | null;
 	generation: number;
+};
+
+/**
+ * The newest uncommitted chunk operation for a key, plus the generation it
+ * was enqueued under and its kind.
+ *
+ * Tracking deletes here — not in a separate Set — is what makes visibility
+ * correct: the NEWEST queued operation decides what a read observes, so a
+ * put queued after a delete is not shadowed by it. It also gives deletes the
+ * same settle-cleanup as puts: a rejected delete removes its own tracking
+ * instead of leaving a permanent deletion shadow.
+ *
+ * Generations let a clear() drop only the operations it predates, leaving
+ * operations queued after the clear entry tracked.
+ */
+type PendingChunkOperation = {
+	promise: Promise<void>;
+	generation: number;
+	kind: WriteOperationKind;
 };
 
 const metaTextEncoder = new TextEncoder();
@@ -228,12 +271,43 @@ export class LevelDbChunkStore implements ChunkStorage {
 	private readonly order: number[] = [];
 	private readonly orderIndex = new Map<number, number>();
 	private hand = 0;
-	private readonly maxCacheSize: number;
+	private cacheBytes = 0;
+	private readonly maxCacheBytes: number;
 
-	private readonly pendingDeletes = new Set<number>();
-	private readonly pendingWrites = new Map<number, Promise<void>>();
+	private readonly pendingChunks = new Map<number, PendingChunkOperation>();
 	private readonly pendingMeta = new Map<string, PendingMeta>();
 	private metaGeneration = 0;
+	private writeGeneration = 0;
+
+	/**
+	 * Monotonic revision per chunk key, bumped by every committed change
+	 * (preCompressed put, plain put, delete). A pending cache inflate only
+	 * publishes if its revision still matches: an older compressed write must
+	 * not overwrite the cache entry a newer write just produced.
+	 */
+	private readonly cacheRevisions = new Map<number, number>();
+
+	/**
+	 * Bumped by every clear() and close(). An in-flight inflate captures the
+	 * epoch at schedule time and refuses to publish if it changed: a plain
+	 * cacheRevisions.clear() is NOT sufficient on its own, because a stale
+	 * inflate that captured revision N would compare equal to a post-clear
+	 * revision that wraps back to N for the same key.
+	 */
+	private cacheEpoch = 0;
+
+	/**
+	 * Number of in-flight inflates per key, for lazy revision reclamation.
+	 *
+	 * cacheRevisions is keyed by chunk key and would otherwise grow without
+	 * bound over the lifetime of a large world. Reclaiming eagerly is wrong —
+	 * an in-flight inflate for a key still needs its revision to compare
+	 * against. We therefore track the in-flight count per key and delete the
+	 * revision entry only when no inflate remains AND the key is not
+	 * pending. addToCache/deleteCached also reclaim when no inflate is in
+	 * flight, so a key settles to "no entry" once quiescent.
+	 */
+	private readonly pendingInflateCount = new Map<number, number>();
 
 	private readonly _hasMany: (keys: string[]) => Promise<Set<string>>;
 
@@ -261,24 +335,31 @@ export class LevelDbChunkStore implements ChunkStorage {
 	);
 
 	/**
-	 * @param maxCacheSize Maximum number of chunk blobs held in memory.
+	 * @param maxCacheBytes Maximum bytes of DECODED chunk blobs held in
+	 *   memory. 0 disables the cache.
 	 *
-	 * PERF: the default was 2048, which is 67-200 MB of DECODED chunk blobs
-	 * (33-98 KB each). Neither WorldStorage nor RemoteChunkStorage overrode it,
-	 * so a full render distance parked that much resident heap for the whole
-	 * session.
+	 * PERF: this used to be a chunk-count budget (2048, later 512), which did
+	 * not actually bound memory — 512 chunks of 33-98 KB is 17-50 MB, and a
+	 * single large chunk can exceed any count-based ceiling arbitrarily.
+	 * Neither WorldStorage nor RemoteChunkStorage overrode it, so a full
+	 * render distance parked that much resident heap for the whole session.
 	 *
-	 * 512 still covers the working set — the streaming radius is far smaller than
-	 * 512 chunks in vertical extent — while capping retention at roughly
-	 * 17-50 MB. Raise it deliberately if profiling shows cache misses on the
-	 * streaming path.
+	 * The default is now a real byte budget: 32 MB in browsers, 64 MB in
+	 * Node, where the cache also covers server-side streaming reads. Tune
+	 * from heap profiles if the streaming path shows cache misses.
 	 */
-	constructor(worldName: string, basePath: string, maxCacheSize = 512) {
+	constructor(
+		worldName: string,
+		basePath: string,
+		maxCacheBytes = this.isBrowser
+			? DEFAULT_MAX_CACHE_BYTES
+			: DEFAULT_MAX_CACHE_BYTES * 2,
+	) {
 		this.dbPath = this.isBrowser
 			? `b102:worlds:${worldName}`
 			: `${basePath}/worlds/${worldName}/db`;
 
-		this.maxCacheSize = Math.max(0, Math.trunc(maxCacheSize));
+		this.maxCacheBytes = Math.max(0, Math.trunc(maxCacheBytes));
 		this._hasMany = this.isBrowser ? this._hasManyBrowser : this._hasManyNode;
 	}
 
@@ -373,11 +454,19 @@ export class LevelDbChunkStore implements ChunkStorage {
 				this.db = null;
 			}
 
+			/*
+			 * Invalidate any in-flight inflates BEFORE clearing the maps:
+			 * incrementing the epoch first guarantees a late decode cannot
+			 * compare equal to a cleared revision. (The pump is drained, so
+			 * this only matters for inflates scheduled off the pump path.)
+			 */
+			this.cacheEpoch++;
+			this.cacheRevisions.clear();
 			this.cache.clear();
+			this.cacheBytes = 0;
 			this.touched.clear();
 			this.pendingMeta.clear();
-			this.pendingDeletes.clear();
-			this.pendingWrites.clear();
+			this.pendingChunks.clear();
 			this.order.length = 0;
 			this.orderIndex.clear();
 			this.hand = 0;
@@ -401,18 +490,21 @@ export class LevelDbChunkStore implements ChunkStorage {
 	 *
 	 * The Node write path stores framed values (raw-marker or
 	 * deflate-marker), so a raw read is NOT a usable blob until it is decoded.
-	 * The IndexedDB backend gets this for free because its read paths already
-	 * call decompressBlob; the LevelDB ones did not, because before compression
-	 * landed on this path they stored and returned the serialized blob verbatim.
+	 * This is the SINGLE decode layer for both backends. IndexedDbStore is a
+	 * raw storage adapter — its get()/getMany() return the stored bytes as-is
+	 * and never decompress — so batch reads are not decompressed twice
+	 * (once in the adapter, once here). Before compression landed the
+	 * LevelDB path stored and returned the serialized blob verbatim, which is
+	 * why the decode originally lived only here.
 	 *
 	 * A decode failure falls back to the stored bytes: they may be a legacy
 	 * value written before compression existed, which decompressBlob passes
 	 * through unchanged. Falling back keeps those readable instead of turning
 	 * them into a hard read failure.
 	 */
-	private async decodeStoredValue(
+	private decodeStoredValue(
 		value: unknown,
-	): Promise<Uint8Array | undefined> {
+	): Uint8Array | undefined | Promise<Uint8Array | undefined> {
 		if (value == null) return undefined;
 
 		let raw: Uint8Array;
@@ -429,62 +521,98 @@ export class LevelDbChunkStore implements ChunkStorage {
 			return undefined;
 		}
 
-		try {
-			return await decompressBlob(raw);
-		} catch {
-			return raw;
+		/*
+		 * Synchronous fast path. Only deflate-framed values need async work.
+		 * Raw-framed (uniform/air chunks, tiny or incompressible blobs) and
+		 * legacy unframed values are resolved without allocating a promise,
+		 * mirroring decompressBlob's framing rules exactly.
+		 */
+		if (raw.byteLength === 0) return raw;
+
+		const marker = raw[0];
+
+		if (marker === BLOB_MARKER_RAW) return raw.subarray(1);
+		if (marker !== BLOB_MARKER_DEFLATE) return raw;
+
+		return decompressBlob(raw).catch(() => raw);
+	}
+
+	/**
+	 * True when the NEWEST queued operation for this key is a delete.
+	 *
+	 * Reads use this instead of a standalone shadow set: a put queued after a
+	 * delete replaces the map entry, so it is not shadowed by the older
+	 * delete, and a rejected delete's tracking is removed on settle.
+	 */
+	private isPendingDelete(nk: number): boolean {
+		const pending = this.pendingChunks.get(nk);
+		return pending !== undefined && pending.kind === WriteOperationKind.Delete;
+	}
+
+	async readChunks(
+		coords: readonly ChunkCoord[],
+	): Promise<Map<string, Uint8Array>> {
+		while (true) {
+			const results = new Map<string, Uint8Array>();
+
+			const { missesNumeric, missesStrings, missCount } =
+				await this.chunkBatchFetch({
+					coords,
+					results,
+					commitHit: (r, nk, sk, data) => {
+						this.touched.add(nk);
+						r.set(sk, data);
+					},
+				});
+
+			if (missCount === 0 || !this.db) return results;
+
+			const found = await this._getMany(missesStrings);
+			let retry = false;
+
+			for (let i = 0; i < missCount; i++) {
+				const nk = missesNumeric[i];
+
+				/*
+				 * Any operation queued during _getMany() makes its result
+				 * potentially stale. Retry the batch after the operation settles.
+				 */
+				if (this.pendingChunks.has(nk)) {
+					retry = true;
+					break;
+				}
+
+				const sk = missesStrings[i];
+				const data = found.get(sk);
+				if (data === undefined) continue;
+
+				this.addToCache(nk, data);
+				results.set(sk, data);
+			}
+
+			if (!retry) return results;
+
+			await this.waitForChunkOperations(missesNumeric);
 		}
 	}
 
-	async readChunk(
-		cx: number,
-		cy: number,
-		cz: number,
-		key?: string,
-	): Promise<Uint8Array | undefined> {
-		const nk = packChunkKeyNumeric(cx, cy, cz);
-		const pendingDeletes = this.pendingDeletes;
+	private async waitForChunkOperations(
+		numericKeys: readonly number[],
+	): Promise<void> {
+		while (true) {
+			let waits: Set<Promise<void>> | null = null;
 
-		if (pendingDeletes.has(nk)) return undefined;
+			for (let i = 0; i < numericKeys.length; i++) {
+				const pending = this.pendingChunks.get(numericKeys[i]);
 
-		const cached = this.cache.get(nk);
-		if (cached !== undefined) {
-			this.touched.add(nk);
-			return cached;
-		}
-
-		const pending = this.pendingWrites.get(nk);
-		if (pending !== undefined) {
-			try {
-				await pending;
-			} catch {
-				// Preserve the original behavior: retry the visible state.
+				if (pending !== undefined) {
+					(waits ??= new Set()).add(pending.promise);
+				}
 			}
 
-			if (pendingDeletes.has(nk)) return undefined;
-
-			const fresh = this.cache.get(nk);
-			if (fresh !== undefined) {
-				this.touched.add(nk);
-				return fresh;
-			}
+			if (waits === null) return;
+			await Promise.allSettled(waits);
 		}
-
-		const db = this.db;
-		if (!db) return undefined;
-
-		/*
-		 * Delay allocating the string until the operation actually reaches
-		 * the database. Cache hits and pending deletes allocate no key string.
-		 */
-		const data = await this.decodeStoredValue(
-			await db.get(key ?? chunkKey(cx, cy, cz)),
-		);
-
-		if (data === undefined || pendingDeletes.has(nk)) return undefined;
-
-		this.addToCache(nk, data);
-		return data;
 	}
 
 	/**
@@ -493,19 +621,23 @@ export class LevelDbChunkStore implements ChunkStorage {
 	 *
 	 * Phases identical across all of them are performed here:
 	 *  1. Scan `coords`, serving cache hits via `commitHit` (which also
-	 *     touches the LRU order) and collecting pending-DW misses with
-	 *     missSeen-based dedup.
-	 *  2. Await `Promise.allSettled` over pending writes, then re-serve
-	 *     settled cache hits and compact the miss arrays in place.
+	 *     touches the LRU order), skipping keys whose newest queued op is a
+	 *     delete, and collecting misses with missSeen-based dedup.
+	 *  2. Await `Promise.allSettled` over pending chunk operations, then
+	 *     re-serve settled cache hits and compact the miss arrays in place.
 	 *
-	 * The DB fetch/merge phase deliberately stays in each caller: read mode
-	 * re-checks pendingDeletes after the fetch, while presence mode merges
-	 * the returned key/presence sets without one.
+	 * The DB fetch/merge phase deliberately stays in each caller: read and
+	 * presence modes both re-check for mid-flight deletes after the fetch.
 	 */
 	private async chunkBatchFetch<TR>(args: {
 		coords: readonly ChunkCoord[];
 		results: TR;
 		commitHit: (results: TR, nk: number, sk: string, data: Uint8Array) => void;
+		/**
+		 * False for the numeric accessors: their commitHit ignores the string
+		 * key, so hits skip building it (one string allocation per hit).
+		 */
+		needsKey?: boolean;
 	}): Promise<{
 		results: TR;
 		missesNumeric: number[];
@@ -513,43 +645,44 @@ export class LevelDbChunkStore implements ChunkStorage {
 		missCount: number;
 	}> {
 		const { coords, results, commitHit } = args;
+		const needsKey = args.needsKey !== false;
 		const missesNumeric: number[] = [];
 		const missesStrings: string[] = [];
 
-		const pendingDeletes = this.pendingDeletes;
-		const pendingWrites = this.pendingWrites;
 		const cache = this.cache;
-
 		let missSeen: Set<number> | null = null;
 
 		for (let i = 0, length = coords.length; i < length; i++) {
 			const coord = coords[i];
 			const nk = packChunkKeyNumeric(coord.cx, coord.cy, coord.cz);
+			const pending = this.pendingChunks.get(nk);
 
-			if (pendingDeletes.has(nk)) continue;
-
-			const cached = cache.get(nk);
-			if (cached !== undefined) {
-				commitHit(
-					results,
-					nk,
-					coord.key ?? chunkKey(coord.cx, coord.cy, coord.cz),
-					cached,
-				);
+			if (pending?.kind === WriteOperationKind.Delete) {
 				continue;
 			}
 
-			if (missesNumeric.length !== 0) {
-				if (missSeen === null) {
-					missSeen = new Set<number>();
-					for (let j = 0; j < missesNumeric.length; j++) {
-						missSeen.add(missesNumeric[j]);
-					}
-				}
+			if (pending === undefined) {
+				const cached = cache.get(nk);
 
-				if (missSeen.has(nk)) continue;
-				missSeen.add(nk);
+				if (cached !== undefined) {
+					commitHit(
+						results,
+						nk,
+						needsKey
+							? (coord.key ?? chunkKey(coord.cx, coord.cy, coord.cz))
+							: "",
+						cached,
+					);
+					continue;
+				}
 			}
+
+			if (missSeen === null && missesNumeric.length !== 0) {
+				missSeen = new Set(missesNumeric);
+			}
+
+			if (missSeen?.has(nk)) continue;
+			missSeen?.add(nk);
 
 			missesNumeric.push(nk);
 			missesStrings.push(coord.key ?? chunkKey(coord.cx, coord.cy, coord.cz));
@@ -563,120 +696,158 @@ export class LevelDbChunkStore implements ChunkStorage {
 		};
 
 		if (out.missCount === 0 || !this.db) return out;
-		const missCount = out.missCount;
 
-		let waits: Promise<void>[] | null = null;
+		/*
+		 * Wait through chains of replacement operations, not only the promises
+		 * visible during the initial scan.
+		 */
+		await this.waitForChunkOperations(missesNumeric);
 
-		for (let i = 0; i < missCount; i++) {
-			const pending = pendingWrites.get(missesNumeric[i]);
-			if (pending !== undefined) {
-				if (waits === null) waits = [];
-				waits.push(pending);
-			}
-		}
+		let writeIndex = 0;
 
-		if (waits !== null) {
-			await Promise.allSettled(waits);
+		for (let i = 0; i < out.missCount; i++) {
+			const nk = missesNumeric[i];
+			const sk = missesStrings[i];
 
-			let writeIndex = 0;
+			if (this.isPendingDelete(nk)) continue;
 
-			for (let i = 0; i < missCount; i++) {
-				const nk = missesNumeric[i];
-				const sk = missesStrings[i];
-
-				if (pendingDeletes.has(nk)) continue;
-
-				const cached = cache.get(nk);
-				if (cached !== undefined) {
-					commitHit(results, nk, sk, cached);
-					continue;
-				}
-
+			/*
+			 * Normally no operation remains after waitForChunkOperations().
+			 * Keep this guard for an operation queued synchronously between the
+			 * helper returning and this loop.
+			 */
+			if (this.pendingChunks.has(nk)) {
 				missesNumeric[writeIndex] = nk;
 				missesStrings[writeIndex] = sk;
 				writeIndex++;
+				continue;
 			}
 
-			missesNumeric.length = writeIndex;
-			missesStrings.length = writeIndex;
-			out.missCount = writeIndex;
+			const cached = cache.get(nk);
+
+			if (cached !== undefined) {
+				commitHit(results, nk, sk, cached);
+				continue;
+			}
+
+			missesNumeric[writeIndex] = nk;
+			missesStrings[writeIndex] = sk;
+			writeIndex++;
 		}
+
+		missesNumeric.length = writeIndex;
+		missesStrings.length = writeIndex;
+		out.missCount = writeIndex;
 
 		return out;
 	}
 
-	async readChunks(
-		coords: readonly ChunkCoord[],
-	): Promise<Map<string, Uint8Array>> {
-		const results = new Map<string, Uint8Array>();
-
-		const { missesNumeric, missesStrings, missCount } =
-			await this.chunkBatchFetch({
-				coords,
-				results,
-				commitHit: (r, _nk, sk, data) => {
-					this.touched.add(_nk);
-					r.set(sk, data);
-				},
-			});
-
-		if (missCount === 0 || !this.db) return results;
-
-		const found = await this._getMany(missesStrings);
+	async readChunk(
+		cx: number,
+		cy: number,
+		cz: number,
+		key?: string,
+	): Promise<Uint8Array | undefined> {
+		const nk = packChunkKeyNumeric(cx, cy, cz);
 
 		/*
-		 * Iterate the request arrays and use Map.get().
-		 *
-		 * The original iterated found and linearly searched misses for every
-		 * result, making this section O(n²), with a split-based fallback that
-		 * allocated another array and three substrings.
+		 * Any pending operation may invalidate the current cache value:
+		 * - Delete means immediately absent.
+		 * - Put means the cached/DB value may be the previous version, so wait.
 		 */
-		for (let i = 0; i < missCount; i++) {
-			const nk = missesNumeric[i];
-			if (this.pendingDeletes.has(nk)) continue;
+		while (true) {
+			const pending = this.pendingChunks.get(nk);
 
-			const sk = missesStrings[i];
-			const data = found.get(sk);
-			if (data === undefined) continue;
+			if (pending?.kind === WriteOperationKind.Delete) {
+				return undefined;
+			}
 
-			this.addToCache(nk, data);
-			results.set(sk, data);
+			if (pending !== undefined) {
+				try {
+					await pending.promise;
+				} catch {
+					// Inspect the durable state after failure.
+				}
+
+				/*
+				 * A newer operation may have replaced the one just awaited.
+				 * Loop until there is no pending operation for this key.
+				 */
+				if (this.pendingChunks.has(nk)) {
+					continue;
+				}
+			}
+
+			break;
 		}
 
-		return results;
+		const cached = this.cache.get(nk);
+		if (cached !== undefined) {
+			this.touched.add(nk);
+			return cached;
+		}
+
+		const db = this.db;
+		if (!db) return undefined;
+
+		const storageKey = key ?? chunkKey(cx, cy, cz);
+		const data = await this.decodeStoredValue(await db.get(storageKey));
+
+		/*
+		 * An operation may have been queued while the DB read/decode was running.
+		 * Never publish bytes read before that operation.
+		 */
+		if (this.pendingChunks.has(nk)) {
+			return this.readChunk(cx, cy, cz, storageKey);
+		}
+
+		if (data === undefined) return undefined;
+
+		this.addToCache(nk, data);
+		return data;
 	}
 
 	async readChunksNumeric(
 		coords: readonly ChunkCoord[],
 	): Promise<Map<number, Uint8Array>> {
-		const results = new Map<number, Uint8Array>();
+		while (true) {
+			const results = new Map<number, Uint8Array>();
 
-		const { missesNumeric, missesStrings, missCount } =
-			await this.chunkBatchFetch({
-				coords,
-				results,
-				commitHit: (r, nk, _sk, data) => {
-					this.touched.add(nk);
-					r.set(nk, data);
-				},
-			});
+			const { missesNumeric, missesStrings, missCount } =
+				await this.chunkBatchFetch({
+					coords,
+					results,
+					commitHit: (r, nk, _sk, data) => {
+						this.touched.add(nk);
+						r.set(nk, data);
+					},
+					needsKey: false,
+				});
 
-		if (missCount === 0 || !this.db) return results;
+			if (missCount === 0 || !this.db) return results;
 
-		const found = await this._getMany(missesStrings);
+			const found = await this._getMany(missesStrings);
+			let retry = false;
 
-		for (let i = 0; i < missCount; i++) {
-			const nk = missesNumeric[i];
-			if (this.pendingDeletes.has(nk)) continue;
+			for (let i = 0; i < missCount; i++) {
+				const nk = missesNumeric[i];
 
-			const data = found.get(missesStrings[i]);
-			if (data === undefined) continue;
+				if (this.pendingChunks.has(nk)) {
+					retry = true;
+					break;
+				}
 
-			this.addToCache(nk, data);
-			results.set(nk, data);
+				const data = found.get(missesStrings[i]);
+				if (data === undefined) continue;
+
+				this.addToCache(nk, data);
+				results.set(nk, data);
+			}
+
+			if (!retry) return results;
+
+			await this.waitForChunkOperations(missesNumeric);
 		}
-
-		return results;
 	}
 
 	async hasChunk(
@@ -686,90 +857,112 @@ export class LevelDbChunkStore implements ChunkStorage {
 		key?: string,
 	): Promise<boolean> {
 		const nk = packChunkKeyNumeric(cx, cy, cz);
-		const pendingDeletes = this.pendingDeletes;
 
-		if (pendingDeletes.has(nk)) return false;
+		await this.waitForChunkOperations([nk]);
 
-		if (this.cache.get(nk) !== undefined) {
+		const cached = this.cache.get(nk);
+		if (cached !== undefined) {
 			this.touched.add(nk);
 			return true;
-		}
-
-		const pending = this.pendingWrites.get(nk);
-		if (pending !== undefined) {
-			try {
-				await pending;
-			} catch {
-				// Preserve the original behavior: inspect visible state.
-			}
-
-			if (pendingDeletes.has(nk)) return false;
-
-			if (this.cache.get(nk) !== undefined) {
-				this.touched.add(nk);
-				return true;
-			}
 		}
 
 		const db = this.db;
 		if (!db) return false;
 
+		const storageKey = key ?? chunkKey(cx, cy, cz);
+		const found = await this._hasMany([storageKey]);
+
 		/*
-		 * Existence check only. db.get() would read the value and, in the
-		 * browser, inflate the whole blob just to test for presence.
-		 * _hasMany uses getKey (IndexedDB) / raw getMany (Node): no decode.
+		 * A put or delete may have started while _hasMany() was running.
+		 * Retry instead of publishing an answer based on the previous state.
 		 */
-		const k = key ?? chunkKey(cx, cy, cz);
-		const found = await this._hasMany([k]);
-		return found.has(k) && !pendingDeletes.has(nk);
+		if (this.pendingChunks.has(nk)) {
+			return this.hasChunk(cx, cy, cz, storageKey);
+		}
+
+		return found.has(storageKey);
 	}
 
 	async hasChunks(coords: readonly ChunkCoord[]): Promise<Set<string>> {
-		const result = new Set<string>();
+		while (true) {
+			const result = new Set<string>();
 
-		const { missesStrings, missCount } = await this.chunkBatchFetch({
-			coords,
-			results: result,
-			commitHit: (r, nk, sk) => {
-				this.touched.add(nk);
-				r.add(sk);
-			},
-		});
+			const { missesNumeric, missesStrings, missCount } =
+				await this.chunkBatchFetch({
+					coords,
+					results: result,
+					commitHit: (r, nk, sk) => {
+						this.touched.add(nk);
+						r.add(sk);
+					},
+				});
 
-		if (missCount === 0 || !this.db) return result;
+			if (missCount === 0 || !this.db) return result;
 
-		const found = await this._hasMany(missesStrings);
-		for (const key of found) result.add(key);
+			const found = await this._hasMany(missesStrings);
+			let retry = false;
 
-		return result;
+			for (let i = 0; i < missCount; i++) {
+				const nk = missesNumeric[i];
+
+				/*
+				 * Any put or delete started during _hasMany(), so its result may
+				 * describe the previous durable state.
+				 */
+				if (this.pendingChunks.has(nk)) {
+					retry = true;
+					break;
+				}
+
+				const sk = missesStrings[i];
+
+				if (found.has(sk)) {
+					result.add(sk);
+				}
+			}
+
+			if (!retry) return result;
+			await this.waitForChunkOperations(missesNumeric);
+		}
 	}
 
 	async hasChunksNumeric(coords: readonly ChunkCoord[]): Promise<Set<number>> {
-		const result = new Set<number>();
+		while (true) {
+			const result = new Set<number>();
 
-		const { missesNumeric, missesStrings, missCount } =
-			await this.chunkBatchFetch({
-				coords,
-				results: result,
-				commitHit: (r, nk) => {
-					this.touched.add(nk);
-					r.add(nk);
-				},
-			});
+			const { missesNumeric, missesStrings, missCount } =
+				await this.chunkBatchFetch({
+					coords,
+					results: result,
+					commitHit: (r, nk) => {
+						this.touched.add(nk);
+						r.add(nk);
+					},
+					needsKey: false,
+				});
 
-		if (missCount === 0 || !this.db) return result;
+			if (missCount === 0 || !this.db) return result;
 
-		const found = await this._hasMany(missesStrings);
+			const found = await this._hasMany(missesStrings);
+			let retry = false;
 
-		for (let i = 0; i < missCount; i++) {
-			if (found.has(missesStrings[i])) {
-				result.add(missesNumeric[i]);
+			for (let i = 0; i < missCount; i++) {
+				const nk = missesNumeric[i];
+
+				if (this.pendingChunks.has(nk)) {
+					retry = true;
+					break;
+				}
+
+				if (found.has(missesStrings[i])) {
+					result.add(nk);
+				}
 			}
+
+			if (!retry) return result;
+			await this.waitForChunkOperations(missesNumeric);
 		}
-
-		return result;
 	}
-
 	async getMeta(key: string): Promise<string | null> {
 		const storageKey = META_PREFIX + key;
 		const pending = this.pendingMeta.get(storageKey);
@@ -862,11 +1055,12 @@ export class LevelDbChunkStore implements ChunkStorage {
 
 		const nk = packChunkKeyNumeric(cx, cy, cz);
 
-		this.pendingDeletes.add(nk);
-		this.cache.delete(nk);
-		this.touched.delete(nk);
-		this.removeFromOrder(nk);
-
+		/*
+		 * Cache removal and the revision bump happen in
+		 * enqueueWriteJobUnchecked, which tracks the delete in pendingChunks so
+		 * visibility reflects the newest queued op and a rejected delete cleans
+		 * up after itself.
+		 */
 		return this.enqueueSingleWriteUnchecked({
 			kind: WriteOperationKind.Delete,
 			key: key ?? chunkKey(cx, cy, cz),
@@ -887,18 +1081,10 @@ export class LevelDbChunkStore implements ChunkStorage {
 		}
 
 		const operations = new Array<WriteOperation>(length);
-		const pendingDeletes = this.pendingDeletes;
-		const cache = this.cache;
-		const touched = this.touched;
 
 		for (let i = 0; i < length; i++) {
 			const coord = coords[i];
 			const nk = packChunkKeyNumeric(coord.cx, coord.cy, coord.cz);
-
-			pendingDeletes.add(nk);
-			cache.delete(nk);
-			touched.delete(nk);
-			this.removeFromOrder(nk);
 
 			operations[i] = {
 				kind: WriteOperationKind.Delete,
@@ -961,6 +1147,7 @@ export class LevelDbChunkStore implements ChunkStorage {
 				reject,
 				discardPendingWrites,
 				metaGeneration: this.metaGeneration,
+				chunkGeneration: this.writeGeneration,
 			});
 
 			this.forceWritePump();
@@ -1077,55 +1264,102 @@ export class LevelDbChunkStore implements ChunkStorage {
 			};
 		});
 
+		/*
+		 * Each enqueued job gets a generation. clear() captures the current
+		 * generation on its queue entry; processClear then drops pending-chunk
+		 * tracking only for jobs it predates, so jobs enqueued while the clear
+		 * is draining keep their visibility tracking.
+		 */
+		const generation = ++this.writeGeneration;
+
 		this.writeQueue.push({
 			kind: QueueEntryKind.Write,
 			job,
 		});
 
-		this.scheduleWritePump();
-
-		const pendingWrites = this.pendingWrites;
-		let tracked = false;
+		/*
+		 * Register the newest visible operation BEFORE starting the pump, and
+		 * track both puts and deletes so reads observe the latest queued state.
+		 * Tracking deletes here (instead of a shadow set) means a put queued
+		 * after a delete is not shadowed, and a rejected delete removes its
+		 * own tracking in cleanup below instead of leaving a permanent shadow.
+		 */
+		/*
+		 * The tracking record is identical for every op of the same kind in
+		 * this job and is never mutated, so share one per kind instead of
+		 * allocating one per operation (256 per full transaction).
+		 */
+		let putTracking: PendingChunkOperation | undefined;
+		let deleteTracking: PendingChunkOperation | undefined;
 
 		for (let i = 0, length = operations.length; i < length; i++) {
 			const operation = operations[i];
 
-			if (
-				operation.kind !== WriteOperationKind.Put ||
-				operation.key.charCodeAt(0) === META_PREFIX_CODE
-			) {
+			if (operation.key.charCodeAt(0) === META_PREFIX_CODE) {
 				continue;
 			}
 
 			const nk = operation.numericKey ?? chunkKeyToNumeric(operation.key);
 
 			operation.numericKey = nk;
-			pendingWrites.set(nk, promise);
-			tracked = true;
+
+			let tracking: PendingChunkOperation;
+
+			if (operation.kind === WriteOperationKind.Delete) {
+				tracking = deleteTracking ??= {
+					promise,
+					generation,
+					kind: WriteOperationKind.Delete,
+				};
+			} else {
+				tracking = putTracking ??= {
+					promise,
+					generation,
+					kind: WriteOperationKind.Put,
+				};
+			}
+
+			this.pendingChunks.set(nk, tracking);
+
+			if (operation.kind === WriteOperationKind.Delete) {
+				this.deleteCached(nk);
+			}
 		}
 
-		if (tracked) {
-			const cleanup = (): void => {
-				for (let i = 0, length = operations.length; i < length; i++) {
-					const operation = operations[i];
+		const cleanup = (): void => {
+			for (let i = 0, length = operations.length; i < length; i++) {
+				const operation = operations[i];
 
-					if (
-						operation.kind !== WriteOperationKind.Put ||
-						operation.key.charCodeAt(0) === META_PREFIX_CODE
-					) {
-						continue;
-					}
-
-					const nk = operation.numericKey ?? chunkKeyToNumeric(operation.key);
-
-					if (pendingWrites.get(nk) === promise) {
-						pendingWrites.delete(nk);
-					}
+				if (operation.key.charCodeAt(0) === META_PREFIX_CODE) {
+					continue;
 				}
-			};
 
-			void promise.then(cleanup, cleanup);
-		}
+				const nk = operation.numericKey ?? chunkKeyToNumeric(operation.key);
+
+				const current = this.pendingChunks.get(nk);
+
+				/*
+				 * Never remove tracking installed by a newer operation for the
+				 * same chunk: if the entry's promise is not this job's, some
+				 * later job owns it.
+				 */
+				if (current !== undefined && current.promise === promise) {
+					this.pendingChunks.delete(nk);
+
+					/*
+					 * With no pending op for this key, reclaim its revision if
+					 * no inflate is still in flight. This is what keeps a key
+					 * that was written once and then deleted from leaking a
+					 * revision entry for the rest of the session.
+					 */
+					this.maybeReclaimRevision(nk);
+				}
+			}
+		};
+
+		void promise.then(cleanup, cleanup);
+
+		this.scheduleWritePump();
 
 		return promise;
 	}
@@ -1369,13 +1603,43 @@ export class LevelDbChunkStore implements ChunkStorage {
 		resolve: () => void;
 		reject: (error: Error) => void;
 		metaGeneration: number;
+		chunkGeneration: number;
 	}): Promise<void> {
 		const db = this.db;
 
 		this.clearMetaShadowsThrough(entry.metaGeneration);
-		this.pendingDeletes.clear();
-		this.pendingWrites.clear();
+
+		/*
+		 * Drop only the pending-chunk tracking that PREDATES this clear.
+		 *
+		 * In the normal path every op enqueued before the clear entry has
+		 * already committed (and untracked itself), but ops enqueued AFTER the
+		 * clear entry — during the db.clear() await — are still pending and
+		 * will commit afterward. Their tracking must survive so reads keep
+		 * waiting on them. A blanket clear() would wipe those.
+		 * Generation also covers the discardPendingWrites path, where pre-clear
+		 * jobs are cancelled (never committing, never self-untracking) and
+		 * their entries are still present here.
+		 */
+		const chunkGeneration = entry.chunkGeneration;
+		for (const [nk, pending] of this.pendingChunks) {
+			if (pending.generation <= chunkGeneration) {
+				this.pendingChunks.delete(nk);
+			}
+		}
+
+		/*
+		 * Invalidate in-flight inflates for the wiped DB. The epoch bump is
+		 * essential: a plain cacheRevisions.clear() is insufficient because a
+		 * stale inflate that captured revision N would compare equal to a
+		 * post-clear revision that wraps back to N. Incrementing the epoch
+		 * makes every pre-clear inflate fail the epoch check.
+		 */
+		this.cacheEpoch++;
+		this.cacheRevisions.clear();
+
 		this.cache.clear();
+		this.cacheBytes = 0;
 		this.touched.clear();
 		this.order.length = 0;
 		this.orderIndex.clear();
@@ -1421,19 +1685,36 @@ export class LevelDbChunkStore implements ChunkStorage {
 			return;
 		}
 
+		const revision = this.cacheRevisions.get(nk) ?? 0;
+		const epoch = this.cacheEpoch;
+
 		this.pendingCacheInflates++;
+		this.pendingInflateCount.set(
+			nk,
+			(this.pendingInflateCount.get(nk) ?? 0) + 1,
+		);
 
 		const finish = (decoded: Uint8Array | null): void => {
 			this.pendingCacheInflates--;
 
-			/*
-			 * A delete may have been queued for this key while the inflate was in
-			 * flight. Caching now would resurrect the entry and the read path
-			 * would serve a chunk that no longer exists.
-			 */
-			if (decoded !== null && !this.pendingDeletes.has(nk)) {
+			const remaining = (this.pendingInflateCount.get(nk) ?? 1) - 1;
+
+			if (remaining === 0) {
+				this.pendingInflateCount.delete(nk);
+			} else {
+				this.pendingInflateCount.set(nk, remaining);
+			}
+
+			if (
+				decoded !== null &&
+				this.cacheEpoch === epoch &&
+				this.cacheRevisions.get(nk) === revision &&
+				!this.pendingChunks.has(nk)
+			) {
 				this.addToCache(nk, decoded);
 			}
+
+			this.maybeReclaimRevision(nk);
 		};
 
 		void decompressBlob(compressed).then(
@@ -1447,10 +1728,6 @@ export class LevelDbChunkStore implements ChunkStorage {
 		preparedOps: readonly WriteOperation[],
 		preparedCount: number,
 	): void {
-		const pendingDeletes = this.pendingDeletes;
-		const cache = this.cache;
-		const touched = this.touched;
-
 		for (let i = 0; i < preparedCount; i++) {
 			const job = preparedJobs[i];
 			if (job.cancelled) continue;
@@ -1464,47 +1741,59 @@ export class LevelDbChunkStore implements ChunkStorage {
 
 			operation.numericKey = nk;
 
-			if (operation.kind === WriteOperationKind.Put) {
-				if (!(operation.value instanceof Uint8Array)) {
-					continue;
-				}
-
-				pendingDeletes.delete(nk);
-
-				if (!operation.preCompressed) {
-					this.addToCache(nk, operation.value);
-					continue;
-				}
-
+			if (operation.kind === WriteOperationKind.Delete) {
 				/*
-				 * A preCompressed write is the REMOTE CHUNK path: these are the
-				 * compressed wire bytes the chunk provider deliberately kept
-				 * compressed (see RemoteChunkProvider's deflated handlers —
-				 * queueing the decoded arrays instead would pin 33-98 KB of typed
-				 * arrays per chunk until the write landed).
-				 *
-				 * This inflate used to be AWAITED here, which is the expensive
-				 * part: the write pump is strictly sequential, so a transaction of
-				 * N remote chunks performed N full-chunk inflates before the next
-				 * transaction could even be prepared. On a reconnect that is
-				 * hundreds of decodes on the frame thread, all to populate a read
-				 * cache.
-				 *
-				 * It is now filled asynchronously under a small in-flight bound.
-				 * The write has already committed, so nothing depends on the cache
-				 * being warm; every read site falls through to the store on a miss
-				 * (see getChunk — it awaits the pending write, re-checks, then
-				 * reads). The bound stops a fast pump from queueing inflates
-				 * faster than they retire, in which case we simply skip caching
-				 * and accept the read.
+				 * Bump the revision separately from the cache removal: a delete
+				 * committed for this key is a new version, so any in-flight
+				 * inflate for an earlier write must see a mismatch. The revision
+				 * must survive the cache deletion, so the two steps are split.
 				 */
-				this.scheduleCacheInflate(nk, operation.value);
-			} else {
-				pendingDeletes.delete(nk);
-				cache.delete(nk);
-				touched.delete(nk);
-				this.removeFromOrder(nk);
+				this.bumpCacheRevision(nk);
+				this.deleteCachedWithoutRevision(nk);
+				continue;
 			}
+
+			if (!(operation.value instanceof Uint8Array)) {
+				continue;
+			}
+
+			/*
+			 * Every committed put is a new version of this key. Bumping the
+			 * revision here (not only in scheduleCacheInflate) is what lets a
+			 * plain put or a delete invalidate a still-in-flight inflate from an
+			 * earlier preCompressed write of the same key. scheduleCacheInflate
+			 * reads the fresh revision below.
+			 */
+			this.bumpCacheRevision(nk);
+
+			if (!operation.preCompressed) {
+				this.addToCache(nk, operation.value);
+				continue;
+			}
+
+			/*
+			 * A preCompressed write is the REMOTE CHUNK path: these are the
+			 * compressed wire bytes the chunk provider deliberately kept
+			 * compressed (see RemoteChunkProvider's deflated handlers —
+			 * queueing the decoded arrays instead would pin 33-98 KB of typed
+			 * arrays per chunk until the write landed).
+			 *
+			 * This inflate used to be AWAITED here, which is the expensive
+			 * part: the write pump is strictly sequential, so a transaction of
+			 * N remote chunks performed N full-chunk inflates before the next
+			 * transaction could even be prepared. On a reconnect that is
+			 * hundreds of decodes on the frame thread, all to populate a read
+			 * cache.
+			 *
+			 * It is now filled asynchronously under a small in-flight bound.
+			 * The write has already committed, so nothing depends on the cache
+			 * being warm; every read site falls through to the store on a miss
+			 * (see getChunk — it awaits the pending write, re-checks, then
+			 * reads). The bound stops a fast pump from queueing inflates
+			 * faster than they retire, in which case we simply skip caching
+			 * and accept the read.
+			 */
+			this.scheduleCacheInflate(nk, operation.value);
 		}
 	}
 
@@ -1622,26 +1911,28 @@ export class LevelDbChunkStore implements ChunkStorage {
 		if (length === 0 || !db) return results;
 
 		try {
-			const values: Array<unknown> = await db.getMany(keys);
+			const values: unknown[] = await db.getMany(keys);
 
-			/*
-			 * Decode in bounded waves, matching the IndexedDB batch read path.
-			 * Every value must go through decodeStoredValue — the Node backend
-			 * stores framed bytes, so handing them straight back produced blob
-			 * headers read out of deflate bytes (the "Invalid typed array
-			 * length" failures seen on the server's batch read path).
-			 */
-			await mapInWaves(
-				keys.map((_, index) => index),
-				CODEC_WAVE_SIZE,
-				async (index) => {
-					const decoded = await this.decodeStoredValue(values[index]);
+			for (let start = 0; start < length; start += CODEC_WAVE_SIZE) {
+				const end = Math.min(start + CODEC_WAVE_SIZE, length);
+				let tasks: Promise<void>[] | null = null;
 
-					if (decoded !== undefined) {
+				for (let index = start; index < end; index++) {
+					const decoded = this.decodeStoredValue(values[index]);
+
+					if (decoded instanceof Promise) {
+						(tasks ??= []).push(
+							decoded.then((bytes) => {
+								if (bytes !== undefined) results.set(keys[index], bytes);
+							}),
+						);
+					} else if (decoded !== undefined) {
 						results.set(keys[index], decoded);
 					}
-				},
-			);
+				}
+
+				if (tasks !== null) await Promise.all(tasks);
+			}
 		} catch (error) {
 			console.warn(`[LevelDb] _getMany failed for ${length} keys:`, error);
 		}
@@ -1649,27 +1940,100 @@ export class LevelDbChunkStore implements ChunkStorage {
 		return results;
 	}
 
-	private addToCache(key: number, data: Uint8Array): void {
-		const maxCacheSize = this.maxCacheSize;
-		if (maxCacheSize === 0) return;
-
-		const cache = this.cache;
-
-		if (cache.get(key) !== undefined) {
-			cache.set(key, data);
-			this.touched.add(key);
-			return;
-		}
-
-		if (cache.size >= maxCacheSize) this.evictOne();
-
-		cache.set(key, data);
-
-		const order = this.order;
-		order.push(key);
-		this.orderIndex.set(key, order.length - 1);
+	/**
+	 * Increment and return the revision for a key. The revision is the version
+	 * stamp in-flight inflates compare against; every committed put/delete is a
+	 * new version.
+	 */
+	private bumpCacheRevision(key: number): number {
+		const revision = (this.cacheRevisions.get(key) ?? 0) + 1;
+		this.cacheRevisions.set(key, revision);
+		return revision;
 	}
 
+	/**
+	 * Remove a key from the cache and its byte/LRU bookkeeping WITHOUT
+	 * touching the revision. Separating this from the revision bump avoids a
+	 * double increment when a caller needs to bump once and remove the entry.
+	 */
+	private deleteCachedWithoutRevision(key: number): void {
+		const previous = this.cache.get(key);
+		if (previous === undefined) return;
+
+		this.cache.delete(key);
+		this.cacheBytes -= previous.byteLength;
+		this.touched.delete(key);
+		this.removeFromOrder(key);
+	}
+
+	/**
+	 * Bump the revision (invalidating in-flight inflates) and remove the cache
+	 * entry. Used for queued deletes, where the revision must outlive the
+	 * cache deletion so a still-in-flight inflate sees a mismatch.
+	 */
+	private deleteCached(key: number): void {
+		this.bumpCacheRevision(key);
+		this.deleteCachedWithoutRevision(key);
+	}
+
+	/**
+	 * Drop a key's revision entry when nothing still depends on it.
+	 *
+	 * cacheRevisions is keyed by chunk key and would otherwise grow without
+	 * bound over the lifetime of a large world. A revision is only READ by an
+	 * in-flight inflate (comparing against the value it captured), so it is
+	 * safe to reclaim once no inflate is in flight for the key AND no pending
+	 * operation references it. The next op re-bumps from a fresh baseline; the
+	 * cacheEpoch guard covers the wrap-across-clear case, so resetting within
+	 * a single epoch is safe.
+	 */
+	private maybeReclaimRevision(key: number): void {
+		if ((this.pendingInflateCount.get(key) ?? 0) !== 0) return;
+		if (this.pendingChunks.has(key)) return;
+		this.cacheRevisions.delete(key);
+	}
+
+	private addToCache(key: number, data: Uint8Array): void {
+		const maxCacheBytes = this.maxCacheBytes;
+		if (maxCacheBytes === 0 || data.byteLength > maxCacheBytes) return;
+
+		const cache = this.cache;
+		const previous = cache.get(key);
+
+		if (previous !== undefined) {
+			cache.set(key, data);
+			this.cacheBytes += data.byteLength - previous.byteLength;
+			this.touched.add(key);
+		} else {
+			cache.set(key, data);
+			this.cacheBytes += data.byteLength;
+
+			const order = this.order;
+			order.push(key);
+			this.orderIndex.set(key, order.length - 1);
+		}
+
+		while (this.cacheBytes > maxCacheBytes && cache.size > 0) {
+			this.evictOne();
+		}
+
+		/*
+		 * Reclaim this key's revision when quiescent. Read-populated and
+		 * committed keys would otherwise accumulate a revision entry forever
+		 * (cacheRevisions is keyed by chunk key). Safe here: any in-flight
+		 * inflate for this key is tracked in pendingInflateCount, and a
+		 * pending op keeps the key in pendingChunks, so reclaim only fires
+		 * once neither holds.
+		 */
+		this.maybeReclaimRevision(key);
+	}
+
+	/**
+	 * Evict one entry from the LRU order, updating the byte accounting.
+	 *
+	 * Called only from addToCache's `while (cacheBytes > maxCacheBytes)`
+	 * loop, so the entry being removed always exists in the cache.
+	 */
 	private evictOne(): void {
 		const cache = this.cache;
 		const touched = this.touched;
@@ -1700,8 +2064,13 @@ export class LevelDbChunkStore implements ChunkStorage {
 				continue;
 			}
 
+			const evicted = cache.get(key);
 			cache.delete(key);
+			if (evicted !== undefined) {
+				this.cacheBytes -= evicted.byteLength;
+			}
 			this.removeFromOrder(key);
+			this.maybeReclaimRevision(key);
 			return;
 		}
 
@@ -1711,8 +2080,13 @@ export class LevelDbChunkStore implements ChunkStorage {
 			if (this.hand >= length) this.hand = 0;
 
 			const key = order[this.hand];
+			const evicted = cache.get(key);
 			cache.delete(key);
+			if (evicted !== undefined) {
+				this.cacheBytes -= evicted.byteLength;
+			}
 			this.removeFromOrder(key);
+			this.maybeReclaimRevision(key);
 		}
 	}
 
@@ -1778,23 +2152,20 @@ class IndexedDbStore {
 		const db = this.db;
 		if (!db) throw new Error("IndexedDbStore not open");
 
-		const raw = await new Promise<Uint8Array | string | undefined>(
-			(resolve, reject) => {
-				const tx = db.transaction(this.storeName, "readonly");
-				const request = tx.objectStore(this.storeName).get(key);
+		/*
+		 * Raw stored representation only. Decompression is centralized in
+		 * LevelDbChunkStore.decodeStoredValue() — the browser batch path used
+		 * to decompress here AND again in _getMany, so the same bytes were
+		 * inflated twice per read.
+		 */
+		return new Promise<Uint8Array | string | undefined>((resolve, reject) => {
+			const tx = db.transaction(this.storeName, "readonly");
+			const request = tx.objectStore(this.storeName).get(key);
 
-				request.onsuccess = () => resolve(this.normalizeValue(request.result));
-				request.onerror = () => reject(request.error);
-			},
-		);
-
-		if (!(raw instanceof Uint8Array)) return raw;
-
-		try {
-			return await decompressBlob(raw);
-		} catch {
-			return raw;
-		}
+			request.onsuccess = () => resolve(this.normalizeValue(request.result));
+			request.onerror = () =>
+				reject(request.error ?? new Error("IndexedDB get failed"));
+		});
 	}
 
 	async put(key: string, value: Uint8Array | string): Promise<void> {
@@ -1896,9 +2267,12 @@ class IndexedDbStore {
 		if (count === 0) return [];
 
 		/*
+		 * Returns the COMPRESSED/RAW stored values in one result array.
+		 * The caller (LevelDbChunkStore._getMany) performs the bounded
+		 * decompression exactly once. String records, which are metadata,
+		 * remain undefined.
+		 *
 		 * Use one result array instead of rawValues plus finalResults.
-		 * Chunk records are byte values. String records, which are metadata,
-		 * remain undefined just as in the original returned result.
 		 */
 		const results = await new Promise<Array<Uint8Array | undefined>>(
 			(resolve, reject) => {
@@ -1929,6 +2303,12 @@ class IndexedDbStore {
 							values[i] = value;
 						} else if (value instanceof ArrayBuffer) {
 							values[i] = new Uint8Array(value);
+						} else if (ArrayBuffer.isView(value)) {
+							values[i] = new Uint8Array(
+								value.buffer,
+								value.byteOffset,
+								value.byteLength,
+							);
 						}
 
 						if (--pending === 0 && !settled) {
@@ -1942,28 +2322,6 @@ class IndexedDbStore {
 			},
 		);
 
-		/*
-		 * The index list is substantially smaller than creating a second
-		 * count-sized result array. It also preserves bounded waves.
-		 */
-		const compressedIndexes: number[] = [];
-
-		for (let i = 0; i < count; i++) {
-			if (results[i] !== undefined) {
-				compressedIndexes.push(i);
-			}
-		}
-
-		await mapInWaves(compressedIndexes, CODEC_WAVE_SIZE, async (index) => {
-			const raw = results[index]!;
-
-			try {
-				results[index] = await decompressBlob(raw);
-			} catch {
-				results[index] = raw;
-			}
-		});
-
 		return results;
 	}
 
@@ -1971,6 +2329,9 @@ class IndexedDbStore {
 		if (value instanceof Uint8Array) return value;
 		if (value instanceof ArrayBuffer) {
 			return new Uint8Array(value);
+		}
+		if (ArrayBuffer.isView(value)) {
+			return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
 		}
 		if (typeof value === "string") return value;
 		return undefined;
