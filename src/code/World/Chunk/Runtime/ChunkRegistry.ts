@@ -231,6 +231,34 @@ export function unregisterChunk(chunk: Chunk): void {
 	invalidateFastChunkCache(chunk);
 }
 
+/**
+ * Read a chunk WITHOUT touching the fast cache.
+ *
+ * getChunkFast caches misses and evicts round-robin, so a streaming pass that
+ * probes thousands of mostly-empty coordinates flushes the entries physics and
+ * meshing depend on. Scan paths (shell / movement-ring / readiness sweeps) use
+ * peekChunk instead; keep getChunkFast for repeated-access callers (voxel
+ * reads, the mesher, neighbour links).
+ */
+export function peekChunk(
+	x: number,
+	y: number,
+	z: number,
+): Chunk | undefined {
+	if (
+		x >= NUMERIC_XZ_MIN &&
+		x < NUMERIC_XZ_MAX &&
+		z >= NUMERIC_XZ_MIN &&
+		z < NUMERIC_XZ_MAX &&
+		y >= NUMERIC_Y_MIN &&
+		y < NUMERIC_Y_MAX
+	) {
+		return chunkByNumericKey.get(packChunkKeyFast(x, y, z));
+	}
+
+	return chunkInstances.get(packCoords(x, y, z));
+}
+
 export function getChunkFast(
 	x: number,
 	y: number,

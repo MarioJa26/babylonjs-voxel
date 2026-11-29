@@ -231,15 +231,23 @@ export class Chunk {
 		return this._isModified;
 	}
 	set isModified(v: boolean) {
+		/*
+		 * Add on the false→true transition only. setLight runs per voxel in the
+		 * light BFS, so an unconditional add hashed the chunk into the Set on
+		 * every write of something already present. Nothing removes a chunk from
+		 * persistDirtyChunks while leaving _isModified true (onChunksFlushed
+		 * guards on the flag, dispose() precedes pool rehydrate), so the
+		 * transition-only add cannot strand a modified chunk.
+		 */
+		if (v && !this._isModified) persistDirtyChunks.add(this);
 		this._isModified = v;
-		if (v) persistDirtyChunks.add(this);
 	}
 	get isLightDirty(): boolean {
 		return this._isLightDirty;
 	}
 	set isLightDirty(v: boolean) {
+		if (v && !this._isLightDirty) persistDirtyChunks.add(this);
 		this._isLightDirty = v;
-		if (v) persistDirtyChunks.add(this);
 	}
 	public persistenceRevision = 0;
 	public remeshQueued = false;
@@ -381,7 +389,6 @@ export class Chunk {
 	private _isUniform = true;
 	private _uniformBlockId = 0;
 	private _palette: Uint16Array | null = null;
-	private _paletteMap: Map<number, number> | null = null;
 	private _hasVoxelData = false;
 
 	// Cached Uint32Array view over light_array — avoids re-allocation on every recomputeDarkCache call.
@@ -565,7 +572,6 @@ export class Chunk {
 		this._isUniform = true;
 		this._uniformBlockId = 0;
 		this._palette = null;
-		this._paletteMap = null;
 		this._paletteOpacity = null;
 		this._hasVoxelData = false;
 	}
@@ -641,10 +647,6 @@ export class Chunk {
 			this._isUniform = false;
 			this._uniformBlockId = 0;
 			this._palette = palette;
-			this._paletteMap = new Map();
-			for (let i = 0; i < palette.length; i++) {
-				this._paletteMap.set(palette[i], i);
-			}
 			this._block_array = blocks;
 		} else if (blocks) {
 			this._isUniform = false;
@@ -764,23 +766,6 @@ export class Chunk {
 			const sharedPalette = makeSharedUint16(palette.length);
 			sharedPalette.set(palette);
 			this._palette = sharedPalette;
-
-			/*
-			 * Do not rebuild _paletteMap here. Copying the palette preserves every
-			 * value and index, so the existing map remains valid.
-			 *
-			 * Build it only when missing, which also safely handles legacy or
-			 * externally hydrated chunks that did not initialize the map.
-			 */
-			if (this._paletteMap === null) {
-				const paletteMap = new Map<number, number>();
-
-				for (let i = 0; i < sharedPalette.length; i++) {
-					paletteMap.set(sharedPalette[i], i);
-				}
-
-				this._paletteMap = paletteMap;
-			}
 		}
 
 		/*
@@ -1230,10 +1215,6 @@ export class Chunk {
 			this._isUniform = false;
 			this._uniformBlockId = 0;
 			this._palette = palette;
-			this._paletteMap = new Map<number, number>([
-				[oldPacked, 0],
-				[packedBlock, 1],
-			]);
 			this._block_array = packedIndices;
 
 			storageLayoutChanged = true;
@@ -1254,33 +1235,17 @@ export class Chunk {
 					return;
 				}
 
-				let paletteMap = this._paletteMap;
-				let newPaletteIndex = paletteMap?.get(packedBlock) ?? -1;
-
 				/*
-				 * Preserve the defensive linear-search fallback in case a
-				 * hydrated or legacy chunk has a missing or incomplete map.
+				 * A palette holds at most 16 entries, so a linear scan beats a
+				 * Map lookup — and removes the per-chunk Map allocation and the
+				 * map-sync bookkeeping entirely.
 				 */
-				if (newPaletteIndex < 0) {
-					for (let i = 0; i < palette.length; i++) {
-						if (palette[i] === packedBlock) {
-							newPaletteIndex = i;
-							break;
-						}
-					}
+				let newPaletteIndex = -1;
 
-					if (newPaletteIndex >= 0) {
-						if (paletteMap === null) {
-							paletteMap = new Map<number, number>();
-
-							for (let i = 0; i < palette.length; i++) {
-								paletteMap.set(palette[i], i);
-							}
-
-							this._paletteMap = paletteMap;
-						} else {
-							paletteMap.set(packedBlock, newPaletteIndex);
-						}
+				for (let i = 0; i < palette.length; i++) {
+					if (palette[i] === packedBlock) {
+						newPaletteIndex = i;
+						break;
 					}
 				}
 
@@ -1300,22 +1265,6 @@ export class Chunk {
 					expandedPalette[newPaletteIndex] = packedBlock;
 
 					this._palette = expandedPalette;
-
-					/*
-					 * Reuse the existing lookup map instead of rebuilding all
-					 * entries after every one-element palette expansion.
-					 */
-					if (paletteMap === null) {
-						paletteMap = new Map<number, number>();
-
-						for (let i = 0; i < palette.length; i++) {
-							paletteMap.set(palette[i], i);
-						}
-
-						this._paletteMap = paletteMap;
-					}
-
-					paletteMap.set(packedBlock, newPaletteIndex);
 
 					const nibble = newPaletteIndex & 0x0f;
 
@@ -1357,7 +1306,6 @@ export class Chunk {
 
 					this._block_array = dense;
 					this._palette = null;
-					this._paletteMap = null;
 					this._paletteOpacity = null;
 
 					storageLayoutChanged = true;

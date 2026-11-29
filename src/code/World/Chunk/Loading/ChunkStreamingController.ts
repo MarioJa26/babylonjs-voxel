@@ -32,7 +32,7 @@ import {
 } from "../LOD/LODUtilities";
 import { isStaleLodMesh } from "../LOD/LodCurrency";
 import { createMeshFromData } from "../Meshing/ChunkMesher";
-import { getChunkFast } from "../Runtime/ChunkRegistry";
+import { peekChunk } from "../Runtime/ChunkRegistry";
 import {
 	ChunkLifecycle,
 	type ChunkLifecycleHost,
@@ -1989,7 +1989,10 @@ export class ChunkStreamingController {
 			return;
 		}
 
-		const chunk = getChunkFast(x, y, z);
+		// peekChunk: this is a streaming sweep that probes many coordinates,
+		// most empty. Routing through getChunkFast would cache misses and evict
+		// the entries physics and meshing rely on.
+		const chunk = peekChunk(x, y, z);
 		const previousLod = chunk?.lodLevel ?? 3;
 		const isDirty = chunk?.isDirty === true;
 
@@ -2429,7 +2432,7 @@ export class ChunkStreamingController {
 						continue;
 					}
 
-					const existing = getChunkFast(x, y, z);
+					const existing = peekChunk(x, y, z);
 					const previousLod = existing?.lodLevel ?? 3;
 					const isDirty = existing?.isDirty === true;
 					let desiredLod = this.getCachedDecisionLod(
