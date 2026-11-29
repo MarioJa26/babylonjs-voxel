@@ -1,9 +1,9 @@
-import { mapInWaves } from "../../Lib/yieldToEventLoop";
 import {
-	BLOB_MARKER_DEFLATE,
-	BLOB_MARKER_RAW,
 	compressBlob,
+	compressBlobs,
+	decodeFrameSync,
 	decompressBlob,
+	decompressBlobs,
 } from "./BlobCompression";
 import { BIAS_XZ, BIAS_Y, RANGE_XZ, RANGE_Y } from "./ChunkKey";
 
@@ -89,6 +89,25 @@ function chunkKeyToNumeric(key: string): number {
 	cz *= sign;
 
 	return packChunkKeyNumeric(cx, cy, cz);
+}
+
+/**
+ * Normalize a value read back from a backend into bytes.
+ *
+ * Returns `undefined` for an absent value and for a backing type with no
+ * sensible byte layout (e.g. a JSON-decoded string) — those are treated as
+ * absent rather than guessed at.
+ */
+function normalizeStoredValue(value: unknown): Uint8Array | undefined {
+	if (value == null) return undefined;
+
+	if (value instanceof Uint8Array) return value;
+	if (value instanceof ArrayBuffer) return new Uint8Array(value);
+	if (ArrayBuffer.isView(value)) {
+		return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+	}
+
+	return undefined;
 }
 
 export interface ChunkCoord {
@@ -501,38 +520,26 @@ export class LevelDbChunkStore implements ChunkStorage {
 	 * value written before compression existed, which decompressBlob passes
 	 * through unchanged. Falling back keeps those readable instead of turning
 	 * them into a hard read failure.
+	 *
+	 * Only deflate-framed values reach a codec, and they do so through the
+	 * batch coalescer, so single reads and wave reads share one message.
 	 */
 	private decodeStoredValue(
 		value: unknown,
 	): Uint8Array | undefined | Promise<Uint8Array | undefined> {
-		if (value == null) return undefined;
+		const raw = normalizeStoredValue(value);
 
-		let raw: Uint8Array;
-
-		if (value instanceof Uint8Array) {
-			raw = value;
-		} else if (value instanceof ArrayBuffer) {
-			raw = new Uint8Array(value);
-		} else if (ArrayBuffer.isView(value)) {
-			raw = new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-		} else {
-			// Unknown backing type (e.g. a JSON-decoded string). Nothing sensible
-			// to decode; treat as absent rather than guessing at a layout.
-			return undefined;
-		}
+		if (raw === undefined) return undefined;
 
 		/*
-		 * Synchronous fast path. Only deflate-framed values need async work.
-		 * Raw-framed (uniform/air chunks, tiny or incompressible blobs) and
-		 * legacy unframed values are resolved without allocating a promise,
-		 * mirroring decompressBlob's framing rules exactly.
+		 * Synchronous fast path: raw-framed (uniform/air chunks, tiny or
+		 * incompressible blobs) and legacy unframed values are resolved
+		 * without allocating a promise, mirroring decompressBlob's framing
+		 * rules exactly.
 		 */
-		if (raw.byteLength === 0) return raw;
+		const decoded = decodeFrameSync(raw);
 
-		const marker = raw[0];
-
-		if (marker === BLOB_MARKER_RAW) return raw.subarray(1);
-		if (marker !== BLOB_MARKER_DEFLATE) return raw;
+		if (decoded !== null) return decoded;
 
 		return decompressBlob(raw).catch(() => raw);
 	}
@@ -1677,6 +1684,12 @@ export class LevelDbChunkStore implements ChunkStorage {
 	 * fetches the same bytes from the store. Bounded by
 	 * MAX_PENDING_CACHE_INFLATES — once saturated we skip caching rather than
 	 * accumulate work the pump does not need done.
+	 *
+	 * `decompressBlob` runs through the batch coalescer, so several inflates
+	 * scheduled in the same tick ride one message instead of one each; they
+	 * are still counted individually here, so the bound above is unchanged.
+	 * The revision/epoch/pending-chunk guards in `finish` are what keep a late
+	 * result from publishing stale data — they are unrelated to batching.
 	 */
 	private scheduleCacheInflate(nk: number, compressed: Uint8Array): void {
 		if (
@@ -1915,23 +1928,48 @@ export class LevelDbChunkStore implements ChunkStorage {
 
 			for (let start = 0; start < length; start += CODEC_WAVE_SIZE) {
 				const end = Math.min(start + CODEC_WAVE_SIZE, length);
-				let tasks: Promise<void>[] | null = null;
+
+				/*
+				 * Deflate-framed values in this wave are collected and decoded
+				 * in ONE message instead of one promise and one round trip per
+				 * blob. Everything else (raw frames, legacy unframed values)
+				 * is resolved right here, synchronously, exactly as
+				 * decodeStoredValue does for a single read.
+				 */
+				const pending: { index: number; raw: Uint8Array }[] = [];
 
 				for (let index = start; index < end; index++) {
-					const decoded = this.decodeStoredValue(values[index]);
+					const raw = normalizeStoredValue(values[index]);
 
-					if (decoded instanceof Promise) {
-						(tasks ??= []).push(
-							decoded.then((bytes) => {
-								if (bytes !== undefined) results.set(keys[index], bytes);
-							}),
-						);
-					} else if (decoded !== undefined) {
+					if (raw === undefined) continue;
+
+					const decoded = decodeFrameSync(raw);
+
+					if (decoded !== null) {
 						results.set(keys[index], decoded);
+						continue;
 					}
+
+					pending.push({ index, raw });
 				}
 
-				if (tasks !== null) await Promise.all(tasks);
+				if (pending.length === 0) continue;
+
+				const decoded = await decompressBlobs(
+					pending.map((entry) => entry.raw),
+				);
+
+				for (let i = 0; i < pending.length; i++) {
+					const { index, raw } = pending[i];
+
+					/*
+					 * Same fallback as the single-value path: an undecodable
+					 * frame falls back to the stored bytes, which keeps a
+					 * legacy or merely-corrupt value readable instead of
+					 * dropping the key.
+					 */
+					results.set(keys[index], decoded[i] ?? raw);
+				}
 			}
 		} catch (error) {
 			console.warn(`[LevelDb] _getMany failed for ${length} keys:`, error);
@@ -2410,9 +2448,23 @@ class IndexedDbBatch {
 			}
 		}
 
-		await mapInWaves(indexesToCompress, CODEC_WAVE_SIZE, async (index) => {
-			values[index] = await compressBlob(values[index] as Uint8Array);
-		});
+		if (indexesToCompress.length > 0) {
+			/*
+			 * ONE call for the whole batch. compressBlobs frames the raw
+			 * payloads synchronously and hands the compressible ones to the
+			 * codec in waves, so this replaces the old per-item compressBlob
+			 * loop (and the wave helper that drove it) without changing what
+			 * gets written. Results land back in `values` in place, keeping
+			 * the old no-second-array property.
+			 */
+			const compressed = await compressBlobs(
+				indexesToCompress.map((index) => values[index] as Uint8Array),
+			);
+
+			for (let k = 0; k < indexesToCompress.length; k++) {
+				values[indexesToCompress[k]] = compressed[k];
+			}
+		}
 
 		await new Promise<void>((resolve, reject) => {
 			const tx = this.db.transaction(this.storeName, "readwrite");

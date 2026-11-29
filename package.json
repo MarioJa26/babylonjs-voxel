@@ -16,6 +16,7 @@
 		"selftest:weather": "tsx scripts/weather-selftest.ts",
 		"selftest:emit": "node --import tsx scripts/maya-temple-emit-test.ts",
 		"bench:chunks": "node --import tsx benchmarks/chunk-load-perf.ts",
+		"bench:codec": "node --import tsx benchmarks/blob-codec-bench.ts",
 		"ts7:version": "tsc --version",
 		"typecheck:ts7": "tsc --noEmit",
 		"build:test-ts7": "tsc --noEmit && \"F:\\NodeJs\\node.exe\" ./node_modules/vite/bin/vite.js build && \"F:\\NodeJs\\node.exe\" scripts/prune-dist.mjs",
@@ -29,6 +30,7 @@
 		"@webgpu/types": "^0.1.74",
 		"alea": "^1.0.1",
 		"babylon-lite-explorer": "^0.7.1",
+		"fflate": "^0.8.3",
 		"idb": "^8.0.4",
 		"level": "^10.0.0"
 	},
