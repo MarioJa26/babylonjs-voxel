@@ -39,6 +39,17 @@ function showErrorOverlay(error: unknown): void {
  *   /world/<name> → boot the game in that world
  */
 async function main(): Promise<void> {
+	// The game allocates every chunk buffer in SharedArrayBuffers, which
+	// require an isolated context. Fail fast with a clear message instead of
+	// erroring later in the middle of chunk loading.
+	if (typeof self !== "undefined" && self.crossOriginIsolated !== true) {
+		throw new Error(
+			"b102 requires crossOriginIsolated. The host must send " +
+				"Cross-Origin-Opener-Policy: same-origin and " +
+				"Cross-Origin-Embedder-Policy: require-corp.",
+		);
+	}
+
 	const serverName = getServerNameFromUrl();
 	const worldName = getWorldNameFromUrl();
 	const bootName = serverName ?? worldName;

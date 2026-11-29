@@ -61,9 +61,6 @@ export class WorldGenerator {
 	private static readonly DEFAULT_UNDERGROUND_STONE = 29;
 	private static readonly LIGHTING_MIN_WORLD_Y = -128;
 
-	private static readonly HAS_SHARED_ARRAY_BUFFER =
-		typeof SharedArrayBuffer !== "undefined";
-
 	private readonly params: GenerationParamsType;
 	private readonly seedAsInt: number;
 
@@ -291,11 +288,7 @@ export class WorldGenerator {
 	}
 
 	private createBuffer(size: number): Uint8Array {
-		if (WorldGenerator.HAS_SHARED_ARRAY_BUFFER) {
-			return new Uint8Array(new SharedArrayBuffer(size));
-		}
-
-		return new Uint8Array(size);
+		return new Uint8Array(new SharedArrayBuffer(size));
 	}
 
 	private setActiveGenerationContext(

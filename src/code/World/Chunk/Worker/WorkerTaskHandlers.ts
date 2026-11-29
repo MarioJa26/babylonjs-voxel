@@ -108,10 +108,7 @@ function appendUniqueTransferable(
 
 	const buffer = view.buffer;
 
-	if (
-		typeof SharedArrayBuffer !== "undefined" &&
-		buffer instanceof SharedArrayBuffer
-	) {
+	if (buffer instanceof SharedArrayBuffer) {
 		return count;
 	}
 
@@ -304,10 +301,7 @@ function appendTransferable(
 	 * SharedArrayBuffer is cloneable between compatible contexts but is not
 	 * transferable and must not be included in the transfer list.
 	 */
-	if (
-		typeof SharedArrayBuffer !== "undefined" &&
-		buffer instanceof SharedArrayBuffer
-	) {
+	if (buffer instanceof SharedArrayBuffer) {
 		return index;
 	}
 

@@ -316,9 +316,7 @@ export function deserializeVoxelDataShared(data: Uint8Array): SavedChunkData {
 	const compressed = (flags & FLAG_COMPRESSED) !== 0;
 	const sourceBuffer = data.buffer;
 	const sourceBaseOffset = data.byteOffset;
-	const sourceIsShared =
-		typeof SharedArrayBuffer !== "undefined" &&
-		sourceBuffer instanceof SharedArrayBuffer;
+	const sourceIsShared = sourceBuffer instanceof SharedArrayBuffer;
 
 	const version = readU32LE(data, 2);
 	let offset = HEADER_SIZE;

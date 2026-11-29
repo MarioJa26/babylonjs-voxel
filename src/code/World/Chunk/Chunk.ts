@@ -534,10 +534,9 @@ export class Chunk {
 
 	public static readonly SKY_LIGHT_SHIFT = SKY_LIGHT_SHIFT;
 	public static readonly BLOCK_LIGHT_MASK = LIGHT_NIBBLE_MASK;
-	private static readonly EMPTY_LIGHT_ARRAY =
-		typeof SharedArrayBuffer !== "undefined"
-			? new Uint8Array(new SharedArrayBuffer(0))
-			: new Uint8Array(0);
+	private static readonly EMPTY_LIGHT_ARRAY = new Uint8Array(
+		new SharedArrayBuffer(0),
+	);
 
 	// PERF: fixed Array[7] (lod 0..6) instead of Map — saves ~2KiB Map bucket
 	// + buckets per chunk (600×2KiB=1.2MiB) and avoids BigInt-like hashing.
@@ -980,10 +979,7 @@ export class Chunk {
 	public initializeSunlight(): void {
 		const aboveChunk = this.getNeighbor(0, 1, 0);
 		if (this.light_array.length !== Chunk.SIZE3) {
-			this.light_array =
-				typeof SharedArrayBuffer !== "undefined"
-					? new Uint8Array(new SharedArrayBuffer(Chunk.SIZE3))
-					: new Uint8Array(Chunk.SIZE3);
+			this.light_array = new Uint8Array(new SharedArrayBuffer(Chunk.SIZE3));
 		}
 		this.updateLightView();
 

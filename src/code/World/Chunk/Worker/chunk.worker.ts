@@ -128,18 +128,12 @@ let _compressStamp = 0;
 // PERF: Allocate compressed-block outputs in SharedArrayBuffers so they are
 // *shared* (not transferred) to the main thread and can be handed directly to
 // the mesh worker without the main-thread SAB copy in Chunk.ensureSharedBacking.
-// Falls back to a plain ArrayBuffer where SharedArrayBuffer is unavailable.
-const _HAS_SAB = typeof SharedArrayBuffer !== "undefined";
 function sharedU8(length: number): Uint8Array {
-	return new Uint8Array(
-		_HAS_SAB ? new SharedArrayBuffer(length) : new ArrayBuffer(length),
-	);
+	return new Uint8Array(new SharedArrayBuffer(length));
 }
 function sharedU16(length: number): Uint16Array {
 	const byteLength = length * Uint16Array.BYTES_PER_ELEMENT;
-	return new Uint16Array(
-		_HAS_SAB ? new SharedArrayBuffer(byteLength) : new ArrayBuffer(byteLength),
-	);
+	return new Uint16Array(new SharedArrayBuffer(byteLength));
 }
 
 /*

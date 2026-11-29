@@ -545,13 +545,9 @@ export async function initDistantTerrain(): Promise<void> {
 	vertexCount = gridResolution * gridResolution;
 	holeHalfChunks = effectiveClipRadius();
 
-	if (
-		typeof SharedArrayBuffer === "undefined" ||
-		(typeof self !== "undefined" &&
-			"crossOriginIsolated" in self &&
-			!(self as unknown as { crossOriginIsolated: boolean })
-				.crossOriginIsolated)
-	) {
+	// The app boots behind a central crossOriginIsolated guard (main.ts); this
+	// only defends against constructing DistantTerrain in isolation.
+	if (typeof SharedArrayBuffer === "undefined") {
 		throw new Error(
 			"DistantTerrain requires SharedArrayBuffer. " +
 				"Make sure crossOriginIsolated is true and your dev server sends " +

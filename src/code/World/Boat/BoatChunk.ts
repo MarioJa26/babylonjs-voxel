@@ -203,11 +203,8 @@ export class BoatChunk {
 		};
 	}
 
-	private createSharedBuffer(byteLength: number): ArrayBufferLike {
-		if (typeof SharedArrayBuffer !== "undefined") {
-			return new SharedArrayBuffer(byteLength);
-		}
-		return new ArrayBuffer(byteLength);
+	private createSharedBuffer(byteLength: number): SharedArrayBuffer {
+		return new SharedArrayBuffer(byteLength);
 	}
 
 	private createSkyLightArray(): Uint8Array {
