@@ -45,19 +45,14 @@ export const DEFLATE_LEVEL = 3;
 
 /**
  * Return `bytes` backed by its own complete ArrayBuffer, copying only when it
- * is a view into a larger (or shared) buffer.
+ * is a view into a larger buffer.
  *
- * Every batched result is transferred to the main thread, and transferring a
- * view into a shared buffer would either send unrelated bytes or pin memory
- * the bookkeeping does not know about. For example a pooled Node Buffer is a
- * 8 KiB allocation holding a 30-byte result.
+ * For example a pooled Node Buffer is an 8 KiB allocation holding a 30-byte
+ * result: passing the view straight to a transfer list would either send
+ * unrelated bytes or pin memory the bookkeeping does not know about.
  */
 export function toExactBytes(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
-	if (
-		bytes.buffer instanceof ArrayBuffer &&
-		bytes.byteOffset === 0 &&
-		bytes.byteLength === bytes.buffer.byteLength
-	) {
+	if (bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength) {
 		return bytes as Uint8Array<ArrayBuffer>;
 	}
 

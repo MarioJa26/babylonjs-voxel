@@ -211,7 +211,7 @@ function getMaxBlockTypeId(): number {
 
 	for (const key in BlockType) {
 		const value = BlockType[key as keyof typeof BlockType];
-		if (typeof value === "number" && value > maxId) {
+		if (value > maxId) {
 			maxId = value;
 		}
 	}

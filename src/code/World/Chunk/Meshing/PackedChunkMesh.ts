@@ -376,20 +376,15 @@ export function initPackedChunkArenas(
 	engineRef = engine;
 	sceneRef = scene;
 	const device = (engine as EngineWithDevice)._device;
-	if (typeof device.limits.maxBufferSize === "number") {
-		maxWriteBytes = device.limits.maxBufferSize;
-	}
-	if (typeof device.limits.maxStorageBufferBindingSize === "number") {
-		maxStorageBindingBytes = device.limits.maxStorageBufferBindingSize;
-	}
+	maxWriteBytes = device.limits.maxBufferSize;
+	maxStorageBindingBytes = device.limits.maxStorageBufferBindingSize;
 	// Faces are stored in `faceData0..N-1` (one storage buffer per arena) plus
 	// the shared `chunkOffsets` buffer and (for LOD2/LOD3) a `tintLUT` buffer.
 	// Reserve slots for those fixed bindings so we don't exceed the device's
 	// per-shader-stage storage-buffer limit. Default limit is 8 → 6 face
 	// arenas (~50M faces). Capped at 16 as a safety rail.
 	const perStage = device.limits.maxStorageBuffersPerShaderStage;
-	const limit = typeof perStage === "number" ? perStage : 8;
-	maxFaceArenas = Math.max(1, Math.min(limit - 2, 16));
+	maxFaceArenas = Math.max(1, Math.min(perStage - 2, 16));
 	ensureArenas();
 }
 

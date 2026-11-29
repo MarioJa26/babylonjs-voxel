@@ -659,7 +659,7 @@ export class Chunk {
 			this._uniformBlockId = uniformBlockId;
 			this._block_array = null;
 			this._palette = null;
-		} else if (palette && blocks instanceof Uint8Array) {
+		} else if (palette && blocks !== null) {
 			this._isUniform = false;
 			this._uniformBlockId = 0;
 			this._palette = palette;
