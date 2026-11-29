@@ -39,8 +39,7 @@ import {
 import { deferChunkMeshes } from "./Runtime/ChunkMeshDisposal";
 import { releasePooledChunk, takePooledChunk } from "./Runtime/ChunkPool";
 import {
-	getChunkFast,
-	invalidateFastChunkCache,
+	peekChunk,
 	registerChunk,
 	chunkByNumericKey as registryChunkByNumericKey,
 	chunkInstances as registryChunkInstances,
@@ -147,6 +146,19 @@ export class Chunk {
 	public loadedIndexCell: LoadedChunkCell | null = null;
 	public loadedIndexSlot = -1;
 
+	/**
+	 * Unload-batch membership stamp for O(1) isChunkInUnloadBatch.
+	 *
+	 * Holds the 1-based index (index + 1) of this chunk in the scheduler's
+	 * current unload batch, or 0 when it is not in the batch. The slot is set by
+	 * PrepareUnloadBatch on push and is NEVER cleaned up: a stale value is
+	 * harmless because the scheduler re-validates both the position
+	 * (>= unloadBatchIndex) and object identity, so a recycled chunk that
+	 * happens to carry an old slot answers false unless it genuinely sits in
+	 * the live batch tail. Reset on rehydrate purely for tidiness.
+	 */
+	public unloadBatchSlot = 0;
+
 	public static readonly SIZE = GenerationParams.CHUNK_SIZE;
 	public static readonly SIZE2 = Chunk.SIZE * Chunk.SIZE;
 	public static readonly SIZE3 = Chunk.SIZE * Chunk.SIZE * Chunk.SIZE;
@@ -185,6 +197,7 @@ export class Chunk {
 			// blockRevision / generation keep their pooled values + bump on next loadFromStorage
 			c.loadedIndexCell = null;
 			c.loadedIndexSlot = -1;
+			c.unloadBatchSlot = 0;
 			c.mergedGroupKey = null;
 			c.faceConnectivity = 0;
 			c.connectivityDirty = true;
@@ -210,9 +223,12 @@ export class Chunk {
 	}
 
 	public static obtain(x: number, y: number, z: number): Chunk {
-		// Fast-path via 8-slot MRU cache (getChunkFast) — avoids BigInt alloc
-		// on cache hit. Streaming creates many chunks per frame.
-		const existing = getChunkFast(x, y, z);
+		// peekChunk, not getChunkFast: a miss here would cache the miss and
+		// evict a hot entry round-robin, then registerChunk →
+		// invalidateFastChunkCache would clear it again, leaving an empty slot.
+		// Streaming creates many chunks per frame, so every creation would evict
+		// one entry physics and meshing depend on.
+		const existing = peekChunk(x, y, z);
 		if (existing) return existing;
 		return Chunk.allocPooledChunk(x, y, z);
 	}
@@ -1509,32 +1525,35 @@ export class Chunk {
 	private linkNeighbors(): void {
 		const refs = this.neighborRefs;
 
-		let nbr = getChunkFast(this.chunkX + 1, this.chunkY, this.chunkZ);
+		// peekChunk, not getChunkFast: these six lookups are mostly misses at
+		// the edge of the loaded area, run once per chunk lifetime, and a
+		// getChunkFast miss would evict a hot entry.
+		let nbr = peekChunk(this.chunkX + 1, this.chunkY, this.chunkZ);
 		if (nbr) {
 			refs[0] = nbr;
 			nbr.neighborRefs[1] = this;
 		}
-		nbr = getChunkFast(this.chunkX - 1, this.chunkY, this.chunkZ);
+		nbr = peekChunk(this.chunkX - 1, this.chunkY, this.chunkZ);
 		if (nbr) {
 			refs[1] = nbr;
 			nbr.neighborRefs[0] = this;
 		}
-		nbr = getChunkFast(this.chunkX, this.chunkY + 1, this.chunkZ);
+		nbr = peekChunk(this.chunkX, this.chunkY + 1, this.chunkZ);
 		if (nbr) {
 			refs[2] = nbr;
 			nbr.neighborRefs[3] = this;
 		}
-		nbr = getChunkFast(this.chunkX, this.chunkY - 1, this.chunkZ);
+		nbr = peekChunk(this.chunkX, this.chunkY - 1, this.chunkZ);
 		if (nbr) {
 			refs[3] = nbr;
 			nbr.neighborRefs[2] = this;
 		}
-		nbr = getChunkFast(this.chunkX, this.chunkY, this.chunkZ + 1);
+		nbr = peekChunk(this.chunkX, this.chunkY, this.chunkZ + 1);
 		if (nbr) {
 			refs[4] = nbr;
 			nbr.neighborRefs[5] = this;
 		}
-		nbr = getChunkFast(this.chunkX, this.chunkY, this.chunkZ - 1);
+		nbr = peekChunk(this.chunkX, this.chunkY, this.chunkZ - 1);
 		if (nbr) {
 			refs[5] = nbr;
 			nbr.neighborRefs[4] = this;
@@ -1613,7 +1632,8 @@ export class Chunk {
 
 	public dispose(): void {
 		discardChunkEditState(this);
-		invalidateFastChunkCache(this);
+		// The fast cache is invalidated by unregisterChunk below; a second
+		// invalidateFastChunkCache here was a duplicate.
 
 		const refs = this.neighborRefs;
 

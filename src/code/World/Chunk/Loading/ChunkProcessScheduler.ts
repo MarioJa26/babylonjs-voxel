@@ -202,10 +202,19 @@ export class ChunkProcessScheduler {
 	public isChunkInUnloadBatch(chunk: Chunk): boolean {
 		const s = this.inFlightProcessState;
 		if (s === null) return false;
-		for (let i = s.unloadBatchIndex; i < s.unloadBatch.length; i++) {
-			if (s.unloadBatch[i] === chunk) return true;
-		}
-		return false;
+
+		/*
+		 * O(1) via the stamp PrepareUnloadBatch sets on push (index + 1). A
+		 * stale stamp from a previous batch is harmless: it only answers true
+		 * when the chunk still sits in the unprocessed tail (index >=
+		 * unloadBatchIndex) AND identity matches at that exact slot — a chunk
+		 * re-pushed into a later batch carries the newer stamp, and a recycled
+		 * chunk reusing an old slot points at a different object.
+		 */
+		const slot = chunk.unloadBatchSlot;
+		if (slot === 0) return false;
+		const index = slot - 1;
+		return index >= s.unloadBatchIndex && s.unloadBatch[index] === chunk;
 	}
 
 	/** Human-readable name of the stage the in-flight batch is parked on. */
@@ -438,6 +447,10 @@ export class ChunkProcessScheduler {
 
 						for (const chunk of unloadQueueSet) {
 							state.unloadBatch.push(chunk);
+							// O(1) isChunkInUnloadBatch: stamp the 1-based batch
+							// index onto the chunk. Stale slots are harmless —
+							// see Chunk.unloadBatchSlot.
+							chunk.unloadBatchSlot = state.unloadBatch.length;
 							unloadQueueSet.delete(chunk);
 
 							if (++count >= unloadBatchSize) break;

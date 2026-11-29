@@ -438,7 +438,15 @@ export class ChunkStreamingController {
 
 	// Packed as desiredLod + revision * 8.
 	// Keyed by chunk.numericId, because number keys avoid BigInt box churn.
-	private _desired = new Float64Array(1 << 16);
+	//
+	// Uint32Array (not Float64Array): the packed value is always a non-negative
+	// integer — 3 bits for the lod (0..7) plus revision * 8. That holds revisions
+	// up to ~536M before the 32 bits overflow, far more than a session reaches
+	// (revision only increments on a player-chunk change). Switching halves the
+	// array's memory and cache footprint (the 1<<24 cap is 64 MB, not 128 MB).
+	// The 0 == empty sentinel and the packed + 1 / v - 1 offset arithmetic below
+	// are unchanged.
+	private _desired = new Uint32Array(1 << 16);
 	private _desiredCount = 0;
 	private readonly _desiredMax = 1 << 24;
 	private _desiredFallback = new Map<number, number>();
@@ -812,7 +820,7 @@ export class ChunkStreamingController {
 			return;
 		}
 		if (numericId >= this._desired.length) {
-			const next = new Float64Array(
+			const next = new Uint32Array(
 				Math.min(
 					this._desiredMax,
 					Math.max(numericId + 1, this._desired.length * 2),

@@ -240,11 +240,7 @@ export function unregisterChunk(chunk: Chunk): void {
  * peekChunk instead; keep getChunkFast for repeated-access callers (voxel
  * reads, the mesher, neighbour links).
  */
-export function peekChunk(
-	x: number,
-	y: number,
-	z: number,
-): Chunk | undefined {
+export function peekChunk(x: number, y: number, z: number): Chunk | undefined {
 	if (
 		x >= NUMERIC_XZ_MIN &&
 		x < NUMERIC_XZ_MAX &&
