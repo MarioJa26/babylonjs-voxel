@@ -29,6 +29,7 @@
 import {
 	BLOB_MARKER_DEFLATE,
 	BLOB_MARKER_RAW,
+	BlobCodecOp,
 	DEFLATE_HEADER_BYTES,
 	MIN_COMPRESSIBLE_BYTES,
 	readUint32LE,
@@ -231,13 +232,6 @@ type CodecWorkerResponse =
 	| { id: number; ok: true; results: unknown }
 	| { id: number; ok: false };
 
-type CodecBatchRequest = {
-	id: number;
-	op: BatchOp;
-	items: readonly Uint8Array[];
-	outLens?: readonly number[];
-};
-
 let codecWorker: Worker | null | undefined;
 let nextCodecRequestId = 1;
 
@@ -366,9 +360,16 @@ function codecWorkerBatch(
 		});
 
 		try {
+			/*
+			 * The wire protocol carries the shared numeric enum: the worker
+			 * rejects anything that is not a BlobCodecOp value.
+			 */
+			const wireOp: BlobCodecOp =
+				op === "inflate" ? BlobCodecOp.Inflate : BlobCodecOp.Deflate;
+
 			worker.postMessage({
 				id,
-				op,
+				op: wireOp,
 				items,
 				outLens: op === "inflate" ? outLens : EMPTY_OUT_LENS,
 			});

@@ -35,6 +35,15 @@ export const MAX_INFLATE_BYTES = 1 << 26; // 64 MiB
 /** [marker:1][original length:4] */
 export const DEFLATE_HEADER_BYTES = 5;
 
+/**
+ * Shared protocol for the codec worker: main thread and worker must agree on
+ * the numeric operation values in exactly one place.
+ */
+export enum BlobCodecOp {
+	Inflate = 0,
+	Deflate = 1,
+}
+
 export function readUint32LE(bytes: Uint8Array, offset: number): number {
 	return (
 		(bytes[offset] |
