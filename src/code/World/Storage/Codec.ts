@@ -1,15 +1,17 @@
 /**
- * Codec: the small interface the compression library is hidden behind.
+ * Codec: the small interface the synchronous compression library is hidden
+ * behind.
  *
- * Only `zlibSync`/`unzlibSync`-shaped behaviour is needed, and only two
- * callers care: the blob codec worker (fflate today) and the Node path
- * (node:zlib). Swapping in libdeflate later means writing one more module
- * that satisfies this interface — the framing, the store and the protocol do
- * not change.
+ * The browser codec worker runs the native CompressionStream/DecompressionStream
+ * directly (async, batched with Promise.all — see blobCodec.worker.ts). This
+ * interface is for the synchronous fallback: the Node path (node:zlib), which
+ * has no Worker global and runs the batch in-process. Swapping in a different
+ * synchronous codec later means writing one more module that satisfies this
+ * interface — the framing, the store and the protocol do not change.
  *
  * Both directions use the zlib wrapper (RFC 1950), the same container as the
- * `deflate` format of the Compression Streams API, so blobs written by either
- * implementation stay readable by both.
+ * `deflate` format of the Compression Streams API, so blobs written by any
+ * implementation stay readable by every other one.
  */
 export interface Codec {
 	/**

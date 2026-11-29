@@ -1,7 +1,7 @@
 /**
  * BlobFormat: the stored blob framing rules, shared by every codec path.
  *
- * This module deliberately has NO codec dependency (no fflate, no
+ * This module deliberately has NO codec dependency (no codec library, no
  * CompressionStream, no worker). The main thread and the blob codec worker
  * must agree on how a frame is laid out and how large an inflated result is
  * allowed to be *before* any decompression runs, and pulling the framing in

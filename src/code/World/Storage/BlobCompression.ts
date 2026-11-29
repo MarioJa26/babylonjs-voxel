@@ -9,12 +9,14 @@
  * Values with no recognized marker are legacy unframed blobs and pass through
  * unchanged, so every frame written before compression existed stays readable.
  *
- * Encoding runs through `Codec` (see Codec.ts), which is backed by:
+ * Each wave is dispatched in this order:
  *
- *   1. the codec worker — one batched message per wave, fflate inside,
- *   2. node:zlib in-process, because Node has no `Worker` global,
- *   3. the original CompressionStream/DecompressionStream path, still the
- *      fallback whenever neither of the above is available.
+ *   1. the codec worker — one batched message per wave, native
+ *      CompressionStream/DecompressionStream inside (batched with Promise.all),
+ *   2. node:zlib in-process behind `Codec` (see Codec.ts), because Node has no
+ *      `Worker` global,
+ *   3. the original CompressionStream/DecompressionStream path inline, still
+ *      the fallback whenever neither of the above is available.
  *
  * All three use the same zlib container, so a blob written by one is readable
  * by the others in any order.
