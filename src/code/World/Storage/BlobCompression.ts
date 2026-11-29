@@ -52,8 +52,6 @@ const FORMAT = "deflate";
  */
 const CODEC_WAVE_SIZE = 64;
 
-type BatchOp = "inflate" | "deflate";
-
 /** One batch result: `null` marks an item that failed and needs a fallback. */
 type BatchResults = (Uint8Array | null)[];
 
@@ -339,7 +337,7 @@ function ensureCodecWorker(): Worker | null {
  */
 function codecWorkerBatch(
 	worker: Worker,
-	op: BatchOp,
+	op: BlobCodecOp,
 	items: readonly Uint8Array[],
 	outLens: readonly number[],
 ): Promise<BatchResults> {
@@ -361,17 +359,14 @@ function codecWorkerBatch(
 
 		try {
 			/*
-			 * The wire protocol carries the shared numeric enum: the worker
-			 * rejects anything that is not a BlobCodecOp value.
+			 * The wire protocol carries the shared numeric enum directly; the
+			 * worker rejects anything that is not a BlobCodecOp value.
 			 */
-			const wireOp: BlobCodecOp =
-				op === "inflate" ? BlobCodecOp.Inflate : BlobCodecOp.Deflate;
-
 			worker.postMessage({
 				id,
-				op: wireOp,
+				op,
 				items,
-				outLens: op === "inflate" ? outLens : EMPTY_OUT_LENS,
+				outLens: op === BlobCodecOp.Inflate ? outLens : EMPTY_OUT_LENS,
 			});
 		} catch (error) {
 			/*
@@ -464,7 +459,7 @@ function getNodeCodec(): Promise<Codec | null> {
  * `null` slot — and only rejects if even the fallback could not be consulted.
  */
 async function runBatch(
-	op: BatchOp,
+	op: BlobCodecOp,
 	items: readonly Uint8Array[],
 	outLens?: readonly number[],
 ): Promise<BatchResults> {
@@ -496,7 +491,7 @@ async function runBatch(
  */
 function runCodecBatch(
 	codec: Codec,
-	op: BatchOp,
+	op: BlobCodecOp,
 	items: readonly Uint8Array[],
 	outLens: readonly number[],
 ): BatchResults {
@@ -504,7 +499,7 @@ function runCodecBatch(
 
 	for (let i = 0; i < items.length; i++) {
 		try {
-			if (op === "inflate") {
+			if (op === BlobCodecOp.Inflate) {
 				const outLen = outLens[i];
 				const out = codec.inflate(items[i], outLen);
 
@@ -524,7 +519,7 @@ function runCodecBatch(
 
 /** The original path: one native stream pipeline per item, all in parallel. */
 async function runInlineBatch(
-	op: BatchOp,
+	op: BlobCodecOp,
 	items: readonly Uint8Array[],
 	outLens: readonly number[],
 ): Promise<BatchResults> {
@@ -538,7 +533,7 @@ async function runInlineBatch(
 			(async (): Promise<void> => {
 				try {
 					results[index] =
-						op === "inflate"
+						op === BlobCodecOp.Inflate
 							? await inflateInto(items[index], outLens[index])
 							: await deflate(items[index]);
 				} catch {
@@ -648,7 +643,7 @@ async function runInflateQueue(tasks: InflateTask[]): Promise<void> {
 	let results: BatchResults;
 
 	try {
-		results = await runBatch("inflate", items, outLens);
+		results = await runBatch(BlobCodecOp.Inflate, items, outLens);
 	} catch {
 		results = new Array<null>(count).fill(null);
 	}
@@ -685,7 +680,7 @@ async function runDeflateQueue(tasks: CodecTask[]): Promise<void> {
 	let results: BatchResults;
 
 	try {
-		results = await runBatch("deflate", items);
+		results = await runBatch(BlobCodecOp.Deflate, items);
 	} catch {
 		results = new Array<null>(count).fill(null);
 	}
@@ -888,7 +883,7 @@ export async function compressBlobs(
 		let wave: BatchResults;
 
 		try {
-			wave = await runBatch("deflate", items);
+			wave = await runBatch(BlobCodecOp.Deflate, items);
 		} catch {
 			wave = new Array<null>(waveLength).fill(null);
 		}
@@ -1007,7 +1002,7 @@ export async function decompressBlobs(
 		let wave: BatchResults;
 
 		try {
-			wave = await runBatch("inflate", items, lens);
+			wave = await runBatch(BlobCodecOp.Inflate, items, lens);
 		} catch {
 			wave = new Array<null>(waveLength).fill(null);
 		}
