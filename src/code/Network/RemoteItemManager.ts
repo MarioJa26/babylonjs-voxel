@@ -12,6 +12,7 @@
 import { DroppedItem } from "../Player/Inventory/DroppedItem";
 import { Item } from "../Player/Inventory/Item";
 import type { NetClient } from "./NetClient";
+import { ClientHandlerBinding } from "./PendingOpenBroker";
 import {
 	BinaryDecoder,
 	decodeItemDespawn,
@@ -19,7 +20,6 @@ import {
 	decodeItemSpawnInto,
 } from "./protocol/encoder";
 import { ItemPickupRejectReason, MessageType } from "./protocol/messages";
-import { ClientHandlerBinding } from "./PendingOpenBroker";
 
 /** Time since last server update before we stop extrapolating (seconds). */
 const EXTRAPOLATION_WINDOW = 0.04;

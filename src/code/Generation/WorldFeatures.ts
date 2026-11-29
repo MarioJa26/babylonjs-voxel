@@ -17,8 +17,8 @@
 // memo of region -> placement), so instantiating them on both sides is safe.
 // ---------------------------------------------------------------------------
 
-import { AbyssalTempleFeature } from "./Structure/AbyssalTempleFeature";
 import { AbandonedCabinFeature } from "./Structure/AbandonedCabinFeature";
+import { AbyssalTempleFeature } from "./Structure/AbyssalTempleFeature";
 import { BadlandsSpireFeature } from "./Structure/BadlandsSpireFeature";
 import { BambooShrineFeature } from "./Structure/BambooShrineFeature";
 import { CaravanCampFeature } from "./Structure/CaravanCampFeature";
@@ -50,8 +50,8 @@ import { SnowFortFeature } from "./Structure/SnowFortFeature";
 import { StoneCircleFeature } from "./Structure/StoneCircleFeature";
 import { StructureSpawnerFeature } from "./Structure/StructureFeature";
 import { TowerFeature } from "./Structure/TowerFeature";
-import { TropicalTempleFeature } from "./Structure/TropicalTempleFeature";
 import { TreehouseFeature } from "./Structure/TreehouseFeature";
+import { TropicalTempleFeature } from "./Structure/TropicalTempleFeature";
 import { WatchtowerFeature } from "./Structure/WatchtowerFeature";
 import { WellFeature } from "./Structure/WellFeature";
 import { WindmillFeature } from "./Structure/WindmillFeature";

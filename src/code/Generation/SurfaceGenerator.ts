@@ -15,7 +15,6 @@ import {
 import { RiverGenerator } from "./RiverGeneration";
 import type { IWorldFeature } from "./Structure/IWorldFeature";
 import { generateStructures } from "./Terrain/StructurePlacer";
-import { createWorldFeatures } from "./WorldFeatures";
 import {
 	resolveSolidBlockId,
 	SURFACE_RESET_AIR_GAP,
@@ -29,6 +28,7 @@ import {
 	prefetchChunkCorners,
 	type TerrainNoiseGrid,
 } from "./TerrainHeightMap";
+import { createWorldFeatures } from "./WorldFeatures";
 
 export type PlaceBlockFn = (
 	x: number,

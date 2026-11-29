@@ -164,12 +164,7 @@ export abstract class NeutralMob extends BaseMob {
 			// ticking on missing data would make the mob accumulate
 			// downward velocity forever (apparent freeze on the streaming
 			// seam). Far mobs are also stopped by the lodLevel > 1 gate.
-			if (
-				!chunk ||
-				!chunk.isLoaded ||
-				!chunk.hasVoxelData ||
-				chunk.lodLevel > 1
-			) {
+			if (!chunk?.isLoaded || !chunk.hasVoxelData || chunk.lodLevel > 1) {
 				continue;
 			}
 

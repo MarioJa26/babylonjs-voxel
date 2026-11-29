@@ -178,12 +178,7 @@ export abstract class HostileMob extends BaseMob {
 				Math.floor(pos.y / Chunk.SIZE),
 				Math.floor(pos.z / Chunk.SIZE),
 			);
-			if (
-				!chunk ||
-				!chunk.isLoaded ||
-				!chunk.hasVoxelData ||
-				chunk.lodLevel > 1
-			) {
+			if (!chunk?.isLoaded || !chunk.hasVoxelData || chunk.lodLevel > 1) {
 				continue;
 			}
 			mob.tick(dt);

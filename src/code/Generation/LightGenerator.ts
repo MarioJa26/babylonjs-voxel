@@ -1,8 +1,8 @@
 ﻿import {
+	FIRE_BLOCK_ID,
 	filtersFullSunlight,
 	LAVA_BLOCK_ID,
 	OIL_BLOCK_ID,
-	FIRE_BLOCK_ID,
 	WATER_BLOCK_ID,
 } from "../World/Chunk/Worker/ChunkMesherConstants";
 import {

@@ -15,7 +15,7 @@ import {
 } from "../../Shape/BlockShapes";
 import { type FaceName, getFaceName } from "../../Texture/FaceName";
 import { type GreedyFaceDescriptor, MaterialType } from "../types/MeshTypes";
-import { MATERIAL_TYPE_LUT, getRuntimeShapeBoxes } from "./BlockInfoCache";
+import { getRuntimeShapeBoxes, MATERIAL_TYPE_LUT } from "./BlockInfoCache";
 import type { QuadBuffer } from "./QuadBuffer";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
 

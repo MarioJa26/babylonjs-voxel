@@ -12,12 +12,12 @@ import {
 import { getSourceBlockId } from "../../Texture/BlockMaterial";
 import { computeAO } from "./AOPipeline";
 import {
+	CLOSED_FACES_LUT,
 	FLAG_GREEDY,
 	FLAG_PARTIAL,
 	FLAG_SOLID,
 	FLAG_TRANSPARENT,
 	FLAG_WATER_GLASS,
-	CLOSED_FACES_LUT,
 	GLASS_ID_LUT,
 } from "./BlockInfoCache";
 import { quantizeByteForLOD } from "./LightPipeline";
