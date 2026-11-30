@@ -36,10 +36,14 @@ export class CaveNoiseGrid {
 	private readonly tunnelFn: (x: number, y: number, z: number) => number;
 	private readonly detailFn: (x: number, y: number, z: number) => number;
 
-	/** Chunk currently sampled by the grid (set by reset). */
-	private _chunkX: number;
-	private _chunkY: number;
-	private _chunkZ: number;
+	/**
+	 * Chunk currently sampled by the grid (set by reset). Start at NaN so the
+	 * first reset always re-samples, even when the constructor arguments were
+	 * (0,0,0) — the grid must never be trusted to have been sampled yet.
+	 */
+	private _chunkX = Number.NaN;
+	private _chunkY = Number.NaN;
+	private _chunkZ = Number.NaN;
 	private readonly _chunkSize: number;
 
 	/**
@@ -59,6 +63,7 @@ export class CaveNoiseGrid {
 	/** 4x4x4 cells per axis (chunkSize / sampleRate). */
 	public readonly cellsPerAxis: number;
 	private readonly sampleRate: number;
+	private readonly sampleRateShift: number;
 
 	constructor(
 		chunkX: number,
@@ -79,11 +84,9 @@ export class CaveNoiseGrid {
 		this.cheeseFn = cheeseFn;
 		this.tunnelFn = tunnelFn;
 		this.detailFn = detailFn;
-		this._chunkX = chunkX;
-		this._chunkY = chunkY;
-		this._chunkZ = chunkZ;
 		this._chunkSize = chunkSize;
 		this.sampleRate = sampleRate;
+		this.sampleRateShift = Math.log2(sampleRate) | 0;
 		this.cellsPerAxis = chunkSize / sampleRate;
 		this._cellRejectFlags = new Uint8Array(this.cellsPerAxis ** 3);
 		this.cheese = new NoiseSampler(
@@ -162,7 +165,7 @@ export class CaveNoiseGrid {
 		localZ: number,
 	): number {
 		const cpa = this.cellsPerAxis;
-		const shift = Math.log2(this.sampleRate) | 0;
+		const shift = this.sampleRateShift;
 		return (
 			(localX >> shift) +
 			(localY >> shift) * cpa +

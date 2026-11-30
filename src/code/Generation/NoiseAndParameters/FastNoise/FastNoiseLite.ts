@@ -3519,6 +3519,34 @@ export default class FastNoiseLite {
 		}
 	}
 
+	/** Density sample used by SurfaceTop; no per-call closure allocation. */
+	private surfaceTopDensity(
+		y: number,
+		baseNoiseX: number,
+		yFreq: number,
+		baseNoiseZ: number,
+		baseHeight: number,
+		overhangBaseX: number,
+		overhangBaseZ: number,
+		baseAmp: number,
+		overhangAmp: number,
+		cliffContribution: number,
+	): number {
+		const base = this.GetNoise3D(baseNoiseX, y * yFreq, baseNoiseZ);
+		const overhang = this.GetNoise3D(
+			overhangBaseX + y * 0.0044,
+			y * 0.012,
+			overhangBaseZ - y * 0.0036,
+		);
+		return (
+			baseHeight -
+			y +
+			base * baseAmp +
+			overhang * overhangAmp +
+			cliffContribution
+		);
+	}
+
 	/**
 	 * JS-backend twin of the wasm `surface_top` kernel: same coarse scan with
 	 * early exit, evaluated with this instance's scalar noise so it matches a
@@ -3539,25 +3567,22 @@ export default class FastNoiseLite {
 		overhangAmp: number,
 		cliffContribution: number,
 	): number {
-		const densityAt = (y: number): number => {
-			const base = this.GetNoise3D(baseNoiseX, y * yFreq, baseNoiseZ);
-			const overhang = this.GetNoise3D(
-				overhangBaseX + y * 0.0044,
-				y * 0.012,
-				overhangBaseZ - y * 0.0036,
-			);
-			return (
-				baseHeight -
-				y +
-				base * baseAmp +
-				overhang * overhangAmp +
-				cliffContribution
-			);
-		};
-
 		let coarseHigh = noSurfaceY;
 		for (let y = maxY; y >= minY; y -= coarseStep) {
-			if (densityAt(y) > 0) {
+			if (
+				this.surfaceTopDensity(
+					y,
+					baseNoiseX,
+					yFreq,
+					baseNoiseZ,
+					baseHeight,
+					overhangBaseX,
+					overhangBaseZ,
+					baseAmp,
+					overhangAmp,
+					cliffContribution,
+				) > 0
+			) {
 				coarseHigh = y;
 				break;
 			}
@@ -3566,7 +3591,22 @@ export default class FastNoiseLite {
 
 		const fineTop = Math.min(coarseHigh + coarseStep - 1, maxY);
 		for (let y = fineTop; y > coarseHigh; y--) {
-			if (densityAt(y) > 0) return y;
+			if (
+				this.surfaceTopDensity(
+					y,
+					baseNoiseX,
+					yFreq,
+					baseNoiseZ,
+					baseHeight,
+					overhangBaseX,
+					overhangBaseZ,
+					baseAmp,
+					overhangAmp,
+					cliffContribution,
+				) > 0
+			) {
+				return y;
+			}
 		}
 		return coarseHigh;
 	}

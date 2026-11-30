@@ -241,5 +241,9 @@ export function cellCannotCarve(
 			maxCheeseDelta + CONNECTIVITY_MARGIN * 0.5,
 		) * BRIDGE_WEIGHT;
 
-	return Math.max(maxConnected, maxChamber, maxBridge) <= 0;
+	// f32 trilinear can overshoot its corner extremes by an ulp, and the two
+	// passes build their per-Y density tables with different arithmetic. A
+	// small safety margin rejects slightly fewer cells but never rejects one
+	// that could carve.
+	return Math.max(maxConnected, maxChamber, maxBridge) < -1e-5;
 }

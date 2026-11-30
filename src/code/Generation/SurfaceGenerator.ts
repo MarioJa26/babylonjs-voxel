@@ -129,6 +129,11 @@ const _floraTerrainNoiseGrid: TerrainNoiseGrid = {
 const FLORA_SCAN_WINDOW = 32 + FLORA_SCAN_RADIUS * 2;
 const _floraTreeNoise = new Float32Array(FLORA_SCAN_WINDOW * FLORA_SCAN_WINDOW);
 
+// Reused synchronously by generateFlora — one chunk at a time per worker.
+const _floraPrepasses = new Array<ColumnPrepassCacheEntry>(9);
+const _floraOwnerBiomes = new Array<Biome>(9);
+const _floraOwnerRiverNoise = new Float64Array(9);
+
 /**
  * PERF (#7): one backing ArrayBuffer per prepass entry instead of five
  * separately allocated typed arrays. Entries are never recycled on eviction
@@ -148,7 +153,9 @@ function allocPrepassArrays(
 	const topBytes = area * 2;
 	const beachBytes = area;
 	const cliffBytes = full ? area * 4 : 0;
-	const buffer = new ArrayBuffer(terrainBytes + topBytes + beachBytes + cliffBytes);
+	const buffer = new ArrayBuffer(
+		terrainBytes + topBytes + beachBytes + cliffBytes,
+	);
 	let offset = 0;
 	const terrainHeightMap = new Int16Array(buffer, offset, full ? area : 0);
 	offset += terrainBytes;
@@ -324,9 +331,10 @@ export class SurfaceGenerator {
 	// PERF: Cap the column-prepass cache to prevent unbounded memory growth
 	// during long play sessions. FIFO eviction preserves the bulk-generation
 	// locality that makes caching effective while bounding peak memory.
-	// PERF (#7): entries are now ~9KB (one slab) instead of ~15KB, so 2048
-	// entries cover about the same working set with ~50% less retained memory.
-	private static readonly COLUMN_CACHE_MAX = 2048;
+	// PERF (#7): entries are now ~9KB (one slab) instead of ~15KB. Keep 4096
+	// until a hit-rate log confirms a smaller cap does not thrash large render
+	// areas; the reduced entry size already saves ~25MB per worker.
+	private static readonly COLUMN_CACHE_MAX = 4096;
 
 	// Collision-safe XZ cache key packing. Fast path packs two signed 26-bit
 	// integers into one exact JS number (max value 2^52-1 < MAX_SAFE_INTEGER);
@@ -368,6 +376,7 @@ export class SurfaceGenerator {
 	// must not trigger the 3x729 resample — hence the reset happens on the
 	// first computeCaveModifier call per chunk, not in generateTerrain.
 	private caveGridReady = false;
+	private caveGridFlags: Uint8Array | null = null;
 	private caveGridChunkX = 0;
 	private caveGridChunkY = 0;
 	private caveGridChunkZ = 0;
@@ -487,12 +496,8 @@ export class SurfaceGenerator {
 			);
 		}
 
-		const {
-			terrainHeightMap,
-			topSurfaceYMap,
-			isBeachMap,
-			cliffNoiseMap,
-		} = allocPrepassArrays(area, true);
+		const { terrainHeightMap, topSurfaceYMap, isBeachMap, cliffNoiseMap } =
+			allocPrepassArrays(area, true);
 		// All 1024 columns share the chunk-cache slot, so resolve river noise
 		// once at the chunk origin instead of once per column.
 		const riverNoise = getCachedRiverNoise(chunkWorldX, chunkWorldZ);
@@ -705,22 +710,22 @@ export class SurfaceGenerator {
 			// 34x34 chunk grid. Keep the same world-coordinate arithmetic as
 			// the full grid so every value is bit-identical.
 			fillTerrainNoiseGridRect(
-				chunkWorldX + stripMinX - _GRID_HALO,
-				chunkWorldZ + stripMinZ - _GRID_HALO,
-				stripMaxX - stripMinX + _GRID_HALO * 2,
-				stripMaxZ - stripMinZ + _GRID_HALO * 2,
+				chunkWorldX,
+				chunkWorldZ,
+				_GRID_HALO,
+				CHUNK_SIZE,
+				stripMinX,
+				stripMinZ,
+				stripMaxX - 1,
+				stripMaxZ - 1,
 				_floraTerrainNoiseGrid,
 			);
 		}
 
 		// Only the two maps generateFlora consumes are materialized at full
 		// width; everything else stays zero-length.
-		const {
-			terrainHeightMap,
-			topSurfaceYMap,
-			isBeachMap,
-			cliffNoiseMap,
-		} = allocPrepassArrays(area, false);
+		const { terrainHeightMap, topSurfaceYMap, isBeachMap, cliffNoiseMap } =
+			allocPrepassArrays(area, false);
 		const riverNoise = 0;
 		topSurfaceYMap.fill(NO_SURFACE_Y);
 
@@ -1336,12 +1341,12 @@ export class SurfaceGenerator {
 		// the current chunk plus its 8 direct neighbors. Pre-resolve those once.
 		// Neighbors resolve to full prepasses when already cached; otherwise only
 		// the consumed border strip is built instead of the whole 32x32 prepass.
-		const prepasses = new Array<ColumnPrepassCacheEntry>(9);
+		const prepasses = _floraPrepasses;
 		// Biome and river noise are chunk-cache values: constant for every
 		// column in an owner chunk. Resolve each of the 9 owners once instead
 		// of re-reading the cache for ~1,900 columns.
-		const ownerBiomes = new Array<Biome>(9);
-		const ownerRiverNoise = new Float64Array(9);
+		const ownerBiomes = _floraOwnerBiomes;
+		const ownerRiverNoise = _floraOwnerRiverNoise;
 
 		for (let oz = -1; oz <= 1; oz++) {
 			for (let ox = -1; ox <= 1; ox++) {
@@ -1417,8 +1422,7 @@ export class SurfaceGenerator {
 				const surfaceY = surfaceYFromPrepass;
 				const treeNoiseValue =
 					(_floraTreeNoise[
-						localX + SCAN_RADIUS +
-							(localZ + SCAN_RADIUS) * FLORA_SCAN_WINDOW
+						localX + SCAN_RADIUS + (localZ + SCAN_RADIUS) * FLORA_SCAN_WINDOW
 					]! +
 						1) *
 					0.5;
@@ -1708,12 +1712,13 @@ export class SurfaceGenerator {
 					this.caveGridChunkZ,
 					chunkSize,
 				);
+				this.caveGridFlags = this.caveGrid.ensureCellRejectFlags(
+					this.params,
+					_caveDensityByY,
+				);
 				this.caveGridReady = true;
 			}
-			const flags = this.caveGrid.ensureCellRejectFlags(
-				this.params,
-				_caveDensityByY,
-			);
+			const flags = this.caveGridFlags!;
 			if (flags[this.caveGrid.cellRejectFlagIndex(lx, ly, lz)] !== 0) {
 				return 0;
 			}

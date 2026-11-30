@@ -733,10 +733,16 @@ function fractal2L4(
 			}
 			return sum;
 		}
+		const half: v128 = f32x4.splat(0.5);
 		for (let o: i32 = 0; o < octaves; o++) {
 			const n: v128 = singleSimplex2L4(seed++, x, y);
 			sum = f32x4.add(sum, f32x4.mul(n, amp));
-			const t: v128 = selectB(f32x4.lt(n, one), n, one);
+			// Match fractal2's weighted-FBm: t = min((n+1)*0.5, 1).
+			const t: v128 = selectB(
+				f32x4.lt(n, one),
+				f32x4.mul(f32x4.add(n, one), half),
+				one,
+			);
 			amp = f32x4.mul(
 				amp,
 				f32x4.add(one, f32x4.mul(f32x4.sub(t, one), splatWs)),
@@ -1846,7 +1852,10 @@ function surfaceDensityAt(
 		),
 	);
 	return (
-		(baseHeight - fy + base * baseAmp + overhang * overhangAmp) +
+		baseHeight -
+		fy +
+		base * baseAmp +
+		overhang * overhangAmp +
 		cliffContribution
 	);
 }

@@ -191,7 +191,7 @@ export class UndergroundGenerator {
 		const caveFullDensityDepth = params.CAVE_FULL_DENSITY_DEPTH;
 
 		const caveDensityMin = params.CAVE_DENSITY_MIN;
-		const caveDensityMax = params.CAVE_DENSITY_MAX;
+		const caveDensityDelta = params.CAVE_DENSITY_MAX - caveDensityMin;
 
 		const fullDepthDenominator = Math.max(
 			1,
@@ -216,9 +216,8 @@ export class UndergroundGenerator {
 					(worldY - caveFullDensityDepth) * inverseFullDepthDenominator;
 				const depthT =
 					unclampedDepthT <= 0 ? 0 : unclampedDepthT >= 1 ? 1 : unclampedDepthT;
-				// Same expression/order as evaluateCaveCarve's fallback path.
-				table[localY] =
-					caveDensityMin * (1 - depthT) + caveDensityMax * depthT;
+				// HEAD expression, kept bit-for-bit.
+				table[localY] = caveDensityMin + caveDensityDelta * depthT;
 			}
 		}
 

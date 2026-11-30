@@ -454,8 +454,9 @@ export class LightGenerator {
 		let tail = 0;
 
 		this.resetQueued();
-		// The light buffer is always a freshly allocated, zero-filled SAB
-		// (WorldGenerator.createBuffer), so clearing it here is redundant.
+		// Callers supply the buffer; keep the clear so the early return below
+		// (and any caller that reuses a buffer) still sees a zeroed light array.
+		light.fill(0);
 
 		if (chunkWorldY + chunkSize - 1 < minimumWorldY) {
 			return 0;

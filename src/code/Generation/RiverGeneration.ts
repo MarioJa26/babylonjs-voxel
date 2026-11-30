@@ -111,12 +111,6 @@ export class RiverGenerator {
 		offsetX: number,
 		offsetY: number,
 	): void {
-		this.riverNoiseInst.FillNoise2D(
-			out,
-			width,
-			height,
-			offsetX,
-			offsetY,
-		);
+		this.riverNoiseInst.FillNoise2D(out, width, height, offsetX, offsetY);
 	}
 }

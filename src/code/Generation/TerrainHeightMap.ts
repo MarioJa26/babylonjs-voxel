@@ -202,7 +202,9 @@ let continentalnessInst!: ReturnType<
 let erosionNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
 let erosionInst!: ReturnType<typeof createFastNoise2DWithInstance>["instance"];
 
-let peaksAndValleysNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
+let peaksAndValleysNoise!: ReturnType<
+	typeof createFastNoise2DWithInstance
+>["fn"];
 let peaksAndValleysInst!: ReturnType<
 	typeof createFastNoise2DWithInstance
 >["instance"];
@@ -793,28 +795,57 @@ export function fillTerrainNoiseGrid(
 	out: TerrainNoiseGrid,
 ): void {
 	fillTerrainNoiseGridRect(
-		chunkWorldX - halo,
-		chunkWorldZ - halo,
-		chunkSize + halo * 2,
-		chunkSize + halo * 2,
+		chunkWorldX,
+		chunkWorldZ,
+		halo,
+		chunkSize,
+		0,
+		0,
+		chunkSize - 1,
+		chunkSize - 1,
 		out,
 	);
 }
 
 /**
- * Rectangular variant used by flora's narrow neighbor strips. Sampling the
- * same world coordinates through a different (smaller) rect yields exactly the
- * same values as the full grid: FillNoise2D derives each sample from
- * `offsetX + col` in world space.
+ * Rectangular variant used by flora's narrow neighbor strips.
+ *
+ * The WASM fill kernel builds SIMD lanes as
+ * `base(f32(col + offset) * freq) + lane * freq` and routes trailing columns
+ * through a separate scalar path, so a column's result depends on its lane
+ * phase and on whether it is in the scalar tail. To stay bit-identical to the
+ * full grid for the same world coordinates, the rect offset is aligned down to
+ * the full grid's lane phase (mod 4) and the rect width/height are chosen so
+ * the same columns/rows land in the scalar tail.
  */
 export function fillTerrainNoiseGridRect(
-	offsetX: number,
-	offsetZ: number,
-	width: number,
-	height: number,
+	chunkWorldX: number,
+	chunkWorldZ: number,
+	halo: number,
+	chunkSize: number,
+	minLocalX: number,
+	minLocalZ: number,
+	maxLocalX: number,
+	maxLocalZ: number,
 	out: TerrainNoiseGrid,
 ): void {
 	ensureTerrainNoise();
+
+	const fullOffsetX = chunkWorldX - halo;
+	const fullOffsetZ = chunkWorldZ - halo;
+
+	const wantedStartX = chunkWorldX + minLocalX - halo;
+	const wantedEndX = chunkWorldX + maxLocalX + halo;
+	const wantedStartZ = chunkWorldZ + minLocalZ - halo;
+	const wantedEndZ = chunkWorldZ + maxLocalZ + halo;
+
+	const adjustX = (((wantedStartX - fullOffsetX) % 4) + 4) % 4;
+	const adjustZ = (((wantedStartZ - fullOffsetZ) % 4) + 4) % 4;
+	const offsetX = wantedStartX - adjustX;
+	const offsetZ = wantedStartZ - adjustZ;
+	const width = wantedEndX - offsetX + 1;
+	const height = wantedEndZ - offsetZ + 1;
+
 	riverGenerator.fillRiverNoise2D(out.river, width, height, offsetX, offsetZ);
 	erosionInst.FillNoise2D(out.erosion, width, height, offsetX, offsetZ);
 	peaksAndValleysInst.FillNoise2D(out.pv, width, height, offsetX, offsetZ);
