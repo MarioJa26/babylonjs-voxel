@@ -613,7 +613,10 @@ export class LevelDbChunkStore implements ChunkStorage {
 				const pending = this.pendingChunks.get(numericKeys[i]);
 
 				if (pending !== undefined) {
-					(waits ??= new Set()).add(pending.promise);
+					if (waits === null) {
+						waits = new Set();
+					}
+					waits.add(pending.promise);
 				}
 			}
 

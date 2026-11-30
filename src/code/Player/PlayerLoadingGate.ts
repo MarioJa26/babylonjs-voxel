@@ -243,7 +243,8 @@ export class PlayerLoadingGate {
 	): void {
 		this.streamUpdatePending = true;
 
-		// updateChunksAround is synchronous; replicate .catch().finally().
+		// updateChunksAround is synchronous; the catch swallows the error, so
+		// the post-call cleanup runs unconditionally after it.
 		try {
 			updateChunksAround(
 				chunkX,
@@ -262,19 +263,17 @@ export class PlayerLoadingGate {
 		} finally {
 			this.streamUpdatePending = false;
 
-			if (!this.isActive || !this.queuedStreamUpdate) {
-				return;
+			if (this.isActive && this.queuedStreamUpdate) {
+				this.queuedStreamUpdate = false;
+
+				this.startStreamingUpdate(
+					this.queuedChunkX,
+					this.queuedChunkY,
+					this.queuedChunkZ,
+					this.queuedWorldX,
+					this.queuedWorldZ,
+				);
 			}
-
-			this.queuedStreamUpdate = false;
-
-			this.startStreamingUpdate(
-				this.queuedChunkX,
-				this.queuedChunkY,
-				this.queuedChunkZ,
-				this.queuedWorldX,
-				this.queuedWorldZ,
-			);
 		}
 	}
 }

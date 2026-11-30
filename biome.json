@@ -6,7 +6,7 @@
 		"useIgnoreFile": true
 	},
 	"files": {
-		"includes": ["src/**"]
+		"includes": ["src/**", "!src/code/wasm"]
 	},
 	"formatter": {
 		"enabled": true,

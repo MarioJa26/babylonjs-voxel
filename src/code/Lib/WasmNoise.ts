@@ -51,7 +51,10 @@ function installWasmNoise(bytes: Uint8Array): void {
 export function enableWasmNoise(
 	url: string = KERNELS_WASM_URL,
 ): Promise<boolean> {
-	return (wasmNoisePromise ??= loadWasmNoise(url));
+	if (wasmNoisePromise === null) {
+		wasmNoisePromise = loadWasmNoise(url);
+	}
+	return wasmNoisePromise;
 }
 
 async function loadWasmNoise(url: string): Promise<boolean> {
@@ -93,7 +96,10 @@ async function loadWasmNoise(url: string): Promise<boolean> {
 export function loadWasmNoiseFromFile(
 	filePath: string = KERNELS_WASM_PATH,
 ): Promise<boolean> {
-	return (wasmNoisePromise ??= loadWasmNoiseFile(filePath));
+	if (wasmNoisePromise === null) {
+		wasmNoisePromise = loadWasmNoiseFile(filePath);
+	}
+	return wasmNoisePromise;
 }
 
 async function loadWasmNoiseFile(filePath: string): Promise<boolean> {
