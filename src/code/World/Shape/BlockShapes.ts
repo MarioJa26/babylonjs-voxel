@@ -148,12 +148,12 @@ const normalizeBox = (raw: RawShapeBox): ShapeBox | null => {
 		return null;
 	}
 
-	const minX = aX < bX ? aX : bX;
-	const minY = aY < bY ? aY : bY;
-	const minZ = aZ < bZ ? aZ : bZ;
-	const maxX = aX > bX ? aX : bX;
-	const maxY = aY > bY ? aY : bY;
-	const maxZ = aZ > bZ ? aZ : bZ;
+	const minX = Math.min(aX, bX);
+	const minY = Math.min(aY, bY);
+	const minZ = Math.min(aZ, bZ);
+	const maxX = Math.max(aX, bX);
+	const maxY = Math.max(aY, bY);
+	const maxZ = Math.max(aZ, bZ);
 
 	if (maxX <= minX || maxY <= minY || maxZ <= minZ) {
 		return null;

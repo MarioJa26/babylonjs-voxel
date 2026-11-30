@@ -272,7 +272,7 @@ export abstract class AquaticMob extends BaseMob {
 					? feetChunk
 					: getChunkFast(chunkX, centerChunkY, chunkZ);
 
-			if (!centerChunk || !centerChunk.isLoaded || centerChunk.lodLevel > 1) {
+			if (!centerChunk?.isLoaded || centerChunk.lodLevel > 1) {
 				return WaterSampleResult.NotReady;
 			}
 
@@ -286,7 +286,7 @@ export abstract class AquaticMob extends BaseMob {
 				headChunk = getChunkFast(chunkX, headChunkY, chunkZ);
 			}
 
-			if (!headChunk || !headChunk.isLoaded || headChunk.lodLevel > 1) {
+			if (!headChunk?.isLoaded || headChunk.lodLevel > 1) {
 				return WaterSampleResult.NotReady;
 			}
 
@@ -521,7 +521,7 @@ export abstract class AquaticMob extends BaseMob {
 				targetZ >> CHUNK_SHIFT,
 			);
 
-			if (!chunk || !chunk.isLoaded || chunk.lodLevel > 1) {
+			if (!chunk?.isLoaded || chunk.lodLevel > 1) {
 				continue;
 			}
 
