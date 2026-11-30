@@ -1,3 +1,4 @@
+import { logCall } from "../Lib/logDecorators";
 import { Chunk } from "./Chunk/Chunk";
 import { GLOBAL_VALUES } from "./GLOBAL_VALUES";
 import type { SpawnPosition } from "./SpawnPoint";
@@ -52,7 +53,7 @@ class WorldStorageImpl {
 	private store: LevelDbChunkStore | null = null;
 	private initPromise: Promise<void> | null = null;
 
-	initialize(storeNameOverride?: string): Promise<void> {
+	initialize = logCall(async (storeNameOverride?: string): Promise<void> => {
 		if (this.initPromise) return this.initPromise;
 		this.initPromise = (async () => {
 			try {
@@ -85,7 +86,7 @@ class WorldStorageImpl {
 			}
 		})();
 		return this.initPromise;
-	}
+	}, "WorldStorage.initialize");
 
 	private async getStore(): Promise<LevelDbChunkStore | null> {
 		// Once initialized, `this.store` is set — skip the extra await on

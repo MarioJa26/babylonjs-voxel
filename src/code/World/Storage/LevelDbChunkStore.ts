@@ -1,3 +1,4 @@
+import { logCall } from "../../Lib/logDecorators";
 import {
 	compressBlob,
 	compressBlobs,
@@ -380,6 +381,10 @@ export class LevelDbChunkStore implements ChunkStorage {
 
 		this.maxCacheBytes = Math.max(0, Math.trunc(maxCacheBytes));
 		this._hasMany = this.isBrowser ? this._hasManyBrowser : this._hasManyNode;
+
+		// Decorator-style logging: replace the prototype method with a
+		// wrapped own property (zero-cost when debug logging is off).
+		this.open = logCall(this.open, "LevelDb.open");
 	}
 
 	async open(): Promise<void> {
