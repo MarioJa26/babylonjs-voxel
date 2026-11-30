@@ -13,6 +13,16 @@ const SURFACE_BREAKOUT_ABOVE = 6;
 const SURFACE_TUNNEL_CORE_DEPTH = 8;
 const CONNECTIVITY_MARGIN = 0.06;
 
+/*
+ * Carve-strength coefficients. Named here (next to the other constants) so
+ * evaluateCaveCarve and cellCannotCarve cannot drift apart.
+ */
+const CAVE_DENSITY_BIAS = 0.18;
+const CONNECTED_CHEESE_WEIGHT = 0.25;
+const CHAMBER_BASE = 0.15;
+const CHAMBER_DEPTH_WEIGHT = 0.4;
+const BRIDGE_WEIGHT = 0.7;
+
 export type CaveCarveEvaluation = {
 	shouldCarve: boolean;
 	carveStrength: number;
@@ -109,7 +119,8 @@ export function evaluateCaveCarve(
 		? clamp01((depthBelowSurface - SURFACE_CHEESE_START) / SURFACE_CHEESE_RAMP)
 		: 1;
 	const thresholdBias =
-		(1 - surfaceDepthT) * SURFACE_THRESHOLD_BIAS + (1 - caveDensity) * 0.18;
+		(1 - surfaceDepthT) * SURFACE_THRESHOLD_BIAS +
+		(1 - caveDensity) * CAVE_DENSITY_BIAS;
 
 	const detailOffset = detail * params.CAVE_DETAIL_AMPLITUDE;
 	const tunnelThreshold =
@@ -123,13 +134,15 @@ export function evaluateCaveCarve(
 	const tunnelDelta = tunnel - tunnelThreshold;
 	const cheeseDelta = cheese - cheeseThreshold;
 
-	const connectedTunnelStrength = tunnelDelta + Math.max(0, cheeseDelta) * 0.25;
-	const chamberStrength = cheeseDelta * (0.15 + cheeseDepthT * 0.4);
+	const connectedTunnelStrength =
+		tunnelDelta + Math.max(0, cheeseDelta) * CONNECTED_CHEESE_WEIGHT;
+	const chamberStrength =
+		cheeseDelta * (CHAMBER_BASE + cheeseDepthT * CHAMBER_DEPTH_WEIGHT);
 	const bridgeStrength =
 		Math.min(
 			tunnelDelta + CONNECTIVITY_MARGIN,
 			cheeseDelta + CONNECTIVITY_MARGIN * 0.5,
-		) * 0.7;
+		) * BRIDGE_WEIGHT;
 	const carveStrength = Math.max(
 		connectedTunnelStrength,
 		chamberStrength,
@@ -148,4 +161,85 @@ export function evaluateCaveCarve(
 	o.tunnelCore = tunnelCore;
 	o.depthBelowSurface = depthBelowSurface;
 	return o;
+}
+
+/**
+ * PERF: exact per-cell carve rejection.
+ *
+ * Carve strength is monotone in its inputs — non-decreasing in tunnel and
+ * cheese, non-increasing in detail — and every trilinear value lies within
+ * the extremes of its cell corners. `evaluateCaveCarve`'s surface-depth terms
+ * are all bounded within their extremes too, so this function computes a
+ * guaranteed upper bound on carveStrength over an entire 4x4x4 grid cell
+ * using only the corner extremes. If that bound is <= 0, no voxel in the cell
+ * can carve, and the per-voxel path (get3 + evaluateCaveCarve) is skipped
+ * entirely — which is the bulk of the non-cave voxels.
+ *
+ * The bound is exact: whenever it reports "cannot carve", evaluating every
+ * voxel in the cell would yield shouldCarve=false. The near-surface
+ * rejections in evaluateCaveCarve only reduce carving, so they stay valid.
+ *
+ *   tMax/cMax/dMin/dMax : min/max of the corner samples per field
+ *   cdMax              : max caveDensity over the cell's Y span
+ */
+export function cellCannotCarve(
+	params: GenerationParamsType,
+	tMax: number,
+	cMax: number,
+	dMin: number,
+	dMax: number,
+	cdMax: number,
+): boolean {
+	const detailAmplitude = params.CAVE_DETAIL_AMPLITUDE;
+
+	// detailOffset = detail * amplitude, detail in [dMin, dMax]
+	const detailOffsetMin =
+		detailAmplitude >= 0 ? dMin * detailAmplitude : dMax * detailAmplitude;
+
+	/*
+	 * Both thresholds share the bias
+	 *   (1 - surfaceDepthT) * SURFACE_THRESHOLD_BIAS + (1 - caveDensity) * CAVE_DENSITY_BIAS
+	 * and the tunnel threshold additionally carries
+	 *   - (1 - surfaceDepthT) * SURFACE_TUNNEL_BOOST.
+	 *
+	 * (1 - surfaceDepthT) and (1 - caveDensity) both decrease with worldY, so
+	 * every threshold is minimized at the top of the cell where
+	 * caveDensity = cdMax. Taking (1 - surfaceDepthT) there as 0 (i.e. dropping
+	 * the 0.12 bias term) and as 1 for the net tunnel surface term underestimates
+	 * the minimum threshold — which overestimates the strength, the safe
+	 * direction for a rejection bound.
+	 */
+	const densityBiasMin = (1 - cdMax) * CAVE_DENSITY_BIAS;
+
+	const minTunnelThreshold =
+		params.CAVE_TUNNEL_THRESHOLD +
+		densityBiasMin +
+		detailOffsetMin -
+		(SURFACE_TUNNEL_BOOST - SURFACE_THRESHOLD_BIAS);
+	const minCheeseThreshold =
+		params.CAVE_CHEESE_THRESHOLD + densityBiasMin + detailOffsetMin;
+
+	const maxTunnelDelta = tMax - minTunnelThreshold;
+	const maxCheeseDelta = cMax - minCheeseThreshold;
+
+	// connectedTunnelStrength = tunnelDelta + max(0, cheeseDelta) * 0.25
+	const maxConnected =
+		maxTunnelDelta + Math.max(0, maxCheeseDelta) * CONNECTED_CHEESE_WEIGHT;
+
+	// chamberStrength = cheeseDelta * (0.15 + cheeseDepthT * 0.4)
+	//   cheeseDepthT in [0,1] => factor in [0.15, 0.55].
+	//   The maximizing factor depends on the sign of the delta: positive
+	//   deltas want the largest factor, negative deltas the smallest.
+	const maxChamber =
+		maxCheeseDelta *
+		(maxCheeseDelta > 0 ? CHAMBER_BASE + CHAMBER_DEPTH_WEIGHT : CHAMBER_BASE);
+
+	// bridgeStrength = min(tunnelDelta + 0.06, cheeseDelta + 0.03) * 0.7
+	const maxBridge =
+		Math.min(
+			maxTunnelDelta + CONNECTIVITY_MARGIN,
+			maxCheeseDelta + CONNECTIVITY_MARGIN * 0.5,
+		) * BRIDGE_WEIGHT;
+
+	return Math.max(maxConnected, maxChamber, maxBridge) <= 0;
 }

@@ -183,22 +183,54 @@ function createTerrainNoise(seed: string): TerrainNoiseSet {
 	};
 }
 
-let _noise = createTerrainNoise(GenerationParams.SEED);
+// Noise sets are built lazily: importing this module used to construct a full
+// set for GenerationParams.SEED, only for setTerrainSeed() to throw it away a
+// moment later. No noise instance owns resources needing an explicit dispose
+// (the wasm backend shares one instantiated module), so dropping the stale set
+// is enough.
+let riverGenerator!: RiverGenerator;
+let temperatureNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
+let humidityNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
 
-let riverGenerator = _noise.riverGenerator;
-let temperatureNoise = _noise.temperature.fn;
-let humidityNoise = _noise.humidity.fn;
+let continentalnessNoise!: ReturnType<
+	typeof createFastNoise2DWithInstance
+>["fn"];
+let continentalnessInst!: ReturnType<
+	typeof createFastNoise2DWithInstance
+>["instance"];
 
-let continentalnessNoise = _noise.continentalness.fn;
-let continentalnessInst = _noise.continentalness.instance;
+let erosionNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
+let erosionInst!: ReturnType<typeof createFastNoise2DWithInstance>["instance"];
 
-let erosionNoise = _noise.erosion.fn;
-let erosionInst = _noise.erosion.instance;
+let peaksAndValleysNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
+let peaksAndValleysInst!: ReturnType<
+	typeof createFastNoise2DWithInstance
+>["instance"];
 
-let peaksAndValleysNoise = _noise.peaksAndValleys.fn;
-let peaksAndValleysInst = _noise.peaksAndValleys.instance;
+let heightNoise!: ReturnType<typeof createFastNoise2D>;
 
-let heightNoise = _noise.height;
+let terrainNoiseInitialized = false;
+
+function applyTerrainNoiseSet(seed: string): void {
+	const set = createTerrainNoise(seed);
+	riverGenerator = set.riverGenerator;
+	temperatureNoise = set.temperature.fn;
+	humidityNoise = set.humidity.fn;
+	continentalnessNoise = set.continentalness.fn;
+	continentalnessInst = set.continentalness.instance;
+	erosionNoise = set.erosion.fn;
+	erosionInst = set.erosion.instance;
+	peaksAndValleysNoise = set.peaksAndValleys.fn;
+	peaksAndValleysInst = set.peaksAndValleys.instance;
+	heightNoise = set.height;
+	terrainNoiseInitialized = true;
+}
+
+function ensureTerrainNoise(): void {
+	if (!terrainNoiseInitialized) {
+		applyTerrainNoiseSet(GenerationParams.SEED);
+	}
+}
 
 /**
  * Integer seed the current terrain was generated from.
@@ -221,23 +253,7 @@ export function getTerrainSeedAsInt(): number {
  */
 export function setTerrainSeed(seed: string): void {
 	terrainSeedAsInt = computeSeedAsInt(seed);
-
-	_noise = createTerrainNoise(seed);
-
-	riverGenerator = _noise.riverGenerator;
-	temperatureNoise = _noise.temperature.fn;
-	humidityNoise = _noise.humidity.fn;
-
-	continentalnessNoise = _noise.continentalness.fn;
-	continentalnessInst = _noise.continentalness.instance;
-
-	erosionNoise = _noise.erosion.fn;
-	erosionInst = _noise.erosion.instance;
-
-	peaksAndValleysNoise = _noise.peaksAndValleys.fn;
-	peaksAndValleysInst = _noise.peaksAndValleys.instance;
-
-	heightNoise = _noise.height;
+	applyTerrainNoiseSet(seed);
 
 	cornerValid.fill(0);
 	chunkCacheValid.fill(0);
@@ -730,6 +746,7 @@ export function isOceanFloorBandChunk(
 }
 
 export function getFinalTerrainHeight(x: number, z: number): number {
+	ensureTerrainNoise();
 	const slot = fhcSlot(x, z);
 
 	if (fhcValid[slot] !== 0 && fhcKeyX[slot] === x && fhcKeyZ[slot] === z) {
@@ -775,11 +792,29 @@ export function fillTerrainNoiseGrid(
 	chunkSize: number,
 	out: TerrainNoiseGrid,
 ): void {
-	const width = chunkSize + halo * 2;
-	const height = chunkSize + halo * 2;
-	const offsetX = chunkWorldX - halo;
-	const offsetZ = chunkWorldZ - halo;
+	fillTerrainNoiseGridRect(
+		chunkWorldX - halo,
+		chunkWorldZ - halo,
+		chunkSize + halo * 2,
+		chunkSize + halo * 2,
+		out,
+	);
+}
 
+/**
+ * Rectangular variant used by flora's narrow neighbor strips. Sampling the
+ * same world coordinates through a different (smaller) rect yields exactly the
+ * same values as the full grid: FillNoise2D derives each sample from
+ * `offsetX + col` in world space.
+ */
+export function fillTerrainNoiseGridRect(
+	offsetX: number,
+	offsetZ: number,
+	width: number,
+	height: number,
+	out: TerrainNoiseGrid,
+): void {
+	ensureTerrainNoise();
 	riverGenerator.fillRiverNoise2D(out.river, width, height, offsetX, offsetZ);
 	erosionInst.FillNoise2D(out.erosion, width, height, offsetX, offsetZ);
 	peaksAndValleysInst.FillNoise2D(out.pv, width, height, offsetX, offsetZ);
@@ -802,6 +837,7 @@ export function getFinalTerrainHeightFromGrid(
 	z: number,
 	grid: TerrainNoiseGrid,
 ): number {
+	ensureTerrainNoise();
 	const col = x - grid.offsetX;
 	const row = z - grid.offsetZ;
 
@@ -835,11 +871,13 @@ export function getFinalTerrainHeightFromGrid(
 }
 
 export function getBiome(x: number, z: number): Biome {
+	ensureTerrainNoise();
 	const idx = getChunkCacheIdx(x, z);
 	return ccBiome[idx]!;
 }
 
 export function getCachedRiverNoise(x: number, z: number): number {
+	ensureTerrainNoise();
 	const idx = getChunkCacheIdx(x, z);
 	return ccRiverAbs[idx];
 }
@@ -860,6 +898,7 @@ export function getTerrainNoiseDebug(
 	erosion: number;
 	pv: number;
 } {
+	ensureTerrainNoise();
 	const idx = getChunkCacheIdx(x, z);
 
 	return {
@@ -880,6 +919,7 @@ export function prefetchChunkCorners(
 	chunkWorldX: number,
 	chunkWorldZ: number,
 ): void {
+	ensureTerrainNoise();
 	const gx0 = Math.floor(chunkWorldX * INV_BIOME_TERRAIN_GRID);
 	const gz0 = Math.floor(chunkWorldZ * INV_BIOME_TERRAIN_GRID);
 	const gx1 =

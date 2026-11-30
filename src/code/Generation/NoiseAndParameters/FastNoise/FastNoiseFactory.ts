@@ -82,6 +82,27 @@ export interface NoiseInstance {
 		overhangAmp: number,
 		influenceRange: number,
 	): void;
+	/**
+	 * Coarse-then-fine surface search with early exit, entirely inside the
+	 * backend. Returns the highest world Y with positive terrain density in
+	 * [minY, maxY], or `noSurfaceY` when none exists. One boundary crossing
+	 * instead of ~10 scalar noise round trips per column.
+	 */
+	SurfaceTop(
+		maxY: number,
+		minY: number,
+		coarseStep: number,
+		noSurfaceY: number,
+		baseNoiseX: number,
+		yFreq: number,
+		baseNoiseZ: number,
+		baseHeight: number,
+		overhangBaseX: number,
+		overhangBaseZ: number,
+		baseAmp: number,
+		overhangAmp: number,
+		cliffContribution: number,
+	): number;
 	SetSeed(seed: number): void;
 	SetFrequency(frequency: number): void;
 	SetNoiseType(noiseType: NoiseType): void;

@@ -104,6 +104,14 @@ export class LightGenerator {
 	private readonly chunkSizeSq: number;
 	private readonly chunkVolume: number;
 
+	// PERF (#5): when chunkSize is a power of two (32 in production), BFS
+	// coordinate decoding and ring indexing are shifts/masks instead of two
+	// integer divisions and a float modulo per queue operation. Non-power-of-two
+	// chunk sizes keep the original arithmetic as a fallback.
+	private readonly isPow2: boolean;
+	private readonly chunkShift: number;
+	private readonly chunkMask: number;
+
 	/**
 	 * Reused by initial seeding and the immediate propagation path. Sized to
 	 * exactly `chunkVolume`: with the deduplicated `queued` stamp set a voxel
@@ -148,6 +156,9 @@ export class LightGenerator {
 		this.chunkSize = chunkSize;
 		this.chunkSizeSq = chunkSizeSq;
 		this.chunkVolume = chunkVolume;
+		this.isPow2 = chunkSize > 0 && (chunkSize & (chunkSize - 1)) === 0;
+		this.chunkShift = Math.log2(chunkSize) | 0;
+		this.chunkMask = chunkSize - 1;
 		this.lightQueue = new Uint16Array(chunkVolume);
 		this.queued = new Uint8Array(chunkVolume);
 	}
@@ -443,7 +454,8 @@ export class LightGenerator {
 		let tail = 0;
 
 		this.resetQueued();
-		light.fill(0);
+		// The light buffer is always a freshly allocated, zero-filled SAB
+		// (WorldGenerator.createBuffer), so clearing it here is redundant.
 
 		if (chunkWorldY + chunkSize - 1 < minimumWorldY) {
 			return 0;
@@ -552,6 +564,9 @@ export class LightGenerator {
 		const chunkSize = this.chunkSize;
 		const chunkSizeSq = this.chunkSizeSq;
 		const maxCoordinate = chunkSize - 1;
+		const isPow2 = this.isPow2;
+		const chunkShift = this.chunkShift;
+		const chunkMask = this.chunkMask;
 
 		const queued = this.queued;
 		const epoch = this.queuedEpoch;
@@ -571,7 +586,9 @@ export class LightGenerator {
 			head++;
 			headSlot++;
 
-			if (headSlot === volume) {
+			if (isPow2) {
+				headSlot = head & (volume - 1);
+			} else if (headSlot === volume) {
 				headSlot = 0;
 			}
 
@@ -603,11 +620,15 @@ export class LightGenerator {
 			 *
 			 * produced non-integer coordinates for most voxels, so boundary
 			 * comparisons such as `y !== maxCoordinate` were incorrect.
+			 *
+			 * For power-of-two chunk sizes the same integers are recovered with
+			 * two shifts and two masks; the integer divisions below are the
+			 * fallback for any other chunk size.
 			 */
-			const x = index % chunkSize;
-			const yz = (index - x) / chunkSize;
-			const y = yz % chunkSize;
-			const z = (yz - y) / chunkSize;
+			const x = isPow2 ? index & chunkMask : index % chunkSize;
+			const yz = isPow2 ? index >> chunkShift : (index - x) / chunkSize;
+			const y = isPow2 ? yz & chunkMask : yz % chunkSize;
+			const z = isPow2 ? yz >> chunkShift : (yz - y) / chunkSize;
 
 			if (x < maxCoordinate) {
 				tail = tryPropagate(
@@ -876,8 +897,8 @@ function tryPropagate(
  * while it is pending, the duplicate write is dropped and the latest value is
  * read when the voxel is eventually popped. Because the number of *simultaneously
  * pending* voxels can never exceed the chunk volume, the `volume`-sized ring
- * can never wrap around and clobber an unprocessed entry. The ring wraps with
- * `% volume` (not a power-of-two mask) so it stays correct for any chunk size.
+ * can never wrap around and clobber an unprocessed entry. Power-of-two-sized
+ * rings use a mask instead of `% volume`; other sizes keep the modulo.
  */
 function enqueue(
 	queue: Uint16Array,
@@ -891,7 +912,9 @@ function enqueue(
 	}
 
 	queued[index] = epoch;
-	queue[tail % queue.length] = index;
+
+	const len = queue.length;
+	queue[(len & (len - 1)) === 0 ? tail & (len - 1) : tail % len] = index;
 
 	return tail + 1;
 }

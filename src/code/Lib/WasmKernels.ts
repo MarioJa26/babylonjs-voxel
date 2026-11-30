@@ -147,6 +147,31 @@ export interface WasmKernelsExports {
 		ws: number,
 		pp: number,
 	): void;
+	surface_top(
+		maxY: number,
+		minY: number,
+		coarseStep: number,
+		noSurfaceY: number,
+		baseNoiseX: number,
+		yFreq: number,
+		baseNoiseZ: number,
+		baseHeight: number,
+		overhangBaseX: number,
+		overhangBaseZ: number,
+		baseAmp: number,
+		overhangAmp: number,
+		cliffContribution: number,
+		freq: number,
+		noiseType: number,
+		fractalType: number,
+		transformType: number,
+		seed: number,
+		octaves: number,
+		lacunarity: number,
+		gain: number,
+		ws: number,
+		pp: number,
+	): number;
 	memory: WebAssembly.Memory;
 }
 
@@ -406,6 +431,48 @@ export class WasmFastNoise implements NoiseInstance {
 			this.pingPongStrength,
 		);
 		this.readBatch(ptr, out);
+	}
+
+	SurfaceTop(
+		maxY: number,
+		minY: number,
+		coarseStep: number,
+		noSurfaceY: number,
+		baseNoiseX: number,
+		yFreq: number,
+		baseNoiseZ: number,
+		baseHeight: number,
+		overhangBaseX: number,
+		overhangBaseZ: number,
+		baseAmp: number,
+		overhangAmp: number,
+		cliffContribution: number,
+	): number {
+		return this.kernels.surface_top(
+			maxY,
+			minY,
+			coarseStep,
+			noSurfaceY,
+			baseNoiseX,
+			yFreq,
+			baseNoiseZ,
+			baseHeight,
+			overhangBaseX,
+			overhangBaseZ,
+			baseAmp,
+			overhangAmp,
+			cliffContribution,
+			this.frequency,
+			this.noiseType,
+			this.fractalType,
+			this.transformType,
+			this.seed,
+			this.octaves,
+			this.lacunarity,
+			this.gain,
+			this.weightedStrength,
+			this.pingPongStrength,
+		);
 	}
 
 	SetSeed(seed: number): void {

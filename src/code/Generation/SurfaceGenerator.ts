@@ -6,7 +6,7 @@ import {
 	evaluateCaveCarve,
 	getSurfaceCarveBlend,
 } from "./CaveCarver";
-import { CaveNoiseGrid } from "./CaveNoiseGrid";
+import type { CaveNoiseGrid } from "./CaveNoiseGrid";
 import type { NoiseInstance } from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
 import {
 	GenerationParams,
@@ -21,6 +21,7 @@ import {
 } from "./Terrain/SurfaceBlockResolver";
 import {
 	fillTerrainNoiseGrid,
+	fillTerrainNoiseGridRect,
 	getBiome,
 	getCachedRiverNoise,
 	getFinalTerrainHeight,
@@ -55,8 +56,9 @@ export type SurfaceGenerationResult = {
 };
 
 export type ColumnPrepassCacheEntry = {
-	terrainHeightMap: Int32Array;
-	riverNoiseMap: Float32Array;
+	terrainHeightMap: Int16Array;
+	/** River noise is chunk-cache data: one value for the whole chunk. */
+	riverNoise: number;
 	yFreqMap: number;
 	topSurfaceYMap: Int16Array;
 	// Bit-packed beach flag per column (1 = is beach) — computed once in the
@@ -70,14 +72,11 @@ export type ColumnPrepassCacheEntry = {
 	maxSurfaceY: number;
 };
 
-type FloraColumnCacheEntry = {
-	biome: Biome;
-	riverNoise: number;
-	topSurfaceY: number;
-	treeNoiseValue: number;
-};
-
 type XZCacheKey = number | string;
+
+// How far outside the chunk the flora scan looks for overflowing trees. Also
+// sizes the batched tree-noise fill below.
+const FLORA_SCAN_RADIUS = 6;
 
 // Reusable scratch buffers for findlinge generation (max counts: 23/23/25).
 const _findlingeWx = new Float32Array(23);
@@ -106,6 +105,61 @@ const _terrainNoiseGrid: TerrainNoiseGrid = {
 	offsetZ: 0,
 };
 
+// PERF (#3): flora-neighbor prepasses only consume a narrow border strip, so
+// they fill a rectangular grid (<=8 x 34) instead of the full 34x34 grid.
+// Separate scratch from the full grid because both may be live in one call.
+const _stripGridRiver = new Float32Array(_gridArea);
+const _stripGridErosion = new Float32Array(_gridArea);
+const _stripGridPv = new Float32Array(_gridArea);
+const _stripGridContinental = new Float32Array(_gridArea);
+const _floraTerrainNoiseGrid: TerrainNoiseGrid = {
+	river: _stripGridRiver,
+	erosion: _stripGridErosion,
+	pv: _stripGridPv,
+	continentalness: _stripGridContinental,
+	width: _GRID_EDGE,
+	height: _GRID_EDGE,
+	offsetX: 0,
+	offsetZ: 0,
+};
+
+// PERF (#3): tree noise for the whole 44x44 flora scan window is filled once
+// per chunk instead of ~1,900 scalar crossings. Layout is
+// (localX + SCAN_RADIUS) + (localZ + SCAN_RADIUS) * width.
+const FLORA_SCAN_WINDOW = 32 + FLORA_SCAN_RADIUS * 2;
+const _floraTreeNoise = new Float32Array(FLORA_SCAN_WINDOW * FLORA_SCAN_WINDOW);
+
+/**
+ * PERF (#7): one backing ArrayBuffer per prepass entry instead of five
+ * separately allocated typed arrays. Entries are never recycled on eviction
+ * (generateFlora may hold nine of them while later lookups evict others), so
+ * the views are safe to keep for the entry's whole lifetime.
+ */
+function allocPrepassArrays(
+	area: number,
+	full: boolean,
+): {
+	terrainHeightMap: Int16Array;
+	topSurfaceYMap: Int16Array;
+	isBeachMap: Uint8Array;
+	cliffNoiseMap: Float32Array;
+} {
+	const terrainBytes = full ? area * 2 : 0;
+	const topBytes = area * 2;
+	const beachBytes = area;
+	const cliffBytes = full ? area * 4 : 0;
+	const buffer = new ArrayBuffer(terrainBytes + topBytes + beachBytes + cliffBytes);
+	let offset = 0;
+	const terrainHeightMap = new Int16Array(buffer, offset, full ? area : 0);
+	offset += terrainBytes;
+	const topSurfaceYMap = new Int16Array(buffer, offset, area);
+	offset += topBytes;
+	const isBeachMap = new Uint8Array(buffer, offset, area);
+	offset += beachBytes;
+	const cliffNoiseMap = new Float32Array(buffer, offset, full ? area : 0);
+	return { terrainHeightMap, topSurfaceYMap, isBeachMap, cliffNoiseMap };
+}
+
 // PERF: Module-level scratch for generateTerrain's per-chunk result arrays.
 // All downstream consumers (underground pass, flora, light seeding) read them
 // synchronously within the same generateChunkData call, so a shared buffer
@@ -114,6 +168,16 @@ const _scratchArea = GenerationParams.CHUNK_SIZE * GenerationParams.CHUNK_SIZE;
 const _scratchSunlightMask = new Uint8Array(_scratchArea);
 const _scratchTopSurfaceYMap = new Int16Array(_scratchArea);
 _scratchTopSurfaceYMap.fill(CAVE_NO_SURFACE_Y);
+
+// Module-level scratch: caveDensity per localY, filled once per chunk by
+// generateTerrain and consumed by computeCaveModifier and the cell-rejection
+// flags. Replaces the per-instance array (saves one allocation per
+// worker-held generator) and is safe to share — generation is synchronous.
+//
+// Float32Array to match the original per-instance type: the original code
+// quantized these values to float32 before passing them to evaluateCaveCarve,
+// so changing the type would change carve decisions.
+const _caveDensityByY = new Float32Array(CHUNK_SIZE);
 
 export type ColumnPrepassQuery = {
 	entry: ColumnPrepassCacheEntry;
@@ -133,6 +197,8 @@ export class SurfaceGenerator {
 	private params: GenerationParamsType;
 
 	private static treeNoise: (x: number, z: number) => number;
+	// Batch backend for the flora scan window (FillNoise2D).
+	private static treeNoiseInstance: NoiseInstance;
 	private static densityNoise: (x: number, y: number, z: number) => number;
 
 	/**
@@ -148,10 +214,6 @@ export class SurfaceGenerator {
 	public static getSeedAsInt(): number {
 		return SurfaceGenerator.seedAsInt;
 	}
-
-	private cheeseNoise: (x: number, y: number, z: number) => number;
-	private tunnelNoise: (x: number, y: number, z: number) => number;
-	private detailNoise: (x: number, y: number, z: number) => number;
 
 	private static readonly DENSITY_BASE_AMPLITUDE = 32;
 	private static readonly DENSITY_OVERHANG_AMPLITUDE = 64;
@@ -203,7 +265,7 @@ export class SurfaceGenerator {
 	// How far outside the chunk the flora scan looks for trees that overflow
 	// the border. Drives both the scan window and the width of the neighbor
 	// strip prepasses (must stay < CHUNK_SIZE for the owner-offset math).
-	private static readonly FLORA_SCAN_RADIUS = 6;
+	private static readonly FLORA_SCAN_RADIUS = FLORA_SCAN_RADIUS;
 
 	/**
 	 * Per-construction cached maximum of all features' maxAboveSurface
@@ -225,11 +287,6 @@ export class SurfaceGenerator {
 	// PERF: reused [cheese, tunnel, detail] scratch for computeCaveModifier's
 	// get3() — avoids 2 extra getCellParams per voxel vs separate getters.
 	private readonly caveSampleScratch = new Float32Array(3);
-
-	// PERF: caveDensity per localY for the current chunk, filled by
-	// generateTerrain. evaluateCaveCarve accepts a precomputed density so the
-	// per-voxel path doesn't recompute a value that only depends on worldY.
-	private readonly caveDensityByY = new Float32Array(CHUNK_SIZE);
 
 	/**
 	 * Direct-mapped cache of expensive horizontal column prepass data.
@@ -264,21 +321,12 @@ export class SurfaceGenerator {
 	);
 	private static readonly FLORA_STRIP_CACHE_PER_SHAPE_MAX = 64;
 
-	// PERF: flora-column data is a pure function of (worldX, worldZ). A
-	// persistent Map (built once per column) avoids the direct-mapped cache's
-	// hash-collision evictions that thrashed during bulk area generation.
-	private static readonly floraCache = new Map<
-		XZCacheKey,
-		FloraColumnCacheEntry
-	>();
-
-	// PERF: Cap cache sizes to prevent unbounded memory growth during long
-	// play sessions. Each columnCache entry holds ~15KB of typed arrays;
-	// floraCache entries are small but grow with explored terrain. FIFO
-	// eviction preserves the bulk-generation locality that makes caching
-	// effective while bounding peak memory.
-	private static readonly COLUMN_CACHE_MAX = 4096;
-	private static readonly FLORA_CACHE_MAX = 8192;
+	// PERF: Cap the column-prepass cache to prevent unbounded memory growth
+	// during long play sessions. FIFO eviction preserves the bulk-generation
+	// locality that makes caching effective while bounding peak memory.
+	// PERF (#7): entries are now ~9KB (one slab) instead of ~15KB, so 2048
+	// entries cover about the same working set with ~50% less retained memory.
+	private static readonly COLUMN_CACHE_MAX = 2048;
 
 	// Collision-safe XZ cache key packing. Fast path packs two signed 26-bit
 	// integers into one exact JS number (max value 2^52-1 < MAX_SAFE_INTEGER);
@@ -309,11 +357,16 @@ export class SurfaceGenerator {
 	private riverGenerator: RiverGenerator;
 	private features: IWorldFeature[];
 
-	// PERF (#1): Trilinear cave-noise grid reused by computeCaveModifier so the
-	// surface density band no longer samples 3 raw simplex noises per voxel.
-	// This mirrors UndergroundGenerator and keeps surface carving consistent
-	// with the underground pass (both interpolate from the same coarse grid).
+	// PERF (#1): Trilinear cave-noise grid, SHARED with UndergroundGenerator
+	// (created by WorldGenerator). Both passes interpolate from the same
+	// coarse grid, so surface and underground carving stay consistent, and
+	// the grid is sampled once per chunk instead of twice.
 	private readonly caveGrid: CaveNoiseGrid;
+	// Lazy reset bookkeeping: the grid is only sampled for chunks that
+	// actually run the slow surface path. Deep (topWorldY < -128) and
+	// all-air chunks return before any computeCaveModifier call, so they
+	// must not trigger the 3x729 resample — hence the reset happens on the
+	// first computeCaveModifier call per chunk, not in generateTerrain.
 	private caveGridReady = false;
 	private caveGridChunkX = 0;
 	private caveGridChunkY = 0;
@@ -328,15 +381,12 @@ export class SurfaceGenerator {
 		densityNoise: (x: number, y: number, z: number) => number,
 		densityInstance: NoiseInstance,
 		seedAsInt: number,
-		cheeseNoise: (x: number, y: number, z: number) => number,
-		tunnelNoise: (x: number, y: number, z: number) => number,
-		detailNoise: (x: number, y: number, z: number) => number,
-		cheeseInstance?: NoiseInstance,
-		tunnelInstance?: NoiseInstance,
-		detailInstance?: NoiseInstance,
+		caveGrid: CaveNoiseGrid,
+		treeNoiseInstance: NoiseInstance,
 	) {
 		this.params = params;
 		SurfaceGenerator.treeNoise = treeNoise;
+		SurfaceGenerator.treeNoiseInstance = treeNoiseInstance;
 		SurfaceGenerator.densityNoise = densityNoise;
 		this.densityInstance = densityInstance;
 		SurfaceGenerator.seedAsInt = seedAsInt;
@@ -344,23 +394,7 @@ export class SurfaceGenerator {
 		this.chunk_size = this.params.CHUNK_SIZE;
 		this.riverGenerator = new RiverGenerator(params);
 
-		this.cheeseNoise = cheeseNoise;
-		this.tunnelNoise = tunnelNoise;
-		this.detailNoise = detailNoise;
-
-		this.caveGrid = new CaveNoiseGrid(
-			0,
-			0,
-			0,
-			this.chunk_size,
-			4,
-			this.cheeseNoise,
-			this.tunnelNoise,
-			this.detailNoise,
-			cheeseInstance,
-			tunnelInstance,
-			detailInstance,
-		);
+		this.caveGrid = caveGrid;
 
 		// Shared with the streaming controller's structure-height query — see
 		// WorldFeatures.ts for why the list must not be duplicated.
@@ -453,11 +487,15 @@ export class SurfaceGenerator {
 			);
 		}
 
-		const terrainHeightMap = new Int32Array(area);
-		const riverNoiseMap = new Float32Array(area);
-		const topSurfaceYMap = new Int16Array(area);
-		const isBeachMap = new Uint8Array(area);
-		const cliffNoiseMap = new Float32Array(area);
+		const {
+			terrainHeightMap,
+			topSurfaceYMap,
+			isBeachMap,
+			cliffNoiseMap,
+		} = allocPrepassArrays(area, true);
+		// All 1024 columns share the chunk-cache slot, so resolve river noise
+		// once at the chunk origin instead of once per column.
+		const riverNoise = getCachedRiverNoise(chunkWorldX, chunkWorldZ);
 		topSurfaceYMap.fill(NO_SURFACE_Y);
 
 		let minSurfaceY = Number.POSITIVE_INFINITY;
@@ -482,7 +520,6 @@ export class SurfaceGenerator {
 				const terrainHeight = useNoiseGrid
 					? getFinalTerrainHeightFromGrid(worldX, worldZ, _terrainNoiseGrid)
 					: getFinalTerrainHeight(worldX, worldZ);
-				const riverNoise = getCachedRiverNoise(worldX, worldZ);
 
 				// Cliff noise is a pure function of the column (sampled once at
 				// surface level) — computed here and reused by findTopSurfaceY and
@@ -498,7 +535,6 @@ export class SurfaceGenerator {
 				);
 
 				terrainHeightMap[columnIndex] = terrainHeight;
-				riverNoiseMap[columnIndex] = riverNoise;
 				cliffNoiseMap[columnIndex] = cliffNoise;
 				topSurfaceYMap[columnIndex] = topSurfaceY;
 
@@ -597,7 +633,7 @@ export class SurfaceGenerator {
 
 		const built: ColumnPrepassCacheEntry = {
 			terrainHeightMap,
-			riverNoiseMap,
+			riverNoise,
 			yFreqMap,
 			topSurfaceYMap,
 			isBeachMap,
@@ -620,8 +656,8 @@ export class SurfaceGenerator {
 	 * when present, otherwise builds (and caches) only the border strip the
 	 * flora scan can actually reach — a SCAN_RADIUS-wide band on the side
 	 * facing the generating chunk (or a SCAN_RADIUS x SCAN_RADIUS corner for
-	 * diagonals). Unconsumed fields (terrainHeightMap / riverNoiseMap /
-	 * cliffNoiseMap) are zero-length: generateFlora reads topSurfaceYMap and
+	 * diagonals). Unconsumed fields (terrainHeightMap / cliffNoiseMap) are
+	 * zero-length: generateFlora reads topSurfaceYMap and
 	 * isBeachMap exclusively, and every other consumer goes through
 	 * getOrBuildColumnPrepass, which always yields a full entry.
 	 *
@@ -665,22 +701,27 @@ export class SurfaceGenerator {
 
 		const useNoiseGrid = CHUNK_SIZE <= _GRID_EDGE - _GRID_HALO * 2;
 		if (useNoiseGrid) {
-			fillTerrainNoiseGrid(
-				chunkWorldX,
-				chunkWorldZ,
-				_GRID_HALO,
-				CHUNK_SIZE,
-				_terrainNoiseGrid,
+			// Only the consumed strip (+ halo) needs sampling, not the full
+			// 34x34 chunk grid. Keep the same world-coordinate arithmetic as
+			// the full grid so every value is bit-identical.
+			fillTerrainNoiseGridRect(
+				chunkWorldX + stripMinX - _GRID_HALO,
+				chunkWorldZ + stripMinZ - _GRID_HALO,
+				stripMaxX - stripMinX + _GRID_HALO * 2,
+				stripMaxZ - stripMinZ + _GRID_HALO * 2,
+				_floraTerrainNoiseGrid,
 			);
 		}
 
 		// Only the two maps generateFlora consumes are materialized at full
 		// width; everything else stays zero-length.
-		const terrainHeightMap = new Int32Array(0);
-		const riverNoiseMap = new Float32Array(0);
-		const topSurfaceYMap = new Int16Array(area);
-		const isBeachMap = new Uint8Array(area);
-		const cliffNoiseMap = new Float32Array(0);
+		const {
+			terrainHeightMap,
+			topSurfaceYMap,
+			isBeachMap,
+			cliffNoiseMap,
+		} = allocPrepassArrays(area, false);
+		const riverNoise = 0;
 		topSurfaceYMap.fill(NO_SURFACE_Y);
 
 		let minSurfaceY = Number.POSITIVE_INFINITY;
@@ -701,7 +742,11 @@ export class SurfaceGenerator {
 				const columnIndex = localX + localZ * CHUNK_SIZE;
 
 				const terrainHeight = useNoiseGrid
-					? getFinalTerrainHeightFromGrid(worldX, worldZ, _terrainNoiseGrid)
+					? getFinalTerrainHeightFromGrid(
+							worldX,
+							worldZ,
+							_floraTerrainNoiseGrid,
+						)
 					: getFinalTerrainHeight(worldX, worldZ);
 				const cliffNoise = this.sampleCliffNoise(worldX, terrainHeight, worldZ);
 
@@ -749,10 +794,30 @@ export class SurfaceGenerator {
 				// Strips store no terrain-height map, so all four halo lookups
 				// resolve through the noise grid (chunk + 1-block halo
 				// coverage) or the scalar fallback.
-				const left = this.heightAt(worldX - 1, worldZ, useNoiseGrid);
-				const right = this.heightAt(worldX + 1, worldZ, useNoiseGrid);
-				const down = this.heightAt(worldX, worldZ - 1, useNoiseGrid);
-				const up = this.heightAt(worldX, worldZ + 1, useNoiseGrid);
+				const left = this.heightAt(
+					worldX - 1,
+					worldZ,
+					useNoiseGrid,
+					_floraTerrainNoiseGrid,
+				);
+				const right = this.heightAt(
+					worldX + 1,
+					worldZ,
+					useNoiseGrid,
+					_floraTerrainNoiseGrid,
+				);
+				const down = this.heightAt(
+					worldX,
+					worldZ - 1,
+					useNoiseGrid,
+					_floraTerrainNoiseGrid,
+				);
+				const up = this.heightAt(
+					worldX,
+					worldZ + 1,
+					useNoiseGrid,
+					_floraTerrainNoiseGrid,
+				);
 
 				if (
 					left <= SEA_LEVEL ||
@@ -767,7 +832,7 @@ export class SurfaceGenerator {
 
 		const built: ColumnPrepassCacheEntry = {
 			terrainHeightMap,
-			riverNoiseMap,
+			riverNoise,
 			yFreqMap,
 			topSurfaceYMap,
 			isBeachMap,
@@ -792,69 +857,11 @@ export class SurfaceGenerator {
 		worldX: number,
 		worldZ: number,
 		useNoiseGrid: boolean,
+		grid: TerrainNoiseGrid,
 	): number {
 		return useNoiseGrid
-			? getFinalTerrainHeightFromGrid(worldX, worldZ, _terrainNoiseGrid)
+			? getFinalTerrainHeightFromGrid(worldX, worldZ, grid)
 			: getFinalTerrainHeight(worldX, worldZ);
-	}
-
-	private getFloraColumnKey(worldX: number, worldZ: number): XZCacheKey {
-		return this.packXZKey(worldX, worldZ);
-	}
-
-	/**
-	 * Build or reuse per-column flora data.
-	 */
-	private getOrBuildFloraColumnInfo(
-		worldX: number,
-		worldZ: number,
-		knownTopSurfaceY?: number,
-	): FloraColumnCacheEntry {
-		const key = this.getFloraColumnKey(worldX, worldZ);
-		const cached = SurfaceGenerator.floraCache.get(key);
-		if (cached) {
-			return cached;
-		}
-
-		const biome = getBiome(worldX, worldZ);
-		const riverNoise = getCachedRiverNoise(worldX, worldZ);
-
-		const treeNoiseValue =
-			(SurfaceGenerator.treeNoise(worldX, worldZ) + 1) * 0.5;
-
-		let topSurfaceY: number;
-
-		if (knownTopSurfaceY !== undefined) {
-			topSurfaceY = knownTopSurfaceY;
-		} else {
-			const treeMod = SurfaceGenerator.treeNoise(
-				worldX * 0.00001,
-				worldZ * 0.00001,
-			);
-			const yFreq = 0.04 + treeMod * 0.02;
-
-			topSurfaceY = this.findTopSurfaceY(
-				worldX,
-				worldZ,
-				getFinalTerrainHeight(worldX, worldZ),
-				yFreq,
-			);
-		}
-
-		const built: FloraColumnCacheEntry = {
-			biome,
-			riverNoise,
-			topSurfaceY,
-			treeNoiseValue,
-		};
-
-		SurfaceGenerator.floraCache.set(key, built);
-		SurfaceGenerator.evictCacheIfFull(
-			SurfaceGenerator.floraCache,
-			SurfaceGenerator.FLORA_CACHE_MAX,
-		);
-
-		return built;
 	}
 
 	private chunkIntersectsVerticalBand(
@@ -880,6 +887,7 @@ export class SurfaceGenerator {
 			id: number,
 			ow?: boolean,
 		) => void,
+		fillChunk: (blockId: number) => void,
 	): SurfaceGenerationResult {
 		const generationResult = this.generateTerrain(
 			chunkX,
@@ -888,6 +896,7 @@ export class SurfaceGenerator {
 			biome,
 			columnBaseLocal,
 			placeColumnLocal,
+			fillChunk,
 		);
 
 		const chunkMinY = chunkY * this.chunk_size;
@@ -937,6 +946,7 @@ export class SurfaceGenerator {
 			id: number,
 			ow?: boolean,
 		) => void,
+		fillChunk: (blockId: number) => void,
 	): SurfaceGenerationResult {
 		const SEA_LEVEL = this.params.SEA_LEVEL;
 		const NO_SURFACE_Y = CAVE_NO_SURFACE_Y;
@@ -969,7 +979,7 @@ export class SurfaceGenerator {
 				1,
 				params.CAVE_SURFACE_BLEND_UPPER - params.CAVE_FULL_DENSITY_DEPTH,
 			);
-			const table = this.caveDensityByY;
+			const table = _caveDensityByY;
 			for (let ly = 0; ly < CHUNK_SIZE; ly++) {
 				const worldY = chunkWorldY + ly;
 				const t = (worldY - params.CAVE_FULL_DENSITY_DEPTH) / fullDepthDenom;
@@ -998,16 +1008,9 @@ export class SurfaceGenerator {
 		// Minimum surface Y: SEA_LEVEL + continentalnessSpline(-1.0) - INFLUENCE ≈ -90
 		// Use -128 for a safe margin — only affects very deep chunks
 		if (topWorldY < -128) {
-			for (let localX = 0; localX < CHUNK_SIZE; localX++) {
-				for (let localZ = 0; localZ < CHUNK_SIZE; localZ++) {
-					const columnBase = columnBaseLocal(localX, localZ);
-					for (let localY = 0; localY < CHUNK_SIZE; localY++) {
-						const worldY = chunkWorldY + localY;
-						const blockId = worldY < 0 ? 29 : currentBiome.stoneBlock;
-						placeColumnLocal(columnBase, localY, blockId, true);
-					}
-				}
-			}
+			// Every worldY in this chunk is < 0, so every column previously
+			// wrote block 29 with overwrite=true. One bulk fill is identical.
+			fillChunk(29);
 			return {
 				topSunlightMask,
 				topSurfaceYMap,
@@ -1033,7 +1036,7 @@ export class SurfaceGenerator {
 				const columnBase = columnBaseLocal(localX, localZ);
 
 				const terrainHeight = columnPrepass.terrainHeightMap[columnIndex];
-				const riverNoise = columnPrepass.riverNoiseMap[columnIndex];
+				const riverNoise = columnPrepass.riverNoise;
 
 				const topSurfaceY = columnPrepass.topSurfaceYMap[columnIndex];
 
@@ -1334,6 +1337,11 @@ export class SurfaceGenerator {
 		// Neighbors resolve to full prepasses when already cached; otherwise only
 		// the consumed border strip is built instead of the whole 32x32 prepass.
 		const prepasses = new Array<ColumnPrepassCacheEntry>(9);
+		// Biome and river noise are chunk-cache values: constant for every
+		// column in an owner chunk. Resolve each of the 9 owners once instead
+		// of re-reading the cache for ~1,900 columns.
+		const ownerBiomes = new Array<Biome>(9);
+		const ownerRiverNoise = new Float64Array(9);
 
 		for (let oz = -1; oz <= 1; oz++) {
 			for (let ox = -1; ox <= 1; ox++) {
@@ -1347,8 +1355,29 @@ export class SurfaceGenerator {
 								ox,
 								oz,
 							);
+
+				const ownerWorldX = (chunkX + ox) * chunkSize;
+				const ownerWorldZ = (chunkZ + oz) * chunkSize;
+				ownerBiomes[prepassIndex] = getBiome(ownerWorldX, ownerWorldZ);
+				ownerRiverNoise[prepassIndex] = getCachedRiverNoise(
+					ownerWorldX,
+					ownerWorldZ,
+				);
 			}
 		}
+
+		// PERF (#3): one batched fill for the entire scan window. The layout
+		// matches the X-outer/Z-inner scan below; on the wasm backend the fill
+		// values are bit-identical to scalar treeNoise. (The JS fallback stores
+		// f32 values in the batch buffer, the same quantization the terrain
+		// noise grid already uses.)
+		SurfaceGenerator.treeNoiseInstance.FillNoise2D(
+			_floraTreeNoise,
+			FLORA_SCAN_WINDOW,
+			FLORA_SCAN_WINDOW,
+			chunkWorldX - SCAN_RADIUS,
+			chunkWorldZ - SCAN_RADIUS,
+		);
 
 		const scanMin = -SCAN_RADIUS;
 		const scanMax = chunkSize + SCAN_RADIUS;
@@ -1383,25 +1412,23 @@ export class SurfaceGenerator {
 					continue;
 				}
 
-				const column = this.getOrBuildFloraColumnInfo(
-					worldX,
-					worldZ,
-					surfaceYFromPrepass,
-				);
-
-				const colBiome = column.biome;
-				const surfaceY = column.topSurfaceY;
-
-				if (surfaceY === NO_SURFACE_Y || surfaceY < seaLevel) {
-					continue;
-				}
+				const ownerIndex = ownerIndexX + ownerIndexZ * 3;
+				const colBiome = ownerBiomes[ownerIndex]!;
+				const surfaceY = surfaceYFromPrepass;
+				const treeNoiseValue =
+					(_floraTreeNoise[
+						localX + SCAN_RADIUS +
+							(localZ + SCAN_RADIUS) * FLORA_SCAN_WINDOW
+					]! +
+						1) *
+					0.5;
 
 				if (
 					this.riverGenerator.isRiver(
 						worldX,
 						surfaceY,
 						worldZ,
-						column.riverNoise,
+						ownerRiverNoise[ownerIndex]!,
 					)
 				) {
 					continue;
@@ -1416,10 +1443,10 @@ export class SurfaceGenerator {
 						: colBiome.topBlock;
 
 				if (colBiome.canSpawnTrees) {
-					if (column.treeNoiseValue < colBiome.treeDensity) {
+					if (treeNoiseValue < colBiome.treeDensity) {
 						const treeDefinition = colBiome.getTreeForBlock(
 							topBlockId,
-							column.treeNoiseValue,
+							treeNoiseValue,
 						);
 
 						treeDefinition?.generate(
@@ -1441,7 +1468,7 @@ export class SurfaceGenerator {
 					continue;
 				}
 
-				if (column.treeNoiseValue < _biome.grassDensity) {
+				if (treeNoiseValue < _biome.grassDensity) {
 					if (
 						topBlockId === BlockType.Grass001 ||
 						topBlockId === BlockType.RockyTerrain02 ||
@@ -1453,8 +1480,14 @@ export class SurfaceGenerator {
 					}
 				}
 
+				// PERF: inline the cheap first hash gate so generateFindlinge
+				// is only called for the handful of columns that can spawn one.
 				const findlingeChance = colBiome.findlingChance ?? 0.00005;
-				if (findlingeChance > 0) {
+				if (
+					findlingeChance > 0 &&
+					this.hashColumn(worldX, worldZ, SurfaceGenerator.seedAsInt) <
+						findlingeChance
+				) {
 					this.generateFindlinge(
 						worldX,
 						worldZ,
@@ -1474,10 +1507,6 @@ export class SurfaceGenerator {
 		colBiome: Biome,
 		placeBlock: PlaceBlockFn,
 	): void {
-		const findlingeChance = colBiome.findlingChance ?? 0.00005;
-		const h = this.hashColumn(worldX, worldZ, SurfaceGenerator.seedAsInt);
-		if (h >= findlingeChance) return;
-
 		const MAX_HALF = 6;
 		const localX = worldX & 31;
 		const localZ = worldZ & 31;
@@ -1663,10 +1692,6 @@ export class SurfaceGenerator {
 		const lx = x - this.curChunkWorldX;
 		const lz = z - this.curChunkWorldZ;
 
-		let cheese: number;
-		let tunnel: number;
-		let detail: number;
-
 		// PERF (#1): Use the pre-sampled trilinear grid for voxels inside the
 		// chunk (local Y in [0, 31]). The single per-column probe at topWorldY+1
 		// (ly === chunkSize) falls outside the grid's valid range, so it keeps
@@ -1674,6 +1699,8 @@ export class SurfaceGenerator {
 		// PERF: get3() computes cell/fraction once for all three fields
 		// instead of 3x getCellParams via separate getters.
 		if (ly >= 0 && ly < chunkSize) {
+			// PERF: 4x4x4 cell rejection — when the corner-extreme bound proves
+			// the whole cell cannot carve, the per-voxel path is skipped.
 			if (!this.caveGridReady) {
 				this.caveGrid.reset(
 					this.caveGridChunkX,
@@ -1683,22 +1710,27 @@ export class SurfaceGenerator {
 				);
 				this.caveGridReady = true;
 			}
+			const flags = this.caveGrid.ensureCellRejectFlags(
+				this.params,
+				_caveDensityByY,
+			);
+			if (flags[this.caveGrid.cellRejectFlagIndex(lx, ly, lz)] !== 0) {
+				return 0;
+			}
+
 			const s = this.caveSampleScratch;
 			this.caveGrid.get3(lx, ly, lz, s);
-			cheese = s[0]!;
-			tunnel = s[1]!;
-			detail = s[2]!;
 
 			const cave = evaluateCaveCarve(
 				this.params,
 				y,
 				surfaceY,
-				cheese,
-				tunnel,
-				detail,
+				s[0]!,
+				s[1]!,
+				s[2]!,
 				undefined,
 				// PERF: precomputed per-localY by generateTerrain.
-				this.caveDensityByY[ly]!,
+				_caveDensityByY[ly]!,
 			);
 			if (!cave.shouldCarve) return 0;
 
@@ -1707,17 +1739,19 @@ export class SurfaceGenerator {
 			);
 		}
 
-		cheese = this.cheeseNoise(x, y, z);
-		tunnel = this.tunnelNoise(x, y, z);
-		detail = this.detailNoise(x, y, z);
+		// Probe voxel above the chunk: raw noise through the shared grid's
+		// underlying functions (identical values to the old per-generator
+		// closures — the grid is built from the same three noise instances).
+		const s = this.caveSampleScratch;
+		this.caveGrid.sampleRaw(x, y, z, s);
 
 		const cave = evaluateCaveCarve(
 			this.params,
 			y,
 			surfaceY,
-			cheese,
-			tunnel,
-			detail,
+			s[0]!,
+			s[1]!,
+			s[2]!,
 		);
 		if (!cave.shouldCarve) return 0;
 
@@ -1734,6 +1768,12 @@ export class SurfaceGenerator {
 		);
 	}
 
+	/**
+	 * Coarse-then-fine surface search. The scan loop now lives inside the noise
+	 * backend (`SurfaceTop`), so each column costs one call instead of ~10
+	 * scalar crossings; the early-out and the exact density formula (including
+	 * the f64 operation order used by the old JS loop) are preserved.
+	 */
 	private findTopSurfaceY(
 		worldX: number,
 		worldZ: number,
@@ -1742,133 +1782,25 @@ export class SurfaceGenerator {
 		cliffNoise?: number,
 	): number {
 		const range = SurfaceGenerator.DENSITY_VERTICAL_SCAN_RANGE;
-		const coarseStep = SurfaceGenerator.DENSITY_COARSE_STEP;
-
-		const maxY = baseHeight + range;
-		const minY = baseHeight - range;
-
 		const cliff =
 			cliffNoise !== undefined
 				? cliffNoise
 				: this.sampleCliffNoise(worldX, baseHeight, worldZ);
 
-		const baseNoiseX = worldX * 0.002;
-		const baseNoiseZ = worldZ * 0.01;
-		const overhangBaseX = worldX * 0.008;
-		const overhangBaseZ = worldZ * 0.008;
-
-		const baseAmp = SurfaceGenerator.DENSITY_BASE_AMPLITUDE;
-		const overhangAmp = SurfaceGenerator.DENSITY_OVERHANG_AMPLITUDE;
-		const cliffContribution = cliff * SurfaceGenerator.DENSITY_CLIFF_AMPLITUDE;
-
-		const evalSurfaceDensity = SurfaceGenerator.evalSurfaceDensity;
-
-		/*
-		 * Coarse scan from the top of the density influence band.
-		 *
-		 * When this finds a positive sample, that sample is already known to be
-		 * solid. The fine scan therefore only needs to inspect the unsampled
-		 * positions above it, rather than evaluating coarseHigh a second time.
-		 */
-		let coarseHigh = CAVE_NO_SURFACE_Y;
-
-		for (let y = maxY; y >= minY; y -= coarseStep) {
-			const density = evalSurfaceDensity(
-				y,
-				baseNoiseX,
-				yFreq,
-				baseNoiseZ,
-				baseHeight,
-				baseAmp,
-				overhangBaseX,
-				overhangBaseZ,
-				overhangAmp,
-				cliffContribution,
-			);
-
-			if (density > 0) {
-				coarseHigh = y;
-				break;
-			}
-		}
-
-		if (coarseHigh === CAVE_NO_SURFACE_Y) {
-			return CAVE_NO_SURFACE_Y;
-		}
-
-		/*
-		 * coarseHigh is already confirmed solid.
-		 *
-		 * The previous coarse sample was either:
-		 *   coarseHigh + coarseStep, or
-		 *   above maxY for the first sample.
-		 *
-		 * Therefore, only the positions between coarseHigh and that upper bound
-		 * remain unresolved. Scan those from highest to lowest and return the
-		 * first solid position. If none are solid, coarseHigh is the exact result.
-		 */
-		const fineTop = Math.min(coarseHigh + coarseStep - 1, maxY);
-
-		for (let y = fineTop; y > coarseHigh; y--) {
-			const density = evalSurfaceDensity(
-				y,
-				baseNoiseX,
-				yFreq,
-				baseNoiseZ,
-				baseHeight,
-				baseAmp,
-				overhangBaseX,
-				overhangBaseZ,
-				overhangAmp,
-				cliffContribution,
-			);
-
-			if (density > 0) {
-				return y;
-			}
-		}
-
-		return coarseHigh;
-	}
-
-	/**
-	 * Surface-density sample at world Y `y`.  Declared static (no captured
-	 * state) so callers avoid allocating a closure on every per-column call.
-	 *
-	 * NOTE: findTopSurfaceY deliberately keeps this scalar path instead of
-	 * batching through SurfaceDensity — the coarse scan early-outs at the
-	 * first solid from the top (~9-10 evals typical), while a band call
-	 * always evaluates all 17+4 samples. Benchmarked: band version regressed
-	 * the JS pass 326→522ms and the wasm pass 112→117ms.
-	 */
-	private static evalSurfaceDensity(
-		y: number,
-		baseNoiseX: number,
-		yFreq: number,
-		baseNoiseZ: number,
-		baseHeight: number,
-		baseAmp: number,
-		overhangBaseX: number,
-		overhangBaseZ: number,
-		overhangAmp: number,
-		cliffContribution: number,
-	): number {
-		const baseNoise = SurfaceGenerator.densityNoise(
-			baseNoiseX,
-			y * yFreq,
-			baseNoiseZ,
-		);
-		const overhangNoise = SurfaceGenerator.densityNoise(
-			overhangBaseX + y * 0.0044,
-			y * 0.012,
-			overhangBaseZ - y * 0.0036,
-		);
-		return (
-			baseHeight -
-			y +
-			baseNoise * baseAmp +
-			overhangNoise * overhangAmp +
-			cliffContribution
+		return this.densityInstance.SurfaceTop(
+			baseHeight + range,
+			baseHeight - range,
+			SurfaceGenerator.DENSITY_COARSE_STEP,
+			CAVE_NO_SURFACE_Y,
+			worldX * 0.002,
+			yFreq,
+			worldZ * 0.01,
+			baseHeight,
+			worldX * 0.008,
+			worldZ * 0.008,
+			SurfaceGenerator.DENSITY_BASE_AMPLITUDE,
+			SurfaceGenerator.DENSITY_OVERHANG_AMPLITUDE,
+			cliff * SurfaceGenerator.DENSITY_CLIFF_AMPLITUDE,
 		);
 	}
 

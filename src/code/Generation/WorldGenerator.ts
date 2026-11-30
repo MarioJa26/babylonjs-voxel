@@ -1,9 +1,11 @@
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { isLiquidBlockId } from "../World/Liquid/LiquidRegistry";
+import { CaveNoiseGrid } from "./CaveNoiseGrid";
 import { LightGenerator, type LightSeedState } from "./LightGenerator";
 import {
 	createFastNoise,
 	createFastNoise2D,
+	createFastNoise2DWithInstance,
 	createFastNoise3D,
 	createFastNoise3DWithInstance,
 } from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
@@ -173,6 +175,14 @@ export class WorldGenerator {
 		localZ: number,
 	): number => localX + localZ * this.chunkSizeSq;
 
+	/**
+	 * Deep chunks are a single uniform block. Filling the whole SAB once avoids
+	 * 32K individual callback writes through placeColumnLocal.
+	 */
+	private readonly fillChunkCallback = (blockId: number): void => {
+		this.activeBlocks!.fill(blockId);
+	};
+
 	private readonly placeColumnLocalCallback = (
 		columnBase: number,
 		localY: number,
@@ -205,10 +215,13 @@ export class WorldGenerator {
 		this.chunkSizeSq = chunkSize * chunkSize;
 		this.chunkVolume = chunkSize * chunkSize * chunkSize;
 
-		const treeNoise = createFastNoise2D({
-			seed: getPRNGBySeed(52253100808, this.seedAsInt),
-			frequency: 1,
-		});
+		// The scalar accessor stays for single-column queries (LOD/streaming),
+		// while generateFlora batches the whole scan window through FillNoise2D.
+		const { fn: treeNoise, instance: treeNoiseInstance } =
+			createFastNoise2DWithInstance({
+				seed: getPRNGBySeed(52253100808, this.seedAsInt),
+				frequency: 1,
+			});
 
 		const cheeseInstance = createFastNoise({
 			seed: getPRNGBySeed(4912491002, this.seedAsInt),
@@ -243,12 +256,19 @@ export class WorldGenerator {
 				frequency: 0.33333,
 			});
 
-		this.surfaceGenerator = new SurfaceGenerator(
-			params,
-			treeNoise,
-			densityNoise,
-			densityInstance,
-			this.seedAsInt,
+		/*
+		 * Single trilinear cave-noise grid shared by the surface and
+		 * underground passes. Both sample the same three noise instances, so
+		 * one grid is always consistent with both, and CaveNoiseGrid.reset
+		 * no-ops on the second consumer of a chunk (previously each generator
+		 * re-sampled 3x729 points per chunk).
+		 */
+		const caveGrid = new CaveNoiseGrid(
+			0,
+			0,
+			0,
+			chunkSize,
+			4,
 			this.cheeseNoise,
 			this.tunnelNoise,
 			this.detailNoise,
@@ -257,15 +277,17 @@ export class WorldGenerator {
 			detailInstance,
 		);
 
-		this.undergroundGenerator = new UndergroundGenerator(
+		this.surfaceGenerator = new SurfaceGenerator(
 			params,
-			this.cheeseNoise,
-			this.tunnelNoise,
-			this.detailNoise,
-			cheeseInstance,
-			tunnelInstance,
-			detailInstance,
+			treeNoise,
+			densityNoise,
+			densityInstance,
+			this.seedAsInt,
+			caveGrid,
+			treeNoiseInstance,
 		);
+
+		this.undergroundGenerator = new UndergroundGenerator(params, caveGrid);
 
 		const oreNoise = createFastNoise3D({
 			seed: getPRNGBySeed(25, this.seedAsInt),
@@ -512,6 +534,7 @@ export class WorldGenerator {
 				this.placeBlockCallback,
 				this.columnBaseLocalCallback,
 				this.placeColumnLocalCallback,
+				this.fillChunkCallback,
 			);
 
 			this.oreGenerator.generate(chunkX, chunkY, chunkZ, blocks, biome);

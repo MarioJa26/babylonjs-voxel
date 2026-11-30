@@ -5,13 +5,11 @@ import {
 	CAVE_FLAG_TUNNEL_CORE,
 	evaluateCaveCarve,
 } from "./CaveCarver";
-import { CaveNoiseGrid } from "./CaveNoiseGrid";
-import type { NoiseInstance } from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
+import type { CaveNoiseGrid } from "./CaveNoiseGrid";
 import type { GenerationParamsType } from "./NoiseAndParameters/GenerationParams";
 import { fillMineshaftSealMask } from "./Structure/MineshaftSeal";
 import { fillSealColumnMask } from "./Structure/StructureSeal";
 
-const MIN_SOLID_NEIGHBORS = 5;
 const SMOOTHING_PASSES = 2;
 
 const MAX_CHUNK_EDGE = 32;
@@ -40,49 +38,37 @@ const _carvedZ = new Uint8Array(MAX_CHUNK_VOLUME);
  */
 const _sealColumns = new Uint8Array(MAX_CHUNK_VOLUME);
 
+/**
+ * Module-level scratch: caveDensity per localY, filled once per chunk by
+ * generate() and consumed by evaluateCaveCarve (precomputed density) and the
+ * cell-rejection flags. Replaces per-voxel recomputation of a value that only
+ * varies with localY.
+ *
+ * Float64Array: the original code passed the float64 density straight into
+ * evaluateCaveCarve; a Float32Array here would quantize it and could flip a
+ * carve decision at a threshold boundary.
+ */
+const _caveDensityByY = new Float64Array(MAX_CHUNK_EDGE);
+
 export class UndergroundGenerator {
 	private readonly params: GenerationParamsType;
 	private readonly CHUNK_SIZE: number;
 	private readonly LAVA_LEVEL: number;
 
-	private readonly cheeseNoise: (x: number, y: number, z: number) => number;
-
-	private readonly tunnelNoise: (x: number, y: number, z: number) => number;
-
-	private readonly detailNoise: (x: number, y: number, z: number) => number;
-
 	private readonly caveGrid: CaveNoiseGrid;
 
-	public constructor(
-		params: GenerationParamsType,
-		cheeseNoise: (x: number, y: number, z: number) => number,
-		tunnelNoise: (x: number, y: number, z: number) => number,
-		detailNoise: (x: number, y: number, z: number) => number,
-		cheeseInstance?: NoiseInstance,
-		tunnelInstance?: NoiseInstance,
-		detailInstance?: NoiseInstance,
-	) {
+	/*
+	 * The trilinear cave-noise grid is SHARED with SurfaceGenerator (created
+	 * by WorldGenerator). Both passes sample the same three noise instances,
+	 * so one grid is consistent with both; reset() no-ops when the chunk
+	 * coordinates match, so the surface and underground passes of the same
+	 * chunk sample the grid only once.
+	 */
+	public constructor(params: GenerationParamsType, caveGrid: CaveNoiseGrid) {
 		this.params = params;
 		this.CHUNK_SIZE = params.CHUNK_SIZE;
 		this.LAVA_LEVEL = params.LAVA_LEVEL;
-
-		this.cheeseNoise = cheeseNoise;
-		this.tunnelNoise = tunnelNoise;
-		this.detailNoise = detailNoise;
-
-		this.caveGrid = new CaveNoiseGrid(
-			0,
-			0,
-			0,
-			this.CHUNK_SIZE,
-			4,
-			cheeseNoise,
-			tunnelNoise,
-			detailNoise,
-			cheeseInstance,
-			tunnelInstance,
-			detailInstance,
-		);
+		this.caveGrid = caveGrid;
 	}
 
 	public generate(
@@ -205,8 +191,7 @@ export class UndergroundGenerator {
 		const caveFullDensityDepth = params.CAVE_FULL_DENSITY_DEPTH;
 
 		const caveDensityMin = params.CAVE_DENSITY_MIN;
-
-		const caveDensityDelta = params.CAVE_DENSITY_MAX - caveDensityMin;
+		const caveDensityMax = params.CAVE_DENSITY_MAX;
 
 		const fullDepthDenominator = Math.max(
 			1,
@@ -214,6 +199,35 @@ export class UndergroundGenerator {
 		);
 
 		const inverseFullDepthDenominator = 1 / fullDepthDenominator;
+
+		/*
+		 * Materialize the per-localY caveDensity once (identical expression
+		 * and operation order as the previous per-voxel computation, so the
+		 * values are bit-identical) and build the 4x4x4 cell rejection flags
+		 * for this chunk. chunkSize is a multiple of the grid sample rate
+		 * (4) by construction of the CaveNoiseGrid, so cell indices below
+		 * (localY >> 2 etc.) are exact.
+		 */
+		{
+			const table = _caveDensityByY;
+			for (let localY = 0; localY < chunkSize; localY++) {
+				const worldY = chunkWorldY + localY;
+				const unclampedDepthT =
+					(worldY - caveFullDensityDepth) * inverseFullDepthDenominator;
+				const depthT =
+					unclampedDepthT <= 0 ? 0 : unclampedDepthT >= 1 ? 1 : unclampedDepthT;
+				// Same expression/order as evaluateCaveCarve's fallback path.
+				table[localY] =
+					caveDensityMin * (1 - depthT) + caveDensityMax * depthT;
+			}
+		}
+
+		const cellRejectFlags = this.caveGrid.ensureCellRejectFlags(
+			params,
+			_caveDensityByY,
+		);
+		const cellsPerAxis = this.caveGrid.cellsPerAxis;
+		const cellsPerAxisSq = cellsPerAxis * cellsPerAxis;
 
 		let carvedCount = 0;
 
@@ -224,23 +238,30 @@ export class UndergroundGenerator {
 		 *       + localY * chunkSize
 		 *       + localZ * chunkSizeSq
 		 *
-		 * The loop order retains contiguous X traversal while incrementally
-		 * maintaining index bases.
+		 * PERF: the innermost X loop is split into 4-voxel cell runs. A 4x4x4
+		 * cell flagged in cellRejectFlags is guaranteed carve-free (see
+		 * cellCannotCarve), so its X-run is skipped without any get3 or
+		 * evaluateCaveCarve work — the dominant per-voxel cost for the
+		 * overwhelming majority of non-cave voxels. The outer Y and Z loops
+		 * still iterate per voxel exactly as before (only the X axis is
+		 * cell-batched), so the Y→Z→X emission order and every per-voxel
+		 * decision are unchanged, and the carved list (and therefore the
+		 * smoothing passes) see identical input.
+		 *
+		 * The cell grid is aligned with the voxel grid (sample rate 4 divides
+		 * chunkSize), so a cell's X-run is exactly the 4 voxels
+		 * [localXBase, localXBase+3].
 		 */
+		const cellsX = chunkSize >> 2;
+
 		let yBase = 0;
 
 		for (let localY = 0; localY < chunkSize; localY++, yBase += chunkSize) {
 			const worldY = chunkWorldY + localY;
+			const cellY = localY >> 2;
+			const caveDensity = _caveDensityByY[localY]!;
 
 			const ySealed = sealActive && worldY >= sealMinY && worldY <= sealMaxY;
-
-			const unclampedDepthT =
-				(worldY - caveFullDensityDepth) * inverseFullDepthDenominator;
-
-			const depthT =
-				unclampedDepthT <= 0 ? 0 : unclampedDepthT >= 1 ? 1 : unclampedDepthT;
-
-			const caveDensity = caveDensityMin + caveDensityDelta * depthT;
 
 			let voxelBase = yBase;
 			let surfaceMapBase = 0;
@@ -250,48 +271,80 @@ export class UndergroundGenerator {
 				localZ < chunkSize;
 				localZ++, voxelBase += chunkSizeSq, surfaceMapBase += chunkSize
 			) {
+				const cellZ = localZ >> 2;
+				// Flag layout (see CaveNoiseGrid): x + y*cpa + z*cpa*cpa
+				const cellRowBase = cellY * cellsPerAxis + cellZ * cellsPerAxisSq;
+
+				/*
+				 * `index` is the flat block index for the current X position in
+				 * this Z row. It starts at `voxelBase` (the row start) and
+				 * advances per voxel, EXACTLY like the original loop — so the
+				 * carved indices stored below are bit-identical to the
+				 * un-restructured version. `voxelBase`/`surfaceMapBase` are
+				 * only advanced by the Z-loop increment, never inside the
+				 * cell/X loops.
+				 */
 				let index = voxelBase;
 
-				for (let localX = 0; localX < chunkSize; localX++, index++) {
+				for (let cellX = 0; cellX < cellsX; cellX++) {
+					const localXBase = cellX << 2;
+
 					/*
-					 * Preserve the existing behavior: water and other non-air
-					 * blocks remain eligible for cave evaluation. Only voxels
-					 * already carved to air are skipped.
+					 * PERF: whole X-run is carve-free — skip 4 voxels at once.
 					 */
-					if (blocks[index] === 0) {
+					if (cellRejectFlags[cellRowBase + cellX] !== 0) {
+						index += 4;
 						continue;
 					}
 
-					if (ySealed && _sealColumns[surfaceMapBase + localX] !== 0) {
-						continue;
+					for (let runX = 0; runX < 4; runX++) {
+						const localX = localXBase + runX;
+
+						/*
+						 * Preserve the existing behavior: water and other
+						 * non-air blocks remain eligible for cave evaluation.
+						 * Only voxels already carved to air are skipped.
+						 */
+						if (blocks[index] === 0) {
+							index++;
+							continue;
+						}
+
+						if (ySealed && _sealColumns[surfaceMapBase + localX] !== 0) {
+							index++;
+							continue;
+						}
+
+						this.caveGrid.get3(localX, localY, localZ, _caveSample);
+
+						const cave = evaluateCaveCarve(
+							params,
+							worldY,
+							topSurfaceYMap[surfaceMapBase + localX],
+							_caveSample[0],
+							_caveSample[1],
+							_caveSample[2],
+							undefined,
+							caveDensity,
+						);
+
+						if (!cave.shouldCarve) {
+							index++;
+							continue;
+						}
+
+						_carve[index] =
+							CAVE_FLAG_CARVED | (cave.tunnelCore ? CAVE_FLAG_TUNNEL_CORE : 0);
+
+						_carvedIndices[carvedCount] = index;
+						_carvedX[carvedCount] = localX;
+						_carvedY[carvedCount] = localY;
+						_carvedZ[carvedCount] = localZ;
+
+						carvedCount++;
+
+						index++;
 					}
-
-					this.caveGrid.get3(localX, localY, localZ, _caveSample);
-
-					const cave = evaluateCaveCarve(
-						params,
-						worldY,
-						topSurfaceYMap[surfaceMapBase + localX],
-						_caveSample[0],
-						_caveSample[1],
-						_caveSample[2],
-						undefined,
-						caveDensity,
-					);
-
-					if (!cave.shouldCarve) {
-						continue;
-					}
-
-					_carve[index] =
-						CAVE_FLAG_CARVED | (cave.tunnelCore ? CAVE_FLAG_TUNNEL_CORE : 0);
-
-					_carvedIndices[carvedCount] = index;
-					_carvedX[carvedCount] = localX;
-					_carvedY[carvedCount] = localY;
-					_carvedZ[carvedCount] = localZ;
-
-					carvedCount++;
 				}
 			}
 		}

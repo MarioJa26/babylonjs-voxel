@@ -1775,3 +1775,168 @@ export function surface_density_band(
 		store<f32>(out + i * 4, d);
 	}
 }
+
+// --- single-crossing surface top --------------------------------------------
+//
+// Mirrors SurfaceGenerator.findTopSurfaceY: a coarse scan from maxY downward
+// finds the first solid sample, then the gap above it is resolved from the top
+// at step 1. Both loops early-exit; only one WASM call is needed per column
+// instead of ~10 scalar crossings.
+//
+// Noise samples are f32 (bit-identical to noise_scalar_3d), but the density
+// arithmetic is f64 in the same order as the JS expression
+//   baseHeight - y + base*baseAmp + overhang*overhangAmp + cliffContribution
+// so the > 0 comparison sees exactly the same value as the JS backend.
+
+function surfaceDensityAt(
+	y: i32,
+	baseNoiseX: f64,
+	yFreq: f64,
+	baseNoiseZ: f64,
+	baseHeight: f64,
+	overhangBaseX: f64,
+	overhangBaseZ: f64,
+	baseAmp: f64,
+	overhangAmp: f64,
+	cliffContribution: f64,
+	freq: f32,
+	noiseType: i32,
+	fractalType: i32,
+	transformType: i32,
+	seed: i32,
+	octaves: i32,
+	lacunarity: f32,
+	gain: f32,
+	ws: f32,
+	pp: f32,
+): f64 {
+	const fy: f64 = f64(y);
+	const base: f64 = f64(
+		noise_scalar_3d(
+			f32(baseNoiseX),
+			f32(fy * yFreq),
+			f32(baseNoiseZ),
+			freq,
+			noiseType,
+			fractalType,
+			transformType,
+			seed,
+			octaves,
+			lacunarity,
+			gain,
+			ws,
+			pp,
+		),
+	);
+	const overhang: f64 = f64(
+		noise_scalar_3d(
+			f32(overhangBaseX + fy * 0.0044),
+			f32(fy * 0.012),
+			f32(overhangBaseZ - fy * 0.0036),
+			freq,
+			noiseType,
+			fractalType,
+			transformType,
+			seed,
+			octaves,
+			lacunarity,
+			gain,
+			ws,
+			pp,
+		),
+	);
+	return (
+		(baseHeight - fy + base * baseAmp + overhang * overhangAmp) +
+		cliffContribution
+	);
+}
+
+export function surface_top(
+	maxY: i32,
+	minY: i32,
+	coarseStep: i32,
+	noSurfaceY: i32,
+	baseNoiseX: f64,
+	yFreq: f64,
+	baseNoiseZ: f64,
+	baseHeight: f64,
+	overhangBaseX: f64,
+	overhangBaseZ: f64,
+	baseAmp: f64,
+	overhangAmp: f64,
+	cliffContribution: f64,
+	freq: f32,
+	noiseType: i32,
+	fractalType: i32,
+	transformType: i32,
+	seed: i32,
+	octaves: i32,
+	lacunarity: f32,
+	gain: f32,
+	ws: f32,
+	pp: f32,
+): i32 {
+	let coarseHigh: i32 = noSurfaceY;
+	for (let y = maxY; y >= minY; y -= coarseStep) {
+		if (
+			surfaceDensityAt(
+				y,
+				baseNoiseX,
+				yFreq,
+				baseNoiseZ,
+				baseHeight,
+				overhangBaseX,
+				overhangBaseZ,
+				baseAmp,
+				overhangAmp,
+				cliffContribution,
+				freq,
+				noiseType,
+				fractalType,
+				transformType,
+				seed,
+				octaves,
+				lacunarity,
+				gain,
+				ws,
+				pp,
+			) > 0.0
+		) {
+			coarseHigh = y;
+			break;
+		}
+	}
+	if (coarseHigh == noSurfaceY) return noSurfaceY;
+
+	let fineTop: i32 = coarseHigh + coarseStep - 1;
+	if (fineTop > maxY) fineTop = maxY;
+	for (let y = fineTop; y > coarseHigh; y--) {
+		if (
+			surfaceDensityAt(
+				y,
+				baseNoiseX,
+				yFreq,
+				baseNoiseZ,
+				baseHeight,
+				overhangBaseX,
+				overhangBaseZ,
+				baseAmp,
+				overhangAmp,
+				cliffContribution,
+				freq,
+				noiseType,
+				fractalType,
+				transformType,
+				seed,
+				octaves,
+				lacunarity,
+				gain,
+				ws,
+				pp,
+			) > 0.0
+		) {
+			return y;
+		}
+	}
+	return coarseHigh;
+}

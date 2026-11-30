@@ -15,9 +15,14 @@ export class RiverGenerator {
 	private readonly TUNNEL_RADIUS = 4;
 	private readonly TUNNEL_CENTER_Y: number;
 
-	private static riverNoise: (x: number, z: number) => number;
-	private static riverNoiseInst: NoiseInstance;
-	private static wallNoise: (x: number, y: number, z: number) => number;
+	// Instance state: the terrain-height module and SurfaceGenerator each own
+	// a RiverGenerator, and static fields used to let the last constructor
+	// silently overwrite the other's seed.
+	private readonly riverNoise: (x: number, z: number) => number;
+	private readonly riverNoiseInst: NoiseInstance;
+	private readonly wallSeed: number;
+	private wallNoiseFn: ((x: number, y: number, z: number) => number) | null =
+		null;
 
 	private riverSpline: Spline;
 	private riverDepthSpline: Spline;
@@ -28,16 +33,13 @@ export class RiverGenerator {
 		const prng = Alea(this.params.SEED + "_river_walls");
 		const seed = (prng() * 0xffffffff) | 0;
 
-		RiverGenerator.wallNoise = createFastNoise3D({
-			seed,
-			frequency: 0.1,
-		});
+		this.wallSeed = seed;
 		const r = createFastNoise2DWithInstance({
 			seed,
 			frequency: GenerationParams.RIVER_SCALE,
 		});
-		RiverGenerator.riverNoise = r.fn;
-		RiverGenerator.riverNoiseInst = r.instance;
+		this.riverNoise = r.fn;
+		this.riverNoiseInst = r.instance;
 
 		this.riverSpline = new Spline([
 			{ t: 0, v: this.TUNNEL_RADIUS },
@@ -59,6 +61,17 @@ export class RiverGenerator {
 	 */
 	public readonly isEnabled = false;
 
+	/** Allocated only if the (currently stubbed-out) river-wall path runs. */
+	private getWallNoise(): (x: number, y: number, z: number) => number {
+		if (this.wallNoiseFn === null) {
+			this.wallNoiseFn = createFastNoise3D({
+				seed: this.wallSeed,
+				frequency: 0.1,
+			});
+		}
+		return this.wallNoiseFn;
+	}
+
 	public isRiver(
 		worldX: number,
 		worldY: number,
@@ -75,7 +88,7 @@ export class RiverGenerator {
     // Optimization: Early exit if outside max possible radius (radius + max noise margin)
     if (Math.abs(dy) > radiusAtLocation + 2) return false;
 
-    const noise = RiverGenerator.wallNoise(worldX, worldY, worldZ);
+    const noise = this.getWallNoise()(worldX, worldY, worldZ);
 
     if (Math.abs(dy) <= radiusAtLocation + noise) {
       return true;
@@ -84,7 +97,7 @@ export class RiverGenerator {
 	}
 
 	public getRiverNoise(x: number, z: number): number {
-		return RiverGenerator.riverNoise(x, z);
+		return this.riverNoise(x, z);
 	}
 
 	public getRiverDepth(riverValue: number): number {
@@ -98,7 +111,7 @@ export class RiverGenerator {
 		offsetX: number,
 		offsetY: number,
 	): void {
-		RiverGenerator.riverNoiseInst.FillNoise2D(
+		this.riverNoiseInst.FillNoise2D(
 			out,
 			width,
 			height,

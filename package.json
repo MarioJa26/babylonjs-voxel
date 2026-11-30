@@ -14,6 +14,8 @@
 		"selftest:temple:walk": "tsx scripts/maya-temple-walk-selftest.ts",
 		"selftest:locate": "tsx scripts/locate-selftest.ts",
 		"selftest:weather": "tsx scripts/weather-selftest.ts",
+		"selftest:golden": "node --import tsx scripts/generation-golden-selftest.ts",
+		"selftest:golden:baseline": "node --import tsx scripts/generation-golden-selftest.ts --baseline",
 		"selftest:emit": "node --import tsx scripts/maya-temple-emit-test.ts",
 		"bench:chunks": "node --import tsx benchmarks/chunk-load-perf.ts",
 		"bench:codec": "node --import tsx benchmarks/blob-codec-bench.ts",
