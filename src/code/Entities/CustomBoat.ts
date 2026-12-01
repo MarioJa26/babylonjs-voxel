@@ -20,7 +20,7 @@ import { Chunk } from "@/code/World/Chunk/Chunk";
 import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
 import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
 import type { IUsable } from "../Interface/IUsable";
-import { CustomBoatControls } from "../Player/Controls/CustomBoatControls";
+import { CustomBoatControls } from "../Player/Input/Controls/CustomBoatControls";
 import type { Player } from "../Player/Player";
 import {
 	type DynamicBlockQueryOptions,

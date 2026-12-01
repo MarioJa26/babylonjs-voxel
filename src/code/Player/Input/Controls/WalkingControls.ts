@@ -10,23 +10,23 @@ import {
 	dumpStreamingDiagnostics,
 	validateChunksAround,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { isUiOpen, UiFocus } from "../../Lib/GameRuntimeState";
-import type { BlockRaycastHit } from "../Hud/BlockHighlight/BlockRaycaster";
-import { pickTarget } from "../Hud/BlockHighlight/BlockRaycaster";
-import { BlockBreakingHandler } from "../Hud/BlockHighlight/BreakingBlockHandler";
-import { MELEE_DURABILITY_COST } from "../Inventory/Durability";
-import { swingHeldItemView } from "../Inventory/HeldItemView";
-import type { Item } from "../Inventory/Item";
-import { getRegisteredItemById } from "../Inventory/ItemRegistry";
+import { isUiOpen, UiFocus } from "@/code/Lib/GameRuntimeState";
+import type { BlockRaycastHit } from "@/code/Player/Hud/BlockHighlight/BlockRaycaster";
+import { pickTarget } from "@/code/Player/Hud/BlockHighlight/BlockRaycaster";
+import { BlockBreakingHandler } from "@/code/Player/Hud/BlockHighlight/BreakingBlockHandler";
+import { MELEE_DURABILITY_COST } from "@/code/Player/Inventory/Durability";
+import { swingHeldItemView } from "@/code/Player/Inventory/HeldItemView";
+import type { Item } from "@/code/Player/Inventory/Item";
+import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
 import {
 	BOW_DRAW_TIME,
 	BOW_MIN_DRAW_TIME,
 	playerHasArrows,
 	useBow,
-} from "../Inventory/ItemUseActions";
-import type { Player } from "../Player";
-import { Gamemodes } from "../State/PlayerStats";
-import type { PlayerVehicleMotor } from "../Body/PlayerVehicleMotor";
+} from "@/code/Player/Inventory/ItemUseActions";
+import type { Player } from "@/code/Player/Player";
+import { Gamemodes } from "@/code/Player/State/PlayerStats";
+import type { PlayerVehicleMotor } from "@/code/Player/Body/PlayerVehicleMotor";
 import { handleDebugKey } from "./DebugControlHelper";
 
 type MeleeRay = {

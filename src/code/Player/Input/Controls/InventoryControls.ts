@@ -1,8 +1,8 @@
 import type { Vec3 } from "@babylonjs/lite";
 import type { IControls } from "@/code/Interface/IControls";
 import { vec3Zero } from "@/code/Lib/Math";
-import { PlayerInventory } from "../Inventory/PlayerInventory";
-import type { Player } from "../Player";
+import { PlayerInventory } from "@/code/Player/Inventory/PlayerInventory";
+import type { Player } from "@/code/Player/Player";
 
 export class InventoryControls implements IControls<unknown> {
 	readonly controlType = "inventory";

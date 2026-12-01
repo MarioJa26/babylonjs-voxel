@@ -23,7 +23,7 @@ import {
 	VoxelAabbCollider,
 } from "@/code/World/Collision/VoxelAabbCollider";
 import type { IUsable } from "../Interface/IUsable";
-import { PaddleBoatControls } from "../Player/Controls/PaddleBoatControls";
+import { PaddleBoatControls } from "../Player/Input/Controls/PaddleBoatControls";
 import type { Player } from "../Player/Player";
 import {
 	getBlockByWorldCoords,

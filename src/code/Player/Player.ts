@@ -19,7 +19,7 @@ import { tntBlastRadius } from "@/code/World/ExplosionSim";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { IControls } from "../Interface/IControls";
 import { getIsPaused, isUiOpen, setIsPaused } from "../Lib/GameRuntimeState";
-import { WalkingControls } from "./Controls/WalkingControls";
+import { WalkingControls } from "./Input/Controls/WalkingControls";
 import {
 	pickDroppedItem,
 	pickTarget,
@@ -37,7 +37,7 @@ import { PlayerInventory } from "./Inventory/PlayerInventory";
 import { PlayerBodyControlState } from "./Body/PlayerBody";
 import type { PlayerCamera } from "./Camera/PlayerCamera";
 import { PlayerFlashLight } from "./Model/PlayerFlashLight";
-import { PlayerInputController } from "./PlayerInputController";
+import { PlayerInputController } from "./Input/PlayerInputController";
 import { PlayerLoopController } from "./Loop/PlayerLoopController";
 import {
 	applyRigSkin,
