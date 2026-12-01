@@ -4,8 +4,8 @@ import { Map1 } from "@/code/Maps/Map1";
 import {
 	currentWorldSeed,
 	runLocateCommand,
-} from "@/code/Player/LocateCommand";
-import { runWeatherCommand } from "@/code/Player/WeatherCommand";
+} from "@/code/Player/Commands/LocateCommand";
+import { runWeatherCommand } from "@/code/Player/Commands/WeatherCommand";
 import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
 import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/WorldContext";
 import type { Player } from "../Player";
@@ -298,7 +298,7 @@ export class Chat {
 	 * `!locate <name> [tp]` � nearest instance of a worldgen structure.
 	 *
 	 * Delegates to the shared command so the multiplayer front-end in
-	 * NetworkManager runs identical code; see Player/LocateCommand.
+	 * NetworkManager runs identical code; see Player/Commands/LocateCommand.
 	 */
 	#handleLocate(args: string[]): void {
 		const pos = this.#player.position;
@@ -320,7 +320,7 @@ export class Chat {
 	 * `!weather [rain|clear]` - the current weather, or set it.
 	 *
 	 * Delegates to the shared command so the multiplayer front-end in
-	 * NetworkManager runs identical code; see Player/WeatherCommand.
+	 * NetworkManager runs identical code; see Player/Commands/WeatherCommand.
 	 */
 	#handleWeather(args: string[]): void {
 		const env = Map1.environment;

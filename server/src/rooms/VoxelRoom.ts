@@ -121,7 +121,10 @@ import {
 	TOOL_KINDS,
 	TOOL_MATERIALS,
 } from "@/code/Player/Inventory/ProceduralTools";
-import { parseWeatherAction, weatherLabel } from "@/code/Player/WeatherCommand";
+import {
+	parseWeatherAction,
+	weatherLabel,
+} from "@/code/Player/Commands/WeatherCommand";
 import { stationKindForBlock } from "@/code/World/BlockInventory/StationManager.ts";
 import type { StationKind } from "@/code/World/BlockInventory/StationTypes.ts";
 import { unpackBlockId } from "@/code/World/Chunk/DataStructures/BlockEncoding.ts";

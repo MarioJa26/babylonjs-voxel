@@ -37,7 +37,7 @@ import {
 import {
 	currentWorldSeed,
 	runLocateCommand,
-} from "@/code/Player/LocateCommand";
+} from "@/code/Player/Commands/LocateCommand";
 import type { Player } from "@/code/Player/Player";
 import type { CameraFrameState } from "@/code/Player/PlayerCamera";
 import { Gamemodes } from "@/code/Player/PlayerStats";
