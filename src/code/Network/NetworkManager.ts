@@ -40,7 +40,7 @@ import {
 } from "@/code/Player/Commands/LocateCommand";
 import type { Player } from "@/code/Player/Player";
 import type { CameraFrameState } from "@/code/Player/PlayerCamera";
-import { Gamemodes } from "@/code/Player/PlayerStats";
+import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
 	deleteBlock,

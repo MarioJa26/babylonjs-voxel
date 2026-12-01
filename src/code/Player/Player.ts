@@ -53,7 +53,7 @@ import {
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
 } from "./PlayerModel";
-import { PlayerStats } from "./PlayerStats";
+import { PlayerStats } from "./State/PlayerStats";
 import { PlayerVehicleMotor } from "./PlayerVehicleMotor";
 
 const BODY_LIGHT_REFRESH_INTERVAL_MS = 250;

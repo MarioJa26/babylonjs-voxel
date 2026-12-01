@@ -9,7 +9,7 @@ import { runWeatherCommand } from "@/code/Player/Commands/WeatherCommand";
 import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
 import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/WorldContext";
 import type { Player } from "../Player";
-import { Gamemodes } from "../PlayerStats";
+import { Gamemodes } from "../State/PlayerStats";
 
 interface ChatMessage {
 	text: string;

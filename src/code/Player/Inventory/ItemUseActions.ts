@@ -33,7 +33,7 @@ import {
 	pickWaterTarget,
 } from "../Hud/BlockHighlight/BlockRaycaster";
 import type { Player } from "../Player";
-import { Gamemodes } from "../PlayerStats";
+import { Gamemodes } from "../State/PlayerStats";
 import { getRegisteredItemById } from "./ItemRegistry";
 
 export type ItemUseAction = (player: Player) => void;

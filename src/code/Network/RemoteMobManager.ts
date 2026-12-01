@@ -70,7 +70,7 @@ import {
 	playMobDeath,
 	playMobFire,
 } from "@/code/Maps/PlayParticles";
-import { Gamemodes } from "@/code/Player/PlayerStats";
+import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { isHostileTypeId, MobTypeId } from "../Entities/MobConfig";

@@ -32,7 +32,7 @@ import { DroppedItem } from "./Player/Inventory/DroppedItem";
 import { applyHeldItemBobSettings } from "./Player/Inventory/HeldItemBob";
 import { Player } from "./Player/Player";
 import { PlayerCamera } from "./Player/PlayerCamera";
-import { PlayerStatePersistence } from "./Player/PlayerStatePersistence";
+import { PlayerStatePersistence } from "./Player/State/PlayerStatePersistence";
 import { applyGameSettingsToEngine, loadGameSettings } from "./UI/GameSettings";
 import { installLightDebugTool } from "./World/Chunk/LightDebugTool";
 import { updateGlobalUniforms } from "./World/Chunk/Meshing/ChunkMesher";

@@ -8,7 +8,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { REACH_DISTANCE } from "@/code/Player/PlayerStats";
+import { REACH_DISTANCE } from "@/code/Player/State/PlayerStats";
 
 export interface ServerConfig {
 	seed: string;

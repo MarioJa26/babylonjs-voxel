@@ -89,7 +89,7 @@ import {
 import { PlayerHud } from "./Hud/PlayerHud";
 import { updateHeldItemView } from "./Inventory/HeldItemView";
 import type { CameraFrameState, PlayerCamera } from "./PlayerCamera";
-import { Gamemodes, type PlayerStats } from "./PlayerStats";
+import { Gamemodes, type PlayerStats } from "./State/PlayerStats";
 
 // Shared scratch is safe because debug-HUD formatting is synchronous and
 // neither helper retains these arrays.

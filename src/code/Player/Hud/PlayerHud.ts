@@ -45,7 +45,7 @@ import type { ItemSlot } from "../Inventory/ItemSlot";
 import { PlayerInventory } from "../Inventory/PlayerInventory";
 import type { Player } from "../Player";
 import { PLAYER_LIGHT_SAMPLE_Y_OFFSET } from "../PlayerModel";
-import { Gamemodes } from "../PlayerStats";
+import { Gamemodes } from "../State/PlayerStats";
 import { ArmorPanel } from "./ArmorPanel";
 import { Chat } from "./Chat";
 import { Crosshair } from "./Crosshair/Crosshair";

@@ -27,7 +27,7 @@ import { dropWorldItem } from "../../Inventory/dropWorldItem";
 import { Item } from "../../Inventory/Item";
 import { getToolKind } from "../../Inventory/ProceduralTools";
 import type { Player } from "../../Player";
-import { Gamemodes } from "../../PlayerStats";
+import { Gamemodes } from "../../State/PlayerStats";
 import { updateCrackingState } from "./BlockBreakingVisuals";
 import { type BlockRaycastHit, pickTarget } from "./BlockRaycaster";
 import {

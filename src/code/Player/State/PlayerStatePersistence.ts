@@ -2,11 +2,11 @@ import { onSceneDispose, type SceneContext } from "@babylonjs/lite";
 import {
 	flushChunkBoundEntities,
 	flushModifiedChunks,
-} from "../World/Chunk/ChunkLoadingSystem";
-import { worldLocalStorageKey } from "../World/WorldContext";
-import { WorldStorage } from "../World/WorldStorage";
-import type { SavedInventoryState } from "./Inventory/Types/InventoryTypes";
-import type { Player } from "./Player";
+} from "../../World/Chunk/ChunkLoadingSystem";
+import { worldLocalStorageKey } from "../../World/WorldContext";
+import { WorldStorage } from "../../World/WorldStorage";
+import type { SavedInventoryState } from "../Inventory/Types/InventoryTypes";
+import type { Player } from "../Player";
 import type { SavedPlayerStats } from "./PlayerStats";
 
 export interface PlayerPersistenceOptions {

@@ -9,7 +9,7 @@ import {
 } from "@/code/Maps/PlayParticles";
 import { getOnExplosion } from "@/code/Player/Hud/BlockHighlight/BreakingBlockHandler";
 import type { Player } from "@/code/Player/Player";
-import { Gamemodes } from "@/code/Player/PlayerStats";
+import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
 	deleteBlock,

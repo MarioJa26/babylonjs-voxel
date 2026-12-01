@@ -7,7 +7,7 @@ import {
 	playMobDamageDirected,
 	playMobDeath,
 } from "@/code/Maps/PlayParticles";
-import { Gamemodes } from "@/code/Player/PlayerStats";
+import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
 	getBlockByWorldCoords,

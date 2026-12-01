@@ -34,7 +34,7 @@ import {
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
 import { DroppedItem } from "../../Inventory/DroppedItem";
 import type { Player } from "../../Player";
-import { ITEM_PICKUP_MAX_REACH, REACH_DISTANCE } from "../../PlayerStats";
+import { ITEM_PICKUP_MAX_REACH, REACH_DISTANCE } from "../../State/PlayerStats";
 
 export type BlockRaycastHit = {
 	x: number;

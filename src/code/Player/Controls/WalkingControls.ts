@@ -25,7 +25,7 @@ import {
 	useBow,
 } from "../Inventory/ItemUseActions";
 import type { Player } from "../Player";
-import { Gamemodes } from "../PlayerStats";
+import { Gamemodes } from "../State/PlayerStats";
 import type { PlayerVehicleMotor } from "../PlayerVehicleMotor";
 import { handleDebugKey } from "./DebugControlHelper";
 

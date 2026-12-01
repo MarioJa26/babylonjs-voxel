@@ -21,7 +21,7 @@ import {
 	pickBlock,
 } from "../Hud/BlockHighlight/BlockRaycaster";
 import type { Player } from "../Player";
-import { Gamemodes } from "../PlayerStats";
+import { Gamemodes } from "../State/PlayerStats";
 import { drawCubeIcon, iconAtlasesReadyPromise } from "./CubeIcon";
 import {
 	canStackTogether,

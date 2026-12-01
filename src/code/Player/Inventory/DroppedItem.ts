@@ -57,7 +57,7 @@ import {
 	getDiffuseTexture2D,
 } from "@/code/World/Texture/TextureAtlasFactory";
 import type { Player } from "../Player";
-import { REACH_AURA } from "../PlayerStats";
+import { REACH_AURA } from "../State/PlayerStats";
 import type { Item } from "./Item";
 
 const droppedItemVertexWGSL = /* wgsl */ `
