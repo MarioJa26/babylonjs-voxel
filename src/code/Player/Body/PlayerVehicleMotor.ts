@@ -21,32 +21,32 @@ import {
 	VoxelAabbCollider,
 	voxelStepUp,
 } from "@/code/World/Collision/VoxelAabbCollider";
-import { playFootstep, playLand } from "../Audio/SurfaceAudio";
-import { CustomBoat } from "../Entities/CustomBoat";
+import { playFootstep, playLand } from "@/code/Audio/SurfaceAudio";
+import { CustomBoat } from "@/code/Entities/CustomBoat";
 import {
 	FALL_DAMAGE_PER_BLOCK,
 	FALL_DAMAGE_THRESHOLD,
-} from "../Entities/MobConfig";
-import type { Mount } from "../Entities/Mount";
-import { playLandingDust } from "../Maps/PlayParticles";
-import type { BoatChunk } from "../World/Boat/BoatChunk";
+} from "@/code/Entities/MobConfig";
+import type { Mount } from "@/code/Entities/Mount";
+import { playLandingDust } from "@/code/Maps/PlayParticles";
+import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import {
 	getBlockAndStateByWorldCoordsInto,
 	getBlockByWorldCoords,
 	type ResolvedBlock,
 	resolveBlockAtWorldCoordsInto,
-} from "../World/Chunk/ChunkLoadingSystem";
-import { isLiquidBlockId } from "../World/Liquid/LiquidRegistry";
-import { getShapeForBlockId } from "../World/Shape/BlockShapes";
+} from "@/code/World/Chunk/ChunkLoadingSystem";
+import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
+import { getShapeForBlockId } from "@/code/World/Shape/BlockShapes";
 import {
 	computeFenceNeighborMask,
 	getFenceDynamicShape,
 	isFenceBlockId,
-} from "../World/Shape/FenceConnect";
-import { getSpawnPosition, isSpawnPrepared } from "../World/SpawnPoint";
-import { BlockType, isCollidableBlock } from "../World/Texture/BlockType";
+} from "@/code/World/Shape/FenceConnect";
+import { getSpawnPosition, isSpawnPrepared } from "@/code/World/SpawnPoint";
+import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
 import type { IPlayerBody, PlayerBodyControlState } from "./PlayerBody";
-import type { PlayerCamera } from "./Camera/PlayerCamera";
+import type { PlayerCamera } from "../Camera/PlayerCamera";
 import {
 	applyRigSkin,
 	createPlayerRigMesh,
@@ -58,8 +58,8 @@ import {
 	setRigWalk,
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
-} from "./Model/PlayerModel";
-import { Gamemodes, type PlayerStats } from "./State/PlayerStats";
+} from "../Model/PlayerModel";
+import { Gamemodes, type PlayerStats } from "../State/PlayerStats";
 import { SimpleCharacterController } from "./SimpleCharacterController";
 
 type PlayerVehicleMotorOptions = {

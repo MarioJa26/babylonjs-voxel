@@ -26,7 +26,7 @@ import {
 } from "../Inventory/ItemUseActions";
 import type { Player } from "../Player";
 import { Gamemodes } from "../State/PlayerStats";
-import type { PlayerVehicleMotor } from "../PlayerVehicleMotor";
+import type { PlayerVehicleMotor } from "../Body/PlayerVehicleMotor";
 import { handleDebugKey } from "./DebugControlHelper";
 
 type MeleeRay = {

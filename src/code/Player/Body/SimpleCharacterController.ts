@@ -1,5 +1,5 @@
 import type { Vec3 } from "@babylonjs/lite";
-import { vec3Zero } from "../Lib/Math";
+import { vec3Zero } from "@/code/Lib/Math";
 
 export class SimpleCharacterController {
 	#position: Vec3;

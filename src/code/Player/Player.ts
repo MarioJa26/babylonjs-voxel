@@ -34,7 +34,7 @@ import { DroppedItem } from "./Inventory/DroppedItem";
 import { HeldItemView } from "./Inventory/HeldItemView";
 import { setOnBlockPlaced } from "./Inventory/Item";
 import { PlayerInventory } from "./Inventory/PlayerInventory";
-import { PlayerBodyControlState } from "./PlayerBody";
+import { PlayerBodyControlState } from "./Body/PlayerBody";
 import type { PlayerCamera } from "./Camera/PlayerCamera";
 import { PlayerFlashLight } from "./Model/PlayerFlashLight";
 import { PlayerInputController } from "./PlayerInputController";
@@ -54,7 +54,7 @@ import {
 	WALK_STRIDE_FACTOR,
 } from "./Model/PlayerModel";
 import { PlayerStats } from "./State/PlayerStats";
-import { PlayerVehicleMotor } from "./PlayerVehicleMotor";
+import { PlayerVehicleMotor } from "./Body/PlayerVehicleMotor";
 
 const BODY_LIGHT_REFRESH_INTERVAL_MS = 250;
 const BODY_WALK_SMOOTHING_RATE = 10;
