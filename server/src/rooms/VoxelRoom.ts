@@ -123,7 +123,7 @@ import { stationKindForBlock } from "@/code/World/BlockInventory/StationManager.
 import type { StationKind } from "@/code/World/BlockInventory/StationTypes.ts";
 import { unpackBlockId } from "@/code/World/Chunk/DataStructures/BlockEncoding.ts";
 import { BlockTickScheduler } from "@/code/World/Chunk/Simulation/BlockTickScheduler.ts";
-import { shouldExtinguishFireOnRandomTick } from "@/code/World/Chunk/Simulation/FireRandomTick.ts";
+import { tickFireOnRandomTick } from "@/code/World/Chunk/Simulation/FireRandomTick.ts";
 import {
 	type RandomTickChunkAccess,
 	RandomTickEngine,
@@ -842,9 +842,22 @@ export class VoxelRoom extends Room {
 			this.waterSim.processWaterUpdate(x, y, z),
 		);
 		this.randomTickEngine = new RandomTickEngine((x, y, z, blockId) => {
-			if (shouldExtinguishFireOnRandomTick(blockId)) {
-				this.waterBlockAccess.setBlock(x, y, z, BlockType.Air, 0);
-			}
+			tickFireOnRandomTick(
+				x,
+				y,
+				z,
+				blockId,
+				(readX, readY, readZ) =>
+					this.waterBlockAccess.getBlockOrNull(readX, readY, readZ),
+				(writeX, writeY, writeZ, blockIdToWrite, state) =>
+					this.waterBlockAccess.setBlock(
+						writeX,
+						writeY,
+						writeZ,
+						blockIdToWrite,
+						state,
+					),
+			);
 		});
 
 		void this.ensureWorldSpawn();

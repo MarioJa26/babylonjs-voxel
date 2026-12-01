@@ -25,6 +25,8 @@ import {
 	getChunkIoTimeoutCount,
 	getDebugStats,
 	processFrameBudgetedStreamingWork,
+	type ResolvedBlock,
+	resolveBlockAtWorldCoordsInto,
 	setBlock,
 	updateChunksAround,
 } from "../World/Chunk/ChunkLoadingSystem";
@@ -49,7 +51,7 @@ import {
 	setChunkMeshesVisible,
 } from "../World/Chunk/Meshing/PackedChunkMesh";
 import { BlockTickScheduler } from "../World/Chunk/Simulation/BlockTickScheduler";
-import { shouldExtinguishFireOnRandomTick } from "../World/Chunk/Simulation/FireRandomTick";
+import { tickFireOnRandomTick } from "../World/Chunk/Simulation/FireRandomTick";
 import { RandomTickEngine } from "../World/Chunk/Simulation/RandomTickEngine";
 import {
 	ensureDefaultInstance,
@@ -79,7 +81,7 @@ import {
 	resetGpuPressure,
 } from "../World/Shader/liteGpuBuffer";
 import { onSpawnPrepared } from "../World/SpawnPoint";
-import { BlockType, isCollidableBlock } from "../World/Texture/BlockType";
+import { isCollidableBlock } from "../World/Texture/BlockType";
 import {
 	type BlockRaycastHit,
 	pickTarget,
@@ -93,6 +95,28 @@ import { Gamemodes, type PlayerStats } from "./PlayerStats";
 // neither helper retains these arrays.
 const _topDispatchIndices = new Int32Array(4);
 const _topDispatchCounts = new Float64Array(4);
+
+/*
+ * Fire-spread reads go through the resolver instead of getBlockByWorldCoords
+ * so unloaded terrain can be told apart from real air: the spread search
+ * treats "unknown" as a wall (see FireSpreadReader) rather than flooding into
+ * a chunk nobody has loaded.
+ */
+const _fireSpreadBlock: ResolvedBlock = {
+	blockId: 0,
+	blockState: 0,
+	loaded: false,
+	unloaded: false,
+};
+
+function readFireSpreadBlock(
+	x: number,
+	y: number,
+	z: number,
+): number | undefined {
+	resolveBlockAtWorldCoordsInto(x, y, z, _fireSpreadBlock);
+	return _fireSpreadBlock.loaded ? _fireSpreadBlock.blockId : undefined;
+}
 
 /**
  * Authoritative per-frame player snapshot, captured once after vehicle
@@ -284,9 +308,7 @@ export class PlayerLoopController {
 	// Cache singleton instead of resolving it multiple times in hot paths.
 	#blockTickScheduler = BlockTickScheduler.getInstance();
 	#randomTickEngine = new RandomTickEngine((x, y, z, blockId) => {
-		if (shouldExtinguishFireOnRandomTick(blockId)) {
-			setBlock(x, y, z, BlockType.Air, 0);
-		}
+		tickFireOnRandomTick(x, y, z, blockId, readFireSpreadBlock, setBlock);
 	});
 
 	/*

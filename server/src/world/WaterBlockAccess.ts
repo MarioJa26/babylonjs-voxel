@@ -47,6 +47,20 @@ export class ServerWaterBlockAccess implements WaterBlockAccess {
 		return packed === undefined ? 0 : unpackBlockId(packed);
 	}
 
+	/**
+	 * Like getBlock(), but reports a chunk that is not in the cache as
+	 * `undefined` instead of air. Fire spread uses this so a spread roll is
+	 * never spent on terrain the server cannot read back or write to.
+	 */
+	getBlockOrNull(
+		worldX: number,
+		worldY: number,
+		worldZ: number,
+	): number | undefined {
+		const packed = this.getPackedBlock(worldX, worldY, worldZ);
+		return packed === undefined ? undefined : unpackBlockId(packed);
+	}
+
 	getBlockState(worldX: number, worldY: number, worldZ: number): number {
 		const packed = this.getPackedBlock(worldX, worldY, worldZ);
 		return packed === undefined ? 0 : unpackBlockState(packed);
