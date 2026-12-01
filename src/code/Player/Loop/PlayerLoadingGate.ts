@@ -1,16 +1,16 @@
 import type { SceneContext } from "@babylonjs/lite";
 import { onBeforeRender } from "@babylonjs/lite";
-import { getFinalTerrainHeight } from "../Generation/TerrainHeightMap";
-import { worldToChunkCoord } from "../Lib/VoxelMath";
-import { updateChunksAround } from "../World/Chunk/ChunkLoadingSystem";
-import { areChunksLoadedAround } from "../World/Chunk/Loading/ChunkReadiness";
-import { SETTING_PARAMS } from "../World/SETTINGS_PARAMS";
+import { getFinalTerrainHeight } from "../../Generation/TerrainHeightMap";
+import { worldToChunkCoord } from "../../Lib/VoxelMath";
+import { updateChunksAround } from "../../World/Chunk/ChunkLoadingSystem";
+import { areChunksLoadedAround } from "../../World/Chunk/Loading/ChunkReadiness";
+import { SETTING_PARAMS } from "../../World/SETTINGS_PARAMS";
 import {
 	getSpawnPosition,
 	isSpawnPrepared,
 	setSpawnPosition,
-} from "../World/SpawnPoint";
-import type { Player } from "./Player";
+} from "../../World/SpawnPoint";
+import type { Player } from "../Player";
 
 const PREFIX = "[PlayerLoadingGate]";
 

@@ -1,25 +1,25 @@
 import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
 import { getUpdateChunksPercentiles } from "@/code/Lib/StreamingMetrics";
-import { playFootstep } from "../Audio/SurfaceAudio";
-import { CustomBoat } from "../Entities/CustomBoat";
-import { MobTypeId } from "../Entities/MobConfig";
-import { update as updateDistantTerrain } from "../Generation/DistantTerrain/DistantTerrain";
+import { playFootstep } from "../../Audio/SurfaceAudio";
+import { CustomBoat } from "../../Entities/CustomBoat";
+import { MobTypeId } from "../../Entities/MobConfig";
+import { update as updateDistantTerrain } from "../../Generation/DistantTerrain/DistantTerrain";
 import {
 	getBiome,
 	getFinalTerrainHeight,
 	getTerrainNoiseDebug,
-} from "../Generation/TerrainHeightMap";
-import type { IControls } from "../Interface/IControls";
-import { frameProfiler } from "../Lib/FrameProfiler";
-import { FRAME_WORK_BUDGET, FrameWorkKind } from "../Lib/FrameWorkBudget";
-import { getIsPaused, isUiOpen, setInCave } from "../Lib/GameRuntimeState";
-import { getPipelineStats } from "../Lib/PipelineStats";
-import { worldToChunkCoord } from "../Lib/VoxelMath";
-import { Map1 } from "../Maps/Map1";
-import { makeSprintEmitterState, playSprint } from "../Maps/PlayParticles";
-import { isEyeUnderwater } from "../Maps/UnderWaterEffect";
-import { tickStationRuntime } from "../World/BlockInventory/StationRuntime";
-import { Chunk } from "../World/Chunk/Chunk";
+} from "../../Generation/TerrainHeightMap";
+import type { IControls } from "../../Interface/IControls";
+import { frameProfiler } from "../../Lib/FrameProfiler";
+import { FRAME_WORK_BUDGET, FrameWorkKind } from "../../Lib/FrameWorkBudget";
+import { getIsPaused, isUiOpen, setInCave } from "../../Lib/GameRuntimeState";
+import { getPipelineStats } from "../../Lib/PipelineStats";
+import { worldToChunkCoord } from "../../Lib/VoxelMath";
+import { Map1 } from "../../Maps/Map1";
+import { makeSprintEmitterState, playSprint } from "../../Maps/PlayParticles";
+import { isEyeUnderwater } from "../../Maps/UnderWaterEffect";
+import { tickStationRuntime } from "../../World/BlockInventory/StationRuntime";
+import { Chunk } from "../../World/Chunk/Chunk";
 import {
 	getBlockByWorldCoords,
 	getChunkIoTimeoutCount,
@@ -29,42 +29,42 @@ import {
 	resolveBlockAtWorldCoordsInto,
 	setBlock,
 	updateChunksAround,
-} from "../World/Chunk/ChunkLoadingSystem";
-import { ChunkWorkerPool } from "../World/Chunk/ChunkWorkerPool";
+} from "../../World/Chunk/ChunkLoadingSystem";
+import { ChunkWorkerPool } from "../../World/Chunk/ChunkWorkerPool";
 import {
 	ChunkPipelineStage,
 	getChunkInFlight,
 	getChunkLatencyPercentilesInto,
 	getChunkStageCountsInto,
-} from "../World/Chunk/Loading/ChunkPipeline";
-import { setChunkPriorityContext } from "../World/Chunk/Loading/ChunkPriority";
+} from "../../World/Chunk/Loading/ChunkPipeline";
+import { setChunkPriorityContext } from "../../World/Chunk/Loading/ChunkPriority";
 import {
 	getMergedLayerMemoryStats,
 	getMergedMeshFlushStats,
 	getMergedSlotStats,
-} from "../World/Chunk/Meshing/MergedMeshManager";
+} from "../../World/Chunk/Meshing/MergedMeshManager";
 import {
 	areChunkMeshesVisible,
 	getPackedMeshMemoryStats,
 	getPackedUploadStats,
 	resetPackedUploadStats,
 	setChunkMeshesVisible,
-} from "../World/Chunk/Meshing/PackedChunkMesh";
-import { BlockTickScheduler } from "../World/Chunk/Simulation/BlockTickScheduler";
-import { tickFireOnRandomTick } from "../World/Chunk/Simulation/FireRandomTick";
-import { RandomTickEngine } from "../World/Chunk/Simulation/RandomTickEngine";
+} from "../../World/Chunk/Meshing/PackedChunkMesh";
+import { BlockTickScheduler } from "../../World/Chunk/Simulation/BlockTickScheduler";
+import { tickFireOnRandomTick } from "../../World/Chunk/Simulation/FireRandomTick";
+import { RandomTickEngine } from "../../World/Chunk/Simulation/RandomTickEngine";
 import {
 	ensureDefaultInstance,
 	processWaterUpdate,
 	scheduleChunkWaterUpdates,
-} from "../World/Chunk/Simulation/WaterSimulation";
-import { FarTileManager } from "../World/FarTiles/FarTileManager";
+} from "../../World/Chunk/Simulation/WaterSimulation";
+import { FarTileManager } from "../../World/FarTiles/FarTileManager";
 import {
 	getLiquidDefinitionBySourceId,
 	isLiquidBlockId,
-} from "../World/Liquid/LiquidRegistry";
-import { OcclusionCuller } from "../World/Occlusion/OcclusionCuller";
-import { SETTING_PARAMS } from "../World/SETTINGS_PARAMS";
+} from "../../World/Liquid/LiquidRegistry";
+import { OcclusionCuller } from "../../World/Occlusion/OcclusionCuller";
+import { SETTING_PARAMS } from "../../World/SETTINGS_PARAMS";
 import {
 	cycleGpuProbe,
 	getGpuExecSnapshot,
@@ -72,24 +72,24 @@ import {
 	isBisectRunning,
 	isLiveSortEnabled,
 	runBucketBisect,
-} from "../World/Shader/gpuBottleneckProbe";
+} from "../../World/Shader/gpuBottleneckProbe";
 import {
 	getGpuPressureFactor,
 	getGpuPressureMs,
 	onGpuWorkDone,
 	publishGpuPressure,
 	resetGpuPressure,
-} from "../World/Shader/liteGpuBuffer";
-import { onSpawnPrepared } from "../World/SpawnPoint";
-import { isCollidableBlock } from "../World/Texture/BlockType";
+} from "../../World/Shader/liteGpuBuffer";
+import { onSpawnPrepared } from "../../World/SpawnPoint";
+import { isCollidableBlock } from "../../World/Texture/BlockType";
 import {
 	type BlockRaycastHit,
 	pickTarget,
-} from "./Hud/BlockHighlight/BlockRaycaster";
-import { PlayerHud } from "./Hud/PlayerHud";
-import { updateHeldItemView } from "./Inventory/HeldItemView";
-import type { CameraFrameState, PlayerCamera } from "./PlayerCamera";
-import { Gamemodes, type PlayerStats } from "./State/PlayerStats";
+} from "../Hud/BlockHighlight/BlockRaycaster";
+import { PlayerHud } from "../Hud/PlayerHud";
+import { updateHeldItemView } from "../Inventory/HeldItemView";
+import type { CameraFrameState, PlayerCamera } from "../PlayerCamera";
+import { Gamemodes, type PlayerStats } from "../State/PlayerStats";
 
 // Shared scratch is safe because debug-HUD formatting is synchronous and
 // neither helper retains these arrays.

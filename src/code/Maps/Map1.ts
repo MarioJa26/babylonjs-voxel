@@ -12,7 +12,7 @@ import {
 } from "../Lib/WeatherCycle";
 import type { RemoteMobManager } from "../Network/RemoteMobManager";
 import type { Player } from "../Player/Player";
-import { PlayerLoadingGate } from "../Player/PlayerLoadingGate";
+import { PlayerLoadingGate } from "../Player/Loop/PlayerLoadingGate";
 import {
 	disposeSharedResources,
 	initAtlas,

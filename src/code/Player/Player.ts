@@ -38,7 +38,7 @@ import { PlayerBodyControlState } from "./PlayerBody";
 import type { PlayerCamera } from "./PlayerCamera";
 import { PlayerFlashLight } from "./Model/PlayerFlashLight";
 import { PlayerInputController } from "./PlayerInputController";
-import { PlayerLoopController } from "./PlayerLoopController";
+import { PlayerLoopController } from "./Loop/PlayerLoopController";
 import {
 	applyRigSkin,
 	createPlayerRigMesh,
