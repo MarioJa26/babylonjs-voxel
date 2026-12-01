@@ -31,7 +31,7 @@ import {
 import {
 	NAME_TAG_HEIGHT_WORLD,
 	rasteriseNameTag,
-} from "@/code/Network/RemotePlayerRenderer";
+} from "@/code/Network/Remote/RemotePlayerRenderer";
 import { getPlayerName } from "@/code/Network/serverList";
 import { getAtlasTile } from "@/code/World/Texture/BlockTextures";
 import { BlockType } from "@/code/World/Texture/BlockType";

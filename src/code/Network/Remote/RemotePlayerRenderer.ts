@@ -44,7 +44,7 @@ import {
 } from "@/code/Maps/PlayParticles";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { onGpuWorkDone } from "@/code/World/Shader/liteGpuBuffer.js";
-import { HeldItemView } from "../Player/Inventory/HeldItemView";
+import { HeldItemView } from "../../Player/Inventory/HeldItemView";
 import {
 	applyRigSkin,
 	createPlayerRigMesh,
@@ -57,8 +57,8 @@ import {
 	setRigWalk,
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
-} from "../Player/Model/PlayerModel";
-import type { RemotePlayer } from "./NetClient";
+} from "../../Player/Model/PlayerModel";
+import type { RemotePlayer } from "../NetClient";
 import {
 	RemotePlayerInterpolationBuffer,
 	type RemotePlayerRenderSnapshot,

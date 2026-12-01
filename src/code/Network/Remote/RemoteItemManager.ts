@@ -9,17 +9,17 @@
  * to the server.
  */
 
-import { DroppedItem } from "../Player/Inventory/DroppedItem";
-import { Item } from "../Player/Inventory/Item";
-import type { NetClient } from "./NetClient";
-import { ClientHandlerBinding } from "./PendingOpenBroker";
+import { DroppedItem } from "../../Player/Inventory/DroppedItem";
+import { Item } from "../../Player/Inventory/Item";
+import type { NetClient } from "../NetClient";
+import { ClientHandlerBinding } from "../PendingOpenBroker";
 import {
 	BinaryDecoder,
 	decodeItemDespawn,
 	decodeItemPickupRejectedInto,
 	decodeItemSpawnInto,
-} from "./protocol/encoder";
-import { ItemPickupRejectReason, MessageType } from "./protocol/messages";
+} from "../protocol/encoder";
+import { ItemPickupRejectReason, MessageType } from "../protocol/messages";
 
 /** Time since last server update before we stop extrapolating (seconds). */
 const EXTRAPOLATION_WINDOW = 0.04;

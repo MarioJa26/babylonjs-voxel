@@ -10,7 +10,7 @@ import {
 	WeatherCycle,
 	WeatherPhase,
 } from "../Lib/WeatherCycle";
-import type { RemoteMobManager } from "../Network/RemoteMobManager";
+import type { RemoteMobManager } from "../Network/Remote/RemoteMobManager";
 import type { Player } from "../Player/Player";
 import { PlayerLoadingGate } from "../Player/Loop/PlayerLoadingGate";
 import {

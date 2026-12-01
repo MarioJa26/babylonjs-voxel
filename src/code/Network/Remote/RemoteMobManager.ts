@@ -73,17 +73,17 @@ import {
 import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { BlockType } from "@/code/World/Texture/BlockType";
-import { isHostileTypeId, MobTypeId } from "../Entities/MobConfig";
-import type { NetClient } from "./NetClient";
-import { ClientHandlerBinding } from "./PendingOpenBroker";
+import { isHostileTypeId, MobTypeId } from "../../Entities/MobConfig";
+import type { NetClient } from "../NetClient";
+import { ClientHandlerBinding } from "../PendingOpenBroker";
 import {
 	BinaryDecoder,
 	decodeMobDamageInto,
 	decodeMobDespawn,
 	decodeMobImpactInto,
 	decodeMobSpawnInto,
-} from "./protocol/encoder";
-import { MessageType } from "./protocol/messages";
+} from "../protocol/encoder";
+import { MessageType } from "../protocol/messages";
 
 /** Server yaw byte, 0 to 255, converted to radians. */
 const YAW_BYTE_TO_RAD = (Math.PI * 2) / 255;

@@ -12,16 +12,16 @@
  * multiplayer.
  */
 
-import type { NetClient } from "./NetClient";
-import { ClientHandlerBinding, PendingOpenBroker } from "./PendingOpenBroker";
+import type { NetClient } from "../NetClient";
+import { ClientHandlerBinding, PendingOpenBroker } from "../PendingOpenBroker";
 import {
 	BinaryDecoder,
 	decodeStationRejectedInto,
 	decodeStationResultClaimedInto,
 	decodeStationSlotUpdateInto,
 	decodeStationStateInto,
-} from "./protocol/encoder";
-import { MessageType } from "./protocol/messages";
+} from "../protocol/encoder";
+import { MessageType } from "../protocol/messages";
 
 export interface RemoteStationStack {
 	itemId: number;

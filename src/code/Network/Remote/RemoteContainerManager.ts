@@ -8,15 +8,15 @@
  * deltas, and rejections — it never invents inventory contents.
  */
 
-import type { NetClient } from "./NetClient";
-import { ClientHandlerBinding, PendingOpenBroker } from "./PendingOpenBroker";
+import type { NetClient } from "../NetClient";
+import { ClientHandlerBinding, PendingOpenBroker } from "../PendingOpenBroker";
 import {
 	BinaryDecoder,
 	decodeContainerRejectedInto,
 	decodeContainerSlotUpdateInto,
 	decodeContainerStateInto,
-} from "./protocol/encoder";
-import { MessageType } from "./protocol/messages";
+} from "../protocol/encoder";
+import { MessageType } from "../protocol/messages";
 
 export interface RemoteContainerSlot {
 	itemId: number;

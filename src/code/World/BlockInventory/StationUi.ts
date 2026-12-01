@@ -10,7 +10,7 @@ import type {
 	RemoteStationManager,
 	RemoteStationSlotUpdate,
 	RemoteStationState,
-} from "@/code/Network/RemoteStationManager";
+} from "@/code/Network/Remote/RemoteStationManager";
 import { Item } from "@/code/Player/Inventory/Item";
 import { ItemSlot } from "@/code/Player/Inventory/ItemSlot";
 import type { Player } from "@/code/Player/Player";
