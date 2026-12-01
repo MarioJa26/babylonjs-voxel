@@ -36,7 +36,7 @@ import { setOnBlockPlaced } from "./Inventory/Item";
 import { PlayerInventory } from "./Inventory/PlayerInventory";
 import { PlayerBodyControlState } from "./PlayerBody";
 import type { PlayerCamera } from "./PlayerCamera";
-import { PlayerFlashLight } from "./PlayerFlashLight";
+import { PlayerFlashLight } from "./Model/PlayerFlashLight";
 import { PlayerInputController } from "./PlayerInputController";
 import { PlayerLoopController } from "./PlayerLoopController";
 import {
@@ -52,7 +52,7 @@ import {
 	setRigWalk,
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
-} from "./PlayerModel";
+} from "./Model/PlayerModel";
 import { PlayerStats } from "./State/PlayerStats";
 import { PlayerVehicleMotor } from "./PlayerVehicleMotor";
 

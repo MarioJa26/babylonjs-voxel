@@ -57,7 +57,7 @@ import {
 	setRigWalk,
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
-} from "../Player/PlayerModel";
+} from "../Player/Model/PlayerModel";
 import type { RemotePlayer } from "./NetClient";
 import {
 	RemotePlayerInterpolationBuffer,

@@ -8,7 +8,7 @@
  */
 
 import { ColyseusSDK } from "@colyseus/sdk";
-import { PLAYER_SKIN_PATH } from "../Player/PlayerModel";
+import { PLAYER_SKIN_PATH } from "../Player/Model/PlayerModel";
 import {
 	BinaryDecoder,
 	BinaryEncoder,

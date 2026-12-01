@@ -2,7 +2,7 @@ import type { SceneContext, Vec3 } from "@babylonjs/lite";
 import { onBeforeRender } from "@babylonjs/lite";
 
 import { Map1 } from "@/code/Maps/Map1";
-import { packedLightToLightColor } from "@/code/Player/PlayerModel";
+import { packedLightToLightColor } from "@/code/Player/Model/PlayerModel";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
 

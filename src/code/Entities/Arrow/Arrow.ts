@@ -29,7 +29,7 @@ import {
 import { MessageType } from "@/code/Network/protocol/messages";
 import { dropWorldItem } from "@/code/Player/Inventory/dropWorldItem";
 import { Item } from "@/code/Player/Inventory/Item";
-import { packedLightToLightColor } from "@/code/Player/PlayerModel";
+import { packedLightToLightColor } from "@/code/Player/Model/PlayerModel";
 import {
 	getBlockByWorldCoords,
 	getLightByWorldCoords,

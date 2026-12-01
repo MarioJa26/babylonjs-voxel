@@ -58,7 +58,7 @@ import {
 	setRigWalk,
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
-} from "./PlayerModel";
+} from "./Model/PlayerModel";
 import { Gamemodes, type PlayerStats } from "./State/PlayerStats";
 import { SimpleCharacterController } from "./SimpleCharacterController";
 

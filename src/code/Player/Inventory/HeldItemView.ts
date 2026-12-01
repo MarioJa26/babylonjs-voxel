@@ -36,7 +36,7 @@ import {
 	packedLightToLightColor,
 	setRigHeldItemTransform,
 	WALK_STRIDE_FACTOR,
-} from "../PlayerModel";
+} from "../Model/PlayerModel";
 import {
 	getBillboardQuadGeometry,
 	getIconTexture,

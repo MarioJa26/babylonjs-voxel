@@ -48,7 +48,7 @@ import {
 	PLAYER_MODEL_HEIGHT,
 	packedLightToLightColor,
 	setRigLightColor,
-} from "../PlayerModel";
+} from "../Model/PlayerModel";
 
 const PREVIEW_SIZE = { width: 220, height: 440 } as const;
 const SPIN_SPEED_PER_MS = (Math.PI / 3) * 0.001;
