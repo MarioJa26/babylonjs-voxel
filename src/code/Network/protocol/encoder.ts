@@ -59,7 +59,7 @@ const _textDecoder = new TextDecoder();
 
 const MAX_UINT16 = 0xffff;
 
-const BLOCK_EDIT_ENTRY_BYTES = 16; // x/y/z:i32 + blockId:u16 + blockState:u8 + action:u8
+export const BLOCK_EDIT_ENTRY_BYTES = 16; // x/y/z:i32 + blockId:u16 + blockState:u8 + action:u8
 const EXPLOSION_BROADCAST_BYTES = 1 + 4 + 4 + 4 * 4;
 const CHUNK_VOLUME = 32 * 32 * 32; // Chunk.SIZE^3 — light arrays are this size
 
@@ -828,14 +828,25 @@ export function decodeBlockEditBatchInto(
  * [type:1][index:u8][sessionId:str][name:str]
  * The joiner receives its OWN join message (with its index) directly; other
  * clients receive it via broadcast.
+ *
+ * `writePlayerJoin` appends into a caller-owned encoder so the join fan-out
+ * can build every existing-player frame in one buffer instead of allocating
+ * one `Uint8Array` per player and merging them afterwards.
  */
-export function encodePlayerJoin(data: PlayerJoinData): Uint8Array {
-	const enc = _singleEventEncoder;
-	enc.reset();
+export function writePlayerJoin(
+	enc: BinaryEncoder,
+	data: PlayerJoinData,
+): void {
 	enc.writeUint8(MessageType.PlayerJoin);
 	enc.writeUint8(data.index);
 	enc.writeString(data.sessionId);
 	enc.writeString(data.name);
+}
+
+export function encodePlayerJoin(data: PlayerJoinData): Uint8Array {
+	const enc = _singleEventEncoder;
+	enc.reset();
+	writePlayerJoin(enc, data);
 	return enc.finish();
 }
 
@@ -2061,9 +2072,15 @@ export function decodeItemPickupInto(
 	return target;
 }
 
-export function encodeItemSpawn(data: ItemSpawnData): Uint8Array {
-	const enc = _singleEventEncoder;
-	enc.reset();
+/**
+ * Item spawn — server → client.
+ *
+ * `writeItemSpawn` appends into a caller-owned encoder so a join snapshot can
+ * encode every live drop into one reusable buffer (the join path used to
+ * allocate one frame per item and then copy them all again into a merged
+ * payload).
+ */
+export function writeItemSpawn(enc: BinaryEncoder, data: ItemSpawnData): void {
 	enc.writeUint8(MessageType.ItemSpawn);
 	enc.writeUint32(data.id);
 	enc.writeUint16(data.itemId);
@@ -2074,6 +2091,12 @@ export function encodeItemSpawn(data: ItemSpawnData): Uint8Array {
 	enc.writeFloat32(data.vx);
 	enc.writeFloat32(data.vy);
 	enc.writeFloat32(data.vz);
+}
+
+export function encodeItemSpawn(data: ItemSpawnData): Uint8Array {
+	const enc = _singleEventEncoder;
+	enc.reset();
+	writeItemSpawn(enc, data);
 	return enc.finish();
 }
 
@@ -2093,18 +2116,26 @@ export function decodeItemSpawnInto(
 	return target;
 }
 
-/** Batch encoding for server → client item position broadcasts (pooled). */
+/**
+ * Batch encoding for server → client item position broadcasts (pooled).
+ *
+ * `start`/`end` address a window inside a reusable scratch array, so callers
+ * splitting a large snapshot into 255-entry messages do not have to `slice()`
+ * (which allocates a fresh array per message at 10 Hz).
+ */
 export function writeItemUpdateBatch(
 	enc: BinaryEncoder,
 	entries: ItemUpdateBatchEntry[],
+	start = 0,
+	end = entries.length,
 ): void {
-	const count = Math.min(entries.length, 255);
+	const count = Math.min(Math.max(0, end - start), 255);
 	// 1 + 1 + count × (4 + 4×6)
 	enc.reserve(1 + 1 + count * 28);
 	enc.writeUint8(MessageType.ItemUpdateBatch);
 	enc.writeUint8(count);
 	for (let i = 0; i < count; i++) {
-		const e = entries[i];
+		const e = entries[start + i];
 		enc.writeUint32(e.id);
 		enc.writeFloat32(e.x);
 		enc.writeFloat32(e.y);

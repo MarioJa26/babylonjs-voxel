@@ -31,6 +31,7 @@ import { WeatherCycle, WeatherPhase } from "@/code/Lib/WeatherCycle";
 import {
 	BinaryDecoder,
 	BinaryEncoder,
+	BLOCK_EDIT_ENTRY_BYTES,
 	decodeArrowShootInto,
 	decodeContainerCloseInto,
 	decodeContainerOpenInto,
@@ -68,7 +69,6 @@ import {
 	encodeMobSpawn,
 	encodePitchByte,
 	encodePlayerHeldItem,
-	encodePlayerJoin,
 	encodePlayerLeave,
 	encodePlayerSkin,
 	encodeSpawnPosition,
@@ -79,8 +79,10 @@ import {
 	encodeWorldConfig,
 	encodeYawByte,
 	WORLD_TIME_FORCE_RAIN,
+	writeItemSpawn,
 	writeItemUpdateBatch,
 	writeMobUpdateBatch,
+	writePlayerJoin,
 	writePlayerStateBatch,
 } from "@/code/Network/protocol/encoder.ts";
 import {
@@ -105,6 +107,7 @@ import {
 	type MobDamageData,
 	type MobSpawnRequestData,
 	type MobUpdateBatchEntry,
+	type PlayerJoinData,
 	type PlayerStateBatchEntry,
 	type PlayerStateData,
 	type StationClaimResultData,
@@ -346,23 +349,6 @@ const HELD_ITEM_BLOCK_STATE_MAX = 63;
 
 const validHeldItemIds = new Set(heldItemDefinitions.map((entry) => entry.id));
 
-// Engine perf: join-path fan-out helper. Cold path (per join only); merges
-// pre-encoded frames with a single alloc, same as the inlined loops did.
-function sendMergedFrames(
-	client: Client,
-	parts: Uint8Array[],
-	totalLen: number,
-): void {
-	if (parts.length === 0) return;
-	const merged = new Uint8Array(totalLen);
-	let offset = 0;
-	for (const part of parts) {
-		merged.set(part, offset);
-		offset += part.length;
-	}
-	client.sendBytes("binary", merged);
-}
-
 // Engine perf: tiny integer/boundary checks for per-message validation.
 // Monomorphic number ops; V8 inlines, no allocation.
 function withinWorldBoundary(x: number, y: number, z: number): boolean {
@@ -475,6 +461,17 @@ interface ChunkBatchWorkspace {
 	unchangedChunks: UnchangedChunk[];
 	seen: Set<number>;
 
+	/**
+	 * One pre-allocated generation group per streaming worker.
+	 *
+	 * The worker loop lives in `runChunkGenWorker`, so a batch request no
+	 * longer allocates an async IIFE, a group array and `CHUNK_GEN_STREAM_GROUP`
+	 * coordinate objects per worker.
+	 */
+	workerGroups: MissingChunkCoord[][];
+	/** Next generation group to claim — shared by this request's workers. */
+	workerCursor: number;
+
 	/*
 	 * Logical lengths are separate from Array.length so pooled objects remain
 	 * reachable and can be reused by the next invocation.
@@ -485,9 +482,53 @@ interface ChunkBatchWorkspace {
 	unchangedCount: number;
 }
 
+/**
+ * Build a workspace with its generation-group buffers pre-filled.
+ *
+ * Shared by both checkout sites so a pooled workspace always carries the
+ * per-worker group arrays `runChunkGenWorker` expects.
+ */
+function createChunkBatchWorkspace(): ChunkBatchWorkspace {
+	const workerGroups: MissingChunkCoord[][] = [];
+	for (let i = 0; i < CHUNK_GEN_STREAM_GROUP_CONCURRENCY; i++) {
+		const group: MissingChunkCoord[] = new Array(CHUNK_GEN_STREAM_GROUP);
+		for (let j = 0; j < CHUNK_GEN_STREAM_GROUP; j++) {
+			group[j] = { chunkX: 0, chunkY: 0, chunkZ: 0 };
+		}
+		workerGroups[i] = group;
+	}
+
+	return {
+		uniqueRequests: [],
+		coords: [],
+		keys: [],
+		missingCoords: [],
+		fullChunks: [],
+		unchangedChunks: [],
+		seen: new Set<number>(),
+		workerGroups,
+		workerCursor: 0,
+		uniqueCount: 0,
+		missingCount: 0,
+		fullCount: 0,
+		unchangedCount: 0,
+	};
+}
+
 export class VoxelRoom extends Room {
 	private players = new Map<string, ServerPlayerState>();
-	private tickInterval: ReturnType<typeof setInterval> | null = null;
+	/**
+	 * Self-correcting tick timer.
+	 *
+	 * A `setTimeout` chain instead of `setInterval`: each tick is scheduled
+	 * against a drifting deadline (`expectedNext += tickIntervalMs`), so a GC
+	 * pause or chunk-compression spike cannot be followed by a burst of
+	 * near-zero-delta ticks. The chain stops itself when the room empties and
+	 * is restarted by `ensureTickLoopRunning()` on join.
+	 */
+	private tickTimer: ReturnType<typeof setTimeout> | null = null;
+	/** Wall-clock time of the last weather advance (frozen while empty). */
+	private lastWeatherSyncMs = 0;
 	/** Terrain seed folded to the int32 worldgen features hash against. */
 	private seedAsInt = 0;
 	private mobSim!: ServerMobSimulation;
@@ -521,6 +562,25 @@ export class VoxelRoom extends Room {
 	private readonly randomTickChunkPool: DenseRandomTickChunk[] = [];
 	private readonly randomTickChunkScratch: DenseRandomTickChunk[] = [];
 	private readonly randomTickChunkKeys = new Set<number>();
+	/**
+	 * Player chunk centers covered by `randomTickChunkScratch` when it was
+	 * last rebuilt. A rebuild is forced when any player leaves this set
+	 * (i.e. crosses a 32-block chunk boundary) or when the rebuild interval
+	 * elapses, so the 125-chunk scan does not run on every tick.
+	 */
+	private readonly randomTickCenterKeys = new Set<number>();
+	/** `performance.now()` of the last `collectRandomTickChunks()` rebuild. */
+	private randomTickCollectMs = 0;
+	/**
+	 * Set when a block write may have swapped a cached chunk buffer.
+	 *
+	 * `setCachedBlock` copy-on-writes (and can widen u8 → u16), so a pooled
+	 * wrapper can be left holding a superseded buffer. Any edit forces the
+	 * next tick to rebuild the set — the throttle only applies while nothing
+	 * is changing, which keeps stale reads as unlikely as they were when the
+	 * set was rebuilt every tick.
+	 */
+	private randomTickChunksDirty = false;
 	private playerPosPool: Array<{ x: number; y: number; z: number }> = [];
 	private playerPosScratch: Array<{ x: number; y: number; z: number }> = [];
 	private readonly blockEdits: Array<BlockEditData | undefined> = new Array(
@@ -548,10 +608,26 @@ export class VoxelRoom extends Room {
 	private activeFlushKeys: Set<number> | null = null;
 	private activeFlushPromise: Promise<void> | null = null;
 	private timeAccum = 0;
+	/**
+	 * Last known position per player name, bounded by an LRU cap.
+	 *
+	 * Positions are persisted to disk anyway (`worldStorage.savePlayerPosition`),
+	 * so this is only a join-latency cache — evicting the oldest name past
+	 * `MAX_PLAYER_POS_CACHE` costs a disk read at most, and keeps a long-lived
+	 * server from accumulating one entry per name that ever joined.
+	 */
 	private playerPositionCache = new Map<
 		string,
 		{ x: number; y: number; z: number; yaw: number; pitch: number }
 	>();
+	/**
+	 * O(1) session → client dispatch for the 20 Hz station/container fan-out.
+	 *
+	 * `sendToSession` used to linear-scan `this.clients` for every viewer on
+	 * every tick; the map is maintained alongside `this.players` in onJoin /
+	 * onLeave.
+	 */
+	private readonly clientBySession = new Map<string, Client>();
 	private chunkGen!: ChunkGenerationService;
 	private disposing = false;
 	private config = getServerConfig();
@@ -588,6 +664,25 @@ export class VoxelRoom extends Room {
 	private readonly singleChunkKeyScratch: number[] = [0];
 
 	private static readonly WIRE_CACHE_CAP = 2048;
+	/**
+	 * Shared zero-length sentinel for released pool slots.
+	 *
+	 * Pooled random-tick wrappers must not keep a strong reference to an
+	 * evicted chunk's 32–64 KB TypedArray: the wrapper would pin the buffer
+	 * in memory and `worldStorage`'s LRU could never reclaim it.
+	 */
+	private static readonly EMPTY_BLOCKS = new Uint8Array(0);
+	/** LRU cap for the join-latency position cache. */
+	private static readonly MAX_PLAYER_POS_CACHE = 1024;
+	/**
+	 * Minimum spacing between random-tick chunk-set rebuilds.
+	 *
+	 * A rebuild scans 5×5×5 chunks per player (125 cache lookups each).
+	 * Players move ~4–6 blocks/s, so a chunk boundary is crossed roughly
+	 * every 5–8 s; 250 ms bounds the staleness of the set while removing
+	 * the per-tick scan.
+	 */
+	private static readonly RANDOM_TICK_COLLECT_INTERVAL_MS = 250;
 	private readonly wireCache = new Map<
 		number,
 		{ version: number; origLen: number; payload: Uint8Array }
@@ -616,10 +711,17 @@ export class VoxelRoom extends Room {
 		}
 	}
 
-	// PERF: reuse the existing cache entry object instead of allocating a fresh
-	// one on every write (the tick save path runs every PLAYER_SAVE_INTERVAL per
-	// player). The Map retains the reference, so a single shared scratch would
-	// alias every player's entry — we mutate in place when the entry exists.
+	/**
+	 * PERF: reuse the existing cache entry object instead of allocating a fresh
+	 * one on every write (the tick save path runs every PLAYER_SAVE_INTERVAL per
+	 * player). The Map retains the reference, so a single shared scratch would
+	 * alias every player's entry — we mutate in place when the entry exists.
+	 *
+	 * Insertion order doubles as LRU order: a hit (or a fresh insert) is
+	 * re-inserted so it becomes the newest key, and the oldest key is dropped
+	 * once the cap is exceeded. Without this every name that ever joined would
+	 * stay reachable for the lifetime of the room.
+	 */
 	private cachePlayerPosition(
 		name: string,
 		x: number,
@@ -635,12 +737,67 @@ export class VoxelRoom extends Room {
 			existing.z = z;
 			existing.yaw = yaw;
 			existing.pitch = pitch;
-		} else {
-			this.playerPositionCache.set(name, { x, y, z, yaw, pitch });
+			this.playerPositionCache.delete(name);
+			this.playerPositionCache.set(name, existing);
+			return;
+		}
+		this.playerPositionCache.set(name, { x, y, z, yaw, pitch });
+		if (this.playerPositionCache.size > VoxelRoom.MAX_PLAYER_POS_CACHE) {
+			const oldest = this.playerPositionCache.keys().next().value;
+			if (oldest !== undefined) this.playerPositionCache.delete(oldest);
 		}
 	}
 
+	/** LRU read: a hit is promoted so it is not the eviction candidate. */
+	private peekPlayerPosition(
+		name: string,
+	): { x: number; y: number; z: number; yaw: number; pitch: number } | undefined {
+		const cached = this.playerPositionCache.get(name);
+		if (cached === undefined) return undefined;
+		this.playerPositionCache.delete(name);
+		this.playerPositionCache.set(name, cached);
+		return cached;
+	}
+
 	private timeEncoder = new BinaryEncoder(16);
+	/**
+	 * Join-fan-out encoder: every existing-player `PlayerJoin` frame and every
+	 * live-drop `ItemSpawn` frame is appended here and sent as one payload —
+	 * no per-frame `Uint8Array` and no second copy into a merged buffer.
+	 */
+	private joinEncoder = new BinaryEncoder(512);
+	/**
+	 * Reusable palette buffer for `serializeStored()`.
+	 *
+	 * Serializing a palette chunk used to allocate a fresh `Uint16Array` on
+	 * every wire-cache miss; the view handed to `serializeVoxelData` is only
+	 * read synchronously, so one shared buffer is safe.
+	 */
+	private readonly paletteScratch = new Uint16Array(MAX_BLOCK_ID + 1);
+	/** Scratch frames for the join fan-out (fed to the write* helpers). */
+	private readonly playerJoinScratch: PlayerJoinData = {
+		index: 0,
+		sessionId: "",
+		name: "",
+	};
+	private readonly itemSpawnScratch: ItemSpawnData = {
+		id: 0,
+		itemId: 0,
+		stackSize: 0,
+		x: 0,
+		y: 0,
+		z: 0,
+		vx: 0,
+		vy: 0,
+		vz: 0,
+	};
+	/**
+	 * Flat x/y/z triples of the crate/station blocks found in an explosion
+	 * crater, buffered so a radius-8 blast does not allocate one object per
+	 * container it vaporizes.
+	 */
+	private readonly explosionCrateScratch: number[] = [];
+	private readonly explosionStationScratch: number[] = [];
 	private editBroadcastEncoder = new BinaryEncoder(64);
 	private decoder = new BinaryDecoder(new Uint8Array(0));
 	private readonly stateScratch: PlayerStateData = {
@@ -861,7 +1018,6 @@ export class VoxelRoom extends Room {
 		});
 
 		void this.ensureWorldSpawn();
-		this.startTickLoop();
 
 		this.onMessageBytes("binary", (client, data: Uint8Array) => {
 			this.handleBinaryMessage(client, data);
@@ -874,7 +1030,7 @@ export class VoxelRoom extends Room {
 		console.log(`[VoxelRoom] ${name} (${client.sessionId}) joined`);
 
 		try {
-			const cached = this.playerPositionCache.get(name);
+			const cached = this.peekPlayerPosition(name);
 			const saved =
 				cached ?? (await this.worldStorage.loadPlayerPosition(name));
 
@@ -917,30 +1073,35 @@ export class VoxelRoom extends Room {
 				);
 			}
 			this.players.set(client.sessionId, state);
+			this.clientBySession.set(client.sessionId, client);
 			onlinePlayers++;
+			// The tick chain pauses while the room is empty; a join restarts it
+			// (and lazily fast-forwards the weather to now).
+			this.ensureTickLoopRunning();
 
-			const joinMsg = encodePlayerJoin({
-				index,
-				sessionId: client.sessionId,
-				name,
-			});
+			const joinEnc = this.joinEncoder;
+			joinEnc.reset();
+			const joinSelf = this.playerJoinScratch;
+			joinSelf.index = index;
+			joinSelf.sessionId = client.sessionId;
+			joinSelf.name = name;
+			writePlayerJoin(joinEnc, joinSelf);
+			const joinMsg = joinEnc.getBytes();
 			this.broadcastBytes("binary", joinMsg, { except: client });
 			client.sendBytes("binary", joinMsg);
 
 			if (this.players.size > 1) {
-				const parts: Uint8Array[] = [];
-				let totalLen = 0;
+				// One buffer for every existing-player frame: the client
+				// parses concatenated messages from a single binary payload.
+				joinEnc.reset();
 				for (const [sid, p] of this.players) {
 					if (sid === client.sessionId) continue;
-					const msg = encodePlayerJoin({
-						index: p.index,
-						sessionId: sid,
-						name: p.name,
-					});
-					parts.push(msg);
-					totalLen += msg.length;
+					joinSelf.index = p.index;
+					joinSelf.sessionId = sid;
+					joinSelf.name = p.name;
+					writePlayerJoin(joinEnc, joinSelf);
 				}
-				sendMergedFrames(client, parts, totalLen);
+				client.sendBytes("binary", joinEnc.getBytes());
 			}
 
 			this.sendFullPlayerSnapshot(client);
@@ -985,24 +1146,23 @@ export class VoxelRoom extends Room {
 			// sendFullMobSnapshot above already covers existing mobs.
 			if (this.itemSim.size > 0) {
 				const items = this.itemSim.snapshotInto(this.itemSnapshotScratch);
-				const parts: Uint8Array[] = [];
-				let totalLen = 0;
-				for (const item of items) {
-					const msg = encodeItemSpawn({
-						id: item.id,
-						itemId: item.itemId,
-						stackSize: item.stackSize,
-						x: item.x,
-						y: item.y,
-						z: item.z,
-						vx: item.vx,
-						vy: item.vy,
-						vz: item.vz,
-					});
-					parts.push(msg);
-					totalLen += msg.length;
+				if (items.length > 0) {
+					joinEnc.reset();
+					const spawn = this.itemSpawnScratch;
+					for (const item of items) {
+						spawn.id = item.id;
+						spawn.itemId = item.itemId;
+						spawn.stackSize = item.stackSize;
+						spawn.x = item.x;
+						spawn.y = item.y;
+						spawn.z = item.z;
+						spawn.vx = item.vx;
+						spawn.vy = item.vy;
+						spawn.vz = item.vz;
+						writeItemSpawn(joinEnc, spawn);
+					}
+					client.sendBytes("binary", joinEnc.getBytes());
 				}
-				sendMergedFrames(client, parts, totalLen);
 			}
 
 			client.sendBytes(
@@ -1014,9 +1174,9 @@ export class VoxelRoom extends Room {
 				),
 			);
 
-			const timeMsg = new BinaryEncoder(7);
-			this.writeWorldTime(timeMsg, 0);
-			client.sendBytes("binary", timeMsg.getBytes());
+			this.timeEncoder.reset();
+			this.writeWorldTime(this.timeEncoder, 0);
+			client.sendBytes("binary", this.timeEncoder.getBytes());
 
 			client.sendBytes(
 				"binary",
@@ -1032,6 +1192,7 @@ export class VoxelRoom extends Room {
 		} catch (error) {
 			const wasPresent = this.players.delete(client.sessionId);
 			if (wasPresent) onlinePlayers--;
+			this.clientBySession.delete(client.sessionId);
 			this.playersReady.delete(client.sessionId);
 			this.freeIndex(index);
 			console.error(
@@ -1046,6 +1207,7 @@ export class VoxelRoom extends Room {
 		this.protocolViolations.delete(client.sessionId);
 		this.reachRejectWarned.delete(client.sessionId);
 		this.unknownTypeWarned.delete(client.sessionId);
+		this.clientBySession.delete(client.sessionId);
 		this.removeClientFromContainers(client.sessionId);
 		const player = this.players.get(client.sessionId);
 		console.log(
@@ -1145,9 +1307,9 @@ export class VoxelRoom extends Room {
 		 * byte carries the current weather, and dropping it would read as
 		 * "no rain" on every client and stop their rain for a tick.
 		 */
-		const timeMsg = new BinaryEncoder(7);
-		this.writeWorldTime(timeMsg, 0);
-		this.broadcastBytes("binary", timeMsg.getBytes(), {});
+		this.timeEncoder.reset();
+		this.writeWorldTime(this.timeEncoder, 0);
+		this.broadcastBytes("binary", this.timeEncoder.getBytes(), {});
 
 		reply(
 			`Time set to ${Math.round(fraction * 1000)} (${timeOfDayLabel(fraction)})`,
@@ -1167,6 +1329,9 @@ export class VoxelRoom extends Room {
 		args: string[],
 		reply: (text: string) => void,
 	): void {
+		// Fast-forward the cycle first: while the room is empty the tick loop
+		// is paused, so the stored intensity/phase may be minutes old.
+		this.syncWeatherToNow();
 		const action = parseWeatherAction(args);
 
 		if (action === null) {
@@ -1186,9 +1351,9 @@ export class VoxelRoom extends Room {
 		this.weather.force(raining ? WeatherPhase.Raining : WeatherPhase.Clear);
 		this.rainIntensityByte = Math.round(this.weather.intensity * 255);
 
-		const timeMsg = new BinaryEncoder(7);
-		this.writeWorldTime(timeMsg, WORLD_TIME_FORCE_RAIN);
-		this.broadcastBytes("binary", timeMsg.getBytes(), {});
+		this.timeEncoder.reset();
+		this.writeWorldTime(this.timeEncoder, WORLD_TIME_FORCE_RAIN);
+		this.broadcastBytes("binary", this.timeEncoder.getBytes(), {});
 
 		reply(`Weather set to ${raining ? "rain" : "clear"}`);
 	}
@@ -1209,10 +1374,27 @@ export class VoxelRoom extends Room {
 	async onDispose() {
 		this.disposing = true;
 		console.log("[VoxelRoom] disposed");
-		if (this.tickInterval) {
-			clearInterval(this.tickInterval);
-			this.tickInterval = null;
+		if (this.tickTimer) {
+			clearTimeout(this.tickTimer);
+			this.tickTimer = null;
 		}
+		/*
+		 * Drop retained buffers promptly. The wire cache holds up to 2048
+		 * compressed chunk payloads (off-heap ArrayBuffer memory) and the
+		 * random-tick pool pins one dense block buffer per slot — neither is
+		 * reachable for reuse once the room is gone, so releasing them here
+		 * lets V8 reclaim the RSS immediately instead of at GC convenience.
+		 */
+		this.wireCache.clear();
+		for (const chunk of this.randomTickChunkPool) {
+			chunk.blocks = VoxelRoom.EMPTY_BLOCKS;
+		}
+		this.randomTickChunkPool.length = 0;
+		this.randomTickChunkScratch.length = 0;
+		this.randomTickChunkKeys.clear();
+		this.randomTickCenterKeys.clear();
+		this.clientBySession.clear();
+		this.playerPositionCache.clear();
 		const remainingPlayers = this.players.size;
 		onlinePlayers = Math.max(0, onlinePlayers - remainingPlayers);
 		this.players.clear();
@@ -1529,24 +1711,81 @@ export class VoxelRoom extends Room {
 		await this.chunkGen.generateChunksBatch(missing, TaskPriority.Background);
 	}
 
-	private startTickLoop(): void {
+	/**
+	 * Advance the weather cycle to `nowMs`.
+	 *
+	 * The tick chain stops itself while the room is empty, so the cycle is
+	 * frozen between sessions; this applies the whole gap in one call (from
+	 * onJoin and from `!weather`) instead of running a timer nobody sees.
+	 */
+	private syncWeatherToNow(nowMs = performance.now()): void {
+		if (this.lastWeatherSyncMs === 0) {
+			this.lastWeatherSyncMs = nowMs;
+			return;
+		}
+		const elapsedSec = (nowMs - this.lastWeatherSyncMs) * 0.001;
+		if (elapsedSec > 0) {
+			this.weather.update(elapsedSec);
+			this.rainIntensityByte = Math.round(this.weather.intensity * 255);
+			this.lastWeatherSyncMs = nowMs;
+		}
+	}
+
+	/**
+	 * Start the self-correcting tick chain unless it is already running.
+	 *
+	 * Called from onJoin (the chain idles at zero players). Each tick is
+	 * scheduled against `expectedNext += tickIntervalMs`, so a delayed tick
+	 * does not cascade: `setInterval` would fire the next tick immediately
+	 * with a near-zero delta, whereas this catches up to the schedule and
+	 * restarts from "now" when it has fallen a full interval behind.
+	 */
+	private ensureTickLoopRunning(): void {
+		if (this.tickTimer !== null || this.disposing) return;
+
+		const tickIntervalMs = 1000 / this.config.tickRate;
 		this.lastTickTime = performance.now();
-		this.tickInterval = setInterval(() => {
+		this.syncWeatherToNow(this.lastTickTime);
+		let expectedNext = this.lastTickTime + tickIntervalMs;
+
+		const step = (): void => {
+			this.tickTimer = null;
+			// Empty room: stop waking the event loop 20×/s. Weather resumes
+			// through syncWeatherToNow() on the next join.
+			if (this.disposing || this.players.size === 0) return;
+
 			const now = performance.now();
 			const deltaMs = Math.min(now - this.lastTickTime, 250);
 			this.lastTickTime = now;
-			this.tick(deltaMs);
-		}, 1000 / this.config.tickRate);
+
+			/*
+			 * `setInterval` survived a throwing callback; a setTimeout chain
+			 * would not, so keep the chain alive and report instead of silently
+			 * freezing the room until the next join.
+			 */
+			try {
+				this.tick(deltaMs);
+			} catch (tickError) {
+				console.error(`[VoxelRoom] tick() failed; loop kept alive`, tickError);
+			}
+
+			if (this.disposing || this.players.size === 0) return;
+			expectedNext += tickIntervalMs;
+			if (expectedNext < now) expectedNext = now + tickIntervalMs;
+			this.tickTimer = setTimeout(step, Math.max(0, expectedNext - now));
+		};
+
+		this.tickTimer = setTimeout(step, tickIntervalMs);
 	}
 
 	private tick(deltaMs: number): void {
 		/*
-		 * Weather advances on wall-clock time, so it keeps running even while
-		 * the room is empty — a player joining mid-shower sees the weather
-		 * that is actually happening rather than a frozen snapshot.
+		 * Weather advances on wall-clock time. With the chain paused while
+		 * the room is empty, this is a no-op-sized catch-up every tick —
+		 * a player joining mid-shower still sees the weather that is
+		 * actually happening rather than a frozen snapshot.
 		 */
-		this.weather.update(deltaMs * 0.001);
-		this.rainIntensityByte = Math.round(this.weather.intensity * 255);
+		this.syncWeatherToNow();
 
 		if (this.players.size === 0) return;
 
@@ -1665,7 +1904,11 @@ export class VoxelRoom extends Room {
 		// water and reschedules neighbors. Block changes are written to the world
 		// cache synchronously and broadcast to clients so their meshes update.
 		this.waterScheduler.processFrame();
-		this.randomTickEngine.tick(this.collectRandomTickChunks());
+		// The active chunk set is rebuilt at most every RANDOM_TICK_
+		// COLLECT_INTERVAL_MS (or on a chunk-boundary crossing); the engine
+		// still samples it on every tick.
+		this.refreshRandomTickChunks();
+		this.randomTickEngine.tick(this.randomTickChunkScratch);
 		this.broadcastWaterEdits();
 
 		// Authoritative smelting. Runs on a fixed 20 Hz step rather than the frame
@@ -1876,12 +2119,19 @@ export class VoxelRoom extends Room {
 		// The wire format stores the entry count in one byte, so batches are
 		// capped at 255. Split larger snapshots into consecutive messages
 		// instead of silently truncating (which would freeze distant items).
+		// The window is addressed as [start, end) inside the pooled scratch, so
+		// neither branch allocates — the old `scratch.slice()` copied up to 255
+		// entries per message on a 10 Hz broadcast.
+		if (itemCount <= 255) {
+			this.itemUpdateEncoder.reset();
+			writeItemUpdateBatch(this.itemUpdateEncoder, scratch);
+			this.broadcastBytes("binary", this.itemUpdateEncoder.getBytes(), {});
+			return;
+		}
+
 		for (let offset = 0; offset < itemCount; offset += 255) {
 			this.itemUpdateEncoder.reset();
-			writeItemUpdateBatch(
-				this.itemUpdateEncoder,
-				scratch.slice(offset, offset + 255),
-			);
+			writeItemUpdateBatch(this.itemUpdateEncoder, scratch, offset, itemCount);
 			this.broadcastBytes("binary", this.itemUpdateEncoder.getBytes(), {});
 		}
 	}
@@ -1897,6 +2147,9 @@ export class VoxelRoom extends Room {
 		const changes = this.waterBlockAccess.drainChanges();
 		const count = changes.length;
 		if (count === 0) return;
+		// Water writes go through setCachedBlock too (same buffer swap as a
+		// player edit), so they invalidate the pooled random-tick view as well.
+		this.randomTickChunksDirty = true;
 
 		const encoder = this.editBroadcastEncoder;
 		for (let i = 0; i < count; i++) {
@@ -2151,6 +2404,9 @@ export class VoxelRoom extends Room {
 			blockId,
 			blockState,
 		);
+		// A copy-on-write/widen swaps the cached buffer the random-tick pool
+		// may still be holding — force a rebuild before the next sample.
+		if (cached) this.randomTickChunksDirty = true;
 		this.mobSim.notifyBlockEdit(x, y, z, blockId);
 
 		// Player edits must wake the authoritative water simulation. Without
@@ -2169,18 +2425,58 @@ export class VoxelRoom extends Room {
 		return storedEdit;
 	}
 
+	/**
+	 * Rebuild `randomTickChunkScratch` when it has gone stale.
+	 *
+	 * Rebuilding scans 5×5×5 chunks per player on every call, so it is
+	 * throttled: at most once per RANDOM_TICK_COLLECT_INTERVAL_MS, plus an
+	 * immediate rebuild as soon as any player's chunk center leaves the set
+	 * recorded by the previous rebuild (i.e. crossed a 32-block boundary).
+	 * The set itself is still sampled by `randomTickEngine` every tick.
+	 */
+	private refreshRandomTickChunks(): void {
+		const now = performance.now();
+		if (
+			this.randomTickChunksDirty ||
+			now - this.randomTickCollectMs >=
+				VoxelRoom.RANDOM_TICK_COLLECT_INTERVAL_MS
+		) {
+			this.collectRandomTickChunks(now);
+			return;
+		}
+
+		const centers = this.randomTickCenterKeys;
+		for (const player of this.players.values()) {
+			const key = packChunkKeyFast(
+				Math.floor(player.x / CHUNK_SIZE),
+				Math.floor(player.y / CHUNK_SIZE),
+				Math.floor(player.z / CHUNK_SIZE),
+			);
+			if (!centers.has(key)) {
+				this.collectRandomTickChunks(now);
+				return;
+			}
+		}
+	}
+
 	/** Build the server's simulation-distance chunk view for random ticks. */
-	private collectRandomTickChunks(): DenseRandomTickChunk[] {
+	private collectRandomTickChunks(now = performance.now()): DenseRandomTickChunk[] {
 		const chunks = this.randomTickChunkScratch;
 		const pool = this.randomTickChunkPool;
 		const seen = this.randomTickChunkKeys;
+		const centers = this.randomTickCenterKeys;
+		const prevCount = chunks.length;
 		chunks.length = 0;
 		seen.clear();
+		centers.clear();
+		this.randomTickCollectMs = now;
+		this.randomTickChunksDirty = false;
 
 		for (const player of this.players.values()) {
 			const centerX = Math.floor(player.x / CHUNK_SIZE);
 			const centerY = Math.floor(player.y / CHUNK_SIZE);
 			const centerZ = Math.floor(player.z / CHUNK_SIZE);
+			centers.add(packChunkKeyFast(centerX, centerY, centerZ));
 
 			for (let cy = centerY - 2; cy <= centerY + 2; cy++) {
 				for (let cz = centerZ - 2; cz <= centerZ + 2; cz++) {
@@ -2218,6 +2514,15 @@ export class VoxelRoom extends Room {
 			}
 		}
 
+		/*
+		 * Release chunk TypedArrays no longer in simulation range. Without
+		 * this, every pooled wrapper would keep its last 32–64 KB block
+		 * buffer alive forever, pinning evicted chunks in memory and defeating
+		 * worldStorage's LRU cache.
+		 */
+		for (let i = chunks.length; i < prevCount; i++) {
+			pool[i].blocks = VoxelRoom.EMPTY_BLOCKS;
+		}
 		return chunks;
 	}
 
@@ -2247,8 +2552,29 @@ export class VoxelRoom extends Room {
 		return size + 4 + c.light.length;
 	}
 
+	/**
+	 * Serialize a stored chunk for the wire (cache miss path).
+	 *
+	 * The palette is copied into a reusable scratch buffer and handed over as
+	 * a `subarray` view: `serializeVoxelData` copies it into the result
+	 * synchronously, so the old `Uint16Array.from(c.palette)` allocation per
+	 * miss is gone.
+	 */
 	private serializeStored(c: StoredChunkData): Uint8Array {
-		const paletteArr = c.palette ? Uint16Array.from(c.palette) : null;
+		const palette = c.palette;
+		let paletteArr: Uint16Array | null = null;
+		if (palette) {
+			const scratch = this.paletteScratch;
+			const length = palette.length;
+			if (length <= scratch.length) {
+				for (let i = 0; i < length; i++) scratch[i] = palette[i];
+				paletteArr = scratch.subarray(0, length);
+			} else {
+				// Defensive: the chunk codec caps palettes at 16 entries, so this
+				// only guards a hand-edited/foreign blob from being truncated.
+				paletteArr = Uint16Array.from(palette);
+			}
+		}
 		return serializeVoxelData(
 			c.blocks,
 			paletteArr,
@@ -2667,51 +2993,76 @@ export class VoxelRoom extends Room {
 				// The server has no fuse/entity sim: chained TNT vaporizes
 				// immediately. The lighting client's local sim still ripples
 				// and sends follow-up Explosion messages for the cascade.
-				const applied: BlockEditData[] = [];
-				const craterCrates: Array<{ x: number; y: number; z: number }> = [];
-				const craterStations: Array<{ x: number; y: number; z: number }> = [];
+				/*
+				 * Every target becomes exactly one edit, so the batch header is
+				 * known before the first edit is applied — even a radius-8 blast
+				 * is bounded by its 17³ candidate cube (4,913 < 65535). The
+				 * crater is therefore encoded straight into the shared chunk
+				 * batch encoder instead of collecting a BlockEditData[] for
+				 * encodeBlockEditBatch() to allocate a second encoder around.
+				 * The payload still goes out after the scatter broadcasts, which
+				 * is the order clients saw before.
+				 */
+				const editCount = destroy.length + chain.length;
+				const enc = this.chunkBatchEncoder;
+				enc.reset();
+				enc.writeUint8(MessageType.BlockEditBatch);
+				enc.writeUint16(editCount);
+				enc.reserve(editCount * BLOCK_EDIT_ENTRY_BYTES);
+
+				const crates = this.explosionCrateScratch;
+				const stations = this.explosionStationScratch;
+				crates.length = 0;
+				stations.length = 0;
+
+				/*
+				 * `target.blockId` is the block collectExplosionTargets just read
+				 * at this coordinate: re-querying getAuthoritativeBlock here
+				 * doubled the lookups per crater block (~2,144 for radius 8) and
+				 * could only ever disagree if an earlier target in the same blast
+				 * had already overwritten it. Crate/station hits go into flat
+				 * x/y/z triples so a blast does not allocate an object each.
+				 */
 				const collectCrater = (targets: typeof destroy): void => {
 					for (const target of targets) {
-						const preBlock = this.getAuthoritativeBlock(
+						const preBlock = target.blockId;
+						if (preBlock === BlockType.WoodCrate) {
+							crates.push(target.x, target.y, target.z);
+						} else if (stationKindForBlock(preBlock) !== undefined) {
+							stations.push(target.x, target.y, target.z);
+						}
+						const storedEdit = this.applyServerEdit(
+							client.sessionId,
 							target.x,
 							target.y,
 							target.z,
+							0,
+							0,
+							BlockActionType.Break,
 						);
-						if (preBlock === BlockType.WoodCrate) {
-							craterCrates.push({ x: target.x, y: target.y, z: target.z });
-						} else if (stationKindForBlock(preBlock) !== undefined) {
-							craterStations.push({
-								x: target.x,
-								y: target.y,
-								z: target.z,
-							});
-						}
-						applied.push(
-							this.applyServerEdit(
-								client.sessionId,
-								target.x,
-								target.y,
-								target.z,
-								0,
-								0,
-								BlockActionType.Break,
-							),
-						);
+						enc.writeInt32(storedEdit.x);
+						enc.writeInt32(storedEdit.y);
+						enc.writeInt32(storedEdit.z);
+						enc.writeUint16(storedEdit.blockId);
+						enc.writeUint8(storedEdit.blockState);
+						enc.writeUint8(storedEdit.action);
 					}
 				};
 				collectCrater(destroy);
 				collectCrater(chain);
-				for (const crate of craterCrates) {
-					this.scatterContainerContents(crate.x, crate.y, crate.z);
+				for (let i = 0; i < crates.length; i += 3) {
+					this.scatterContainerContents(crates[i], crates[i + 1], crates[i + 2]);
 				}
-				for (const station of craterStations) {
-					this.scatterStationContents(station.x, station.y, station.z);
+				for (let i = 0; i < stations.length; i += 3) {
+					this.scatterStationContents(
+						stations[i],
+						stations[i + 1],
+						stations[i + 2],
+					);
 				}
 
-				if (applied.length > 0) {
-					this.broadcastBytes("binary", encodeBlockEditBatch(applied), {
-						except: client,
-					});
+				if (editCount > 0) {
+					this.broadcastBytes("binary", enc.getBytes(), { except: client });
 				}
 
 				/*
@@ -3207,30 +3558,81 @@ export class VoxelRoom extends Room {
 			throw new Error(`Chunk request batch too large: ${encodedCount}`);
 		}
 
-		/*
-		 * One array per message. A batch holds at most MAX_CHUNK_BATCH records,
-		 * so pooling the array saves little while truncating it (.length = 0)
-		 * would delete every reusable request object it held.
-		 */
-		const requests: ChunkBatchRequest[] = [];
+		if (encodedCount === 0) return;
 
-		for (let i = 0; i < encodedCount; i++) {
-			const cx = dec.readInt32();
-			const cy = dec.readInt32();
-			const cz = dec.readInt32();
-			const lod = dec.readUint8();
-			const cachedVersion = dec.readUint32();
+		const workspace = this.checkoutChunkBatchWorkspace();
 
-			if (!this.isValidChunkRequest(cx, cy, cz, lod, cachedVersion)) {
-				continue;
+		try {
+			const uniqueRequests = workspace.uniqueRequests;
+			const coords = workspace.coords;
+			const keys = workspace.keys;
+			const seen = workspace.seen;
+
+			seen.clear();
+
+			let uniqueCount = 0;
+
+			/*
+			 * Decode, validate and dedupe straight into the pooled workspace: no
+			 * per-message request array and no second pass over the records.
+			 * The first request for a coordinate wins, preserving the existing
+			 * cached-version behavior.
+			 */
+			for (let i = 0; i < encodedCount; i++) {
+				const cx = dec.readInt32();
+				const cy = dec.readInt32();
+				const cz = dec.readInt32();
+				const lod = dec.readUint8();
+				const cachedVersion = dec.readUint32();
+
+				if (!this.isValidChunkRequest(cx, cy, cz, lod, cachedVersion)) {
+					continue;
+				}
+
+				const key = packChunkKeyFast(cx, cy, cz);
+
+				if (seen.has(key)) continue;
+				seen.add(key);
+
+				let unique = uniqueRequests[uniqueCount];
+				if (unique === undefined) {
+					unique = { cx: 0, cy: 0, cz: 0, lod: 0, cachedVersion: 0 };
+					uniqueRequests[uniqueCount] = unique;
+				}
+
+				unique.cx = cx;
+				unique.cy = cy;
+				unique.cz = cz;
+				unique.lod = lod;
+				unique.cachedVersion = cachedVersion;
+
+				let coord = coords[uniqueCount];
+				if (coord === undefined) {
+					coord = { cx: 0, cy: 0, cz: 0 };
+					coords[uniqueCount] = coord;
+				}
+
+				coord.cx = cx;
+				coord.cy = cy;
+				coord.cz = cz;
+
+				keys[uniqueCount] = key;
+				uniqueCount++;
 			}
 
-			requests.push({ cx, cy, cz, lod, cachedVersion });
+			workspace.uniqueCount = uniqueCount;
+
+			if (uniqueCount === 0) {
+				seen.clear();
+				this.releaseChunkBatchWorkspace(workspace);
+				return;
+			}
+		} catch (error) {
+			this.releaseChunkBatchWorkspace(workspace);
+			throw error;
 		}
 
-		if (requests.length === 0) return;
-
-		void this.handleBatchChunkRequest(client, requests);
+		void this.handleBatchChunkRequest(client, workspace);
 	}
 	private async ensureEditsApplied(keys: readonly number[]): Promise<void> {
 		const keyCount = keys.length;
@@ -3271,8 +3673,18 @@ export class VoxelRoom extends Room {
 				claimed,
 				FLUSH_CONCURRENCY,
 				async ({ key, editMap }) => {
-					const [cx, cy, cz] = unpackChunkKeyFast(key);
-					await this.worldStorage.applyBlockEdits(cx, cy, cz, editMap.values());
+					/*
+					 * unpackChunkKeyFast returns a shared scratch tuple; read the
+					 * indices immediately so no destructuring array is allocated and
+					 * no later await can observe a clobbered value.
+					 */
+					const coords = unpackChunkKeyFast(key);
+					await this.worldStorage.applyBlockEdits(
+						coords[0],
+						coords[1],
+						coords[2],
+						editMap.values(),
+					);
 				},
 			);
 
@@ -3411,90 +3823,29 @@ export class VoxelRoom extends Room {
 
 	private async handleBatchChunkRequest(
 		client: Client,
-		requests: ChunkBatchRequest[],
+		workspace: ChunkBatchWorkspace,
 	): Promise<void> {
-		if (!this.isClientActive(client)) return;
-
-		const requestCount = requests.length;
-		if (requestCount === 0) return;
-
-		const workspace =
-			this.chunkBatchWorkspacePool.pop() ??
-			({
-				uniqueRequests: [],
-				coords: [],
-				keys: [],
-				missingCoords: [],
-				fullChunks: [],
-				unchangedChunks: [],
-				seen: new Set<number>(),
-				uniqueCount: 0,
-				missingCount: 0,
-				fullCount: 0,
-				unchangedCount: 0,
-			} satisfies ChunkBatchWorkspace);
-
 		const uniqueRequests = workspace.uniqueRequests;
 		const coords = workspace.coords;
 		const keys = workspace.keys;
 		const missingCoords = workspace.missingCoords;
 		const fullChunks = workspace.fullChunks;
 		const unchangedChunks = workspace.unchangedChunks;
-		const seen = workspace.seen;
 
-		let uniqueCount = 0;
+		/*
+		 * The message handler already decoded, validated and deduped the batch
+		 * into this workspace, so only the logical counts are left to track.
+		 */
+		const uniqueCount = workspace.uniqueCount;
+		const requestCount = uniqueCount;
+
 		let missingCount = 0;
 		let fullCount = 0;
 		let unchangedCount = 0;
 
-		seen.clear();
-
 		try {
-			/*
-			 * Deduplicate requests by packed coordinate. The first request wins,
-			 * preserving the existing cached-version behavior.
-			 */
-			for (let i = 0; i < requestCount; i++) {
-				const request = requests[i];
-				const key = packChunkKeyFast(request.cx, request.cy, request.cz);
-
-				if (seen.has(key)) continue;
-				seen.add(key);
-
-				/*
-				 * Copy the request into workspace-owned storage. The caller
-				 * releases its request array as soon as this handler settles, so
-				 * retaining the caller's objects across awaits would keep them
-				 * alive and could observe later mutations.
-				 */
-				let unique = uniqueRequests[uniqueCount];
-				if (unique === undefined) {
-					unique = { cx: 0, cy: 0, cz: 0, lod: 0, cachedVersion: 0 };
-					uniqueRequests[uniqueCount] = unique;
-				}
-
-				unique.cx = request.cx;
-				unique.cy = request.cy;
-				unique.cz = request.cz;
-				unique.lod = request.lod;
-				unique.cachedVersion = request.cachedVersion;
-
-				let coord = coords[uniqueCount];
-				if (coord === undefined) {
-					coord = { cx: 0, cy: 0, cz: 0 };
-					coords[uniqueCount] = coord;
-				}
-
-				coord.cx = request.cx;
-				coord.cy = request.cy;
-				coord.cz = request.cz;
-
-				keys[uniqueCount] = key;
-				uniqueCount++;
-			}
-
-			workspace.uniqueCount = uniqueCount;
 			if (uniqueCount === 0) return;
+			if (!this.isClientActive(client)) return;
 
 			/*
 			 * These two APIs consume complete arrays, so expose only the active
@@ -3587,109 +3938,27 @@ export class VoxelRoom extends Room {
 			if (missingCount === 0) return;
 
 			/*
-			 * Workers claim generation groups through a shared counter. This avoids
-			 * constructing `groups` and avoids one `slice()` allocation per group.
-			 *
-			 * generateChunksBatch may retain its coordinate array across an await,
-			 * so each worker owns one reusable group array. Coordinate objects are
-			 * copied into worker-local slots to prevent pooled workspace mutation
-			 * from affecting an in-flight generation request.
+			 * Workers claim generation groups through a shared counter on the
+			 * workspace, and each worker owns one pre-filled group array, so a
+			 * batch request allocates no per-worker closure, group array or
+			 * coordinate object.
 			 */
-			const groupSize = CHUNK_GEN_STREAM_GROUP;
-			const groupCount = Math.ceil(missingCount / groupSize);
+			const groupCount = Math.ceil(missingCount / CHUNK_GEN_STREAM_GROUP);
 			const workerCount = Math.min(
 				CHUNK_GEN_STREAM_GROUP_CONCURRENCY,
 				groupCount,
 			);
 
-			let nextGroup = 0;
+			workspace.workerCursor = 0;
 			const workers = new Array<Promise<void>>(workerCount);
 
 			for (let workerIndex = 0; workerIndex < workerCount; workerIndex++) {
-				workers[workerIndex] = (async (): Promise<void> => {
-					const group: MissingChunkCoord[] = new Array(groupSize);
-
-					for (let i = 0; i < groupSize; i++) {
-						group[i] = {
-							chunkX: 0,
-							chunkY: 0,
-							chunkZ: 0,
-						};
-					}
-
-					for (;;) {
-						const groupIndex = nextGroup++;
-						if (groupIndex >= groupCount) return;
-						if (!this.isClientActive(client)) return;
-
-						const start = groupIndex * groupSize;
-						const activeCount = Math.min(groupSize, missingCount - start);
-
-						for (let i = 0; i < activeCount; i++) {
-							const source = missingCoords[start + i];
-							const target = group[i];
-
-							target.chunkX = source.chunkX;
-							target.chunkY = source.chunkY;
-							target.chunkZ = source.chunkZ;
-						}
-
-						/*
-						 * The group is worker-local and never returns to a pool, so
-						 * truncating it is safe. Its length is restored below.
-						 */
-						group.length = activeCount;
-
-						try {
-							const generated = await this.chunkGen.generateChunksBatch(group);
-
-							if (!this.isClientActive(client)) return;
-
-							await this.sendChunkDataBatch(client, generated);
-						} catch (groupError) {
-							if (!this.isClientActive(client)) return;
-
-							console.warn(
-								`[VoxelRoom] Sub-batch generation failed; retrying ${activeCount} chunks individually`,
-								groupError,
-							);
-
-							await runWithConcurrency(
-								group,
-								4,
-								async (coord): Promise<void> => {
-									if (!this.isClientActive(client)) return;
-
-									try {
-										const data = await this.chunkGen.generateChunk(
-											coord.chunkX,
-											coord.chunkY,
-											coord.chunkZ,
-										);
-
-										if (!this.isClientActive(client)) return;
-
-										await this.sendChunkDataBatch(client, [data]);
-									} catch (singleError) {
-										if (!this.isClientActive(client)) return;
-
-										console.error(
-											`[VoxelRoom] Single chunk gen failed: ${coord.chunkX},${coord.chunkY},${coord.chunkZ}`,
-											singleError,
-										);
-									}
-								},
-							);
-						} finally {
-							/*
-							 * Restore capacity for the next claimed group, including
-							 * on the early-return paths. The coordinate objects remain
-							 * in the array and are reused by this worker.
-							 */
-							group.length = groupSize;
-						}
-					}
-				})();
+				workers[workerIndex] = this.runChunkGenWorker(
+					client,
+					workspace,
+					workerIndex,
+					groupCount,
+				);
 			}
 
 			await Promise.all(workers);
@@ -3701,35 +3970,157 @@ export class VoxelRoom extends Room {
 				error,
 			);
 		} finally {
-			/*
-			 * Release the stored chunk buffers. They hold dense block data and
-			 * light buffers, so they must not stay reachable from the pool.
-			 *
-			 * The reusable coordinate and classification objects are kept: the
-			 * arrays are never truncated, because shrinking .length deletes the
-			 * indexed objects instead of releasing them.
-			 */
-			for (let i = 0; i < fullCount; i++) {
-				fullChunks[i] = undefined as unknown as StoredChunkData;
+			this.releaseChunkBatchWorkspace(workspace, fullCount, uniqueCount);
+		}
+	}
+
+	/**
+	 * Take a batch workspace from the pool, building a fresh one (with its
+	 * generation groups pre-filled) when the pool is empty.
+	 */
+	private checkoutChunkBatchWorkspace(): ChunkBatchWorkspace {
+		return this.chunkBatchWorkspacePool.pop() ?? createChunkBatchWorkspace();
+	}
+
+	/**
+	 * Reset a workspace and hand it back to the pool (capped at 8).
+	 *
+	 * The stored chunk buffers are cleared first: they hold dense block data
+	 * and light buffers, so they must not stay reachable from the pool. The
+	 * reusable coordinate and classification objects are kept, because the
+	 * arrays are never truncated — shrinking .length deletes the indexed
+	 * objects instead of releasing them.
+	 */
+	private releaseChunkBatchWorkspace(
+		workspace: ChunkBatchWorkspace,
+		fullCount = 0,
+		uniqueCount = 0,
+	): void {
+		const fullChunks = workspace.fullChunks;
+
+		for (let i = 0; i < fullCount; i++) {
+			fullChunks[i] = undefined as unknown as StoredChunkData;
+		}
+		fullChunks.length = 0;
+
+		/*
+		 * Number arrays retain no object graph, so trimming them only
+		 * normalizes the logical length for the next invocation.
+		 */
+		workspace.keys.length = uniqueCount;
+
+		workspace.seen.clear();
+
+		workspace.uniqueCount = 0;
+		workspace.missingCount = 0;
+		workspace.fullCount = 0;
+		workspace.unchangedCount = 0;
+
+		if (this.chunkBatchWorkspacePool.length < 8) {
+			this.chunkBatchWorkspacePool.push(workspace);
+		}
+	}
+
+	/**
+	 * Claim generation groups from the shared workspace cursor until they run
+	 * out or the client goes away.
+	 *
+	 * `group` is worker-local for the lifetime of the request: it is refilled
+	 * from `missingCoords` on every claim and reused across claims, so no group
+	 * array or coordinate object is allocated per worker.
+	 */
+	private async runChunkGenWorker(
+		client: Client,
+		workspace: ChunkBatchWorkspace,
+		workerIndex: number,
+		groupCount: number,
+	): Promise<void> {
+		const group = workspace.workerGroups[workerIndex];
+		const missingCoords = workspace.missingCoords;
+		const missingCount = workspace.missingCount;
+		const groupSize = CHUNK_GEN_STREAM_GROUP;
+
+		for (;;) {
+			const groupIndex = workspace.workerCursor++;
+			if (groupIndex >= groupCount) return;
+			if (!this.isClientActive(client)) return;
+
+			const start = groupIndex * groupSize;
+			const activeCount = Math.min(groupSize, missingCount - start);
+
+			for (let i = 0; i < activeCount; i++) {
+				const source = missingCoords[start + i];
+
+				/*
+				 * Truncating the group below removes the slots above the active
+				 * count, so a slot may be missing after a short group. Re-create
+				 * it on demand rather than assuming it survived.
+				 */
+				let target = group[i];
+				if (target === undefined) {
+					target = { chunkX: 0, chunkY: 0, chunkZ: 0 };
+					group[i] = target;
+				}
+
+				target.chunkX = source.chunkX;
+				target.chunkY = source.chunkY;
+				target.chunkZ = source.chunkZ;
 			}
-			fullChunks.length = 0;
 
 			/*
-			 * Number arrays retain no object graph, so trimming them only
-			 * normalizes the logical length for the next invocation.
+			 * generateChunksBatch consumes a complete array, so expose only the
+			 * active prefix. Capacity is restored below so the next claim sees a
+			 * full-length group again.
 			 */
-			keys.length = uniqueCount;
+			group.length = activeCount;
 
-			seen.clear();
+			try {
+				const generated = await this.chunkGen.generateChunksBatch(group);
 
-			workspace.uniqueCount = 0;
-			workspace.missingCount = 0;
-			workspace.fullCount = 0;
-			workspace.unchangedCount = 0;
+				if (!this.isClientActive(client)) return;
 
-			if (this.chunkBatchWorkspacePool.length < 8) {
-				this.chunkBatchWorkspacePool[this.chunkBatchWorkspacePool.length] =
-					workspace;
+				await this.sendChunkDataBatch(client, generated);
+			} catch (groupError) {
+				if (!this.isClientActive(client)) return;
+
+				console.warn(
+					`[VoxelRoom] Sub-batch generation failed; retrying ${activeCount} chunks individually`,
+					groupError,
+				);
+
+				await runWithConcurrency(
+					group,
+					4,
+					async (coord): Promise<void> => {
+						if (!this.isClientActive(client)) return;
+
+						try {
+							const data = await this.chunkGen.generateChunk(
+								coord.chunkX,
+								coord.chunkY,
+								coord.chunkZ,
+							);
+
+							if (!this.isClientActive(client)) return;
+
+							await this.sendChunkDataBatch(client, [data]);
+						} catch (singleError) {
+							if (!this.isClientActive(client)) return;
+
+							console.error(
+								`[VoxelRoom] Single chunk gen failed: ${coord.chunkX},${coord.chunkY},${coord.chunkZ}`,
+								singleError,
+							);
+						}
+					},
+				);
+			} finally {
+				/*
+				 * Restore capacity for the next claimed group, including on the
+				 * early-return paths. The coordinate objects remain in the array
+				 * (or are re-created on the next claim) and are reused.
+				 */
+				group.length = groupSize;
 			}
 		}
 	}
@@ -3995,13 +4386,7 @@ export class VoxelRoom extends Room {
 	}
 
 	private sendToSession(sessionId: string, bytes: Uint8Array): void {
-		const clients = this.clients;
-		for (let i = 0; i < clients.length; i++) {
-			if (clients[i].sessionId === sessionId) {
-				clients[i].sendBytes("binary", bytes);
-				return;
-			}
-		}
+		this.clientBySession.get(sessionId)?.sendBytes("binary", bytes);
 	}
 
 	private addContainerViewer(key: string, sessionId: string): void {
