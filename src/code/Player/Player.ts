@@ -35,7 +35,7 @@ import { HeldItemView } from "./Inventory/HeldItemView";
 import { setOnBlockPlaced } from "./Inventory/Item";
 import { PlayerInventory } from "./Inventory/PlayerInventory";
 import { PlayerBodyControlState } from "./PlayerBody";
-import type { PlayerCamera } from "./PlayerCamera";
+import type { PlayerCamera } from "./Camera/PlayerCamera";
 import { PlayerFlashLight } from "./Model/PlayerFlashLight";
 import { PlayerInputController } from "./PlayerInputController";
 import { PlayerLoopController } from "./Loop/PlayerLoopController";

@@ -31,7 +31,7 @@ import { initializeBlockBreakingVisuals } from "./Player/Hud/BlockHighlight/Bloc
 import { DroppedItem } from "./Player/Inventory/DroppedItem";
 import { applyHeldItemBobSettings } from "./Player/Inventory/HeldItemBob";
 import { Player } from "./Player/Player";
-import { PlayerCamera } from "./Player/PlayerCamera";
+import { PlayerCamera } from "./Player/Camera/PlayerCamera";
 import { PlayerStatePersistence } from "./Player/State/PlayerStatePersistence";
 import { applyGameSettingsToEngine, loadGameSettings } from "./UI/GameSettings";
 import { installLightDebugTool } from "./World/Chunk/LightDebugTool";

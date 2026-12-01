@@ -1,5 +1,5 @@
-ï»¿/**
- * NetworkManager â€” high-level multiplayer coordinator.
+/**
+ * NetworkManager — high-level multiplayer coordinator.
  *
  * Integrates with the existing game:
  * - Sends local player position at fixed rate
@@ -39,7 +39,7 @@ import {
 	runLocateCommand,
 } from "@/code/Player/Commands/LocateCommand";
 import type { Player } from "@/code/Player/Player";
-import type { CameraFrameState } from "@/code/Player/PlayerCamera";
+import type { CameraFrameState } from "@/code/Player/Camera/PlayerCamera";
 import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
@@ -102,7 +102,7 @@ function audioIntensity(distanceSq: number): number {
  * it contains.
  *
  * A break burst is ~198 particles, so this caps a batch at roughly 5k particles
- * against an 8192-slot pool â€” the rest of the pool stays available for ambient
+ * against an 8192-slot pool — the rest of the pool stays available for ambient
  * effects. Bursts are spread across the batch rather than taken from its
  * prefix, so the visual still covers the whole edited region.
  */
@@ -239,7 +239,7 @@ export class NetworkManager {
 	private serverSeed: string | null = null;
 	private disposed = false;
 	private _canvas: HTMLCanvasElement | null = null;
-	// Canvas size cache â€” reading clientWidth/clientHeight forces layout, so
+	// Canvas size cache — reading clientWidth/clientHeight forces layout, so
 	// they are sampled once per resize instead of on every frame.
 	private _canvasWidth = 0;
 	private _canvasHeight = 0;
@@ -330,7 +330,7 @@ export class NetworkManager {
 				 * Positions themselves are applied by the renderer, from its own
 				 * timestamped sample buffer. This notification exists only to tell
 				 * it that NEW samples arrived, which is when it must push them
-				 * into that buffer â€” without it the buffer stays empty and every
+				 * into that buffer — without it the buffer stays empty and every
 				 * remote player renders at its last-known coordinates.
 				 */
 				this.renderer.notifyPlayerStatesChanged();
@@ -370,7 +370,7 @@ export class NetworkManager {
 			},
 			onWorldTime: (timeOfDay, rainIntensity, forceRain) => {
 				Map1.environment?.syncWithServer(timeOfDay);
-				// The server owns the weather in multiplayer â€” this hands
+				// The server owns the weather in multiplayer — this hands
 				// the rain over from the local cycle to the server value.
 				Map1.setServerRain(rainIntensity, forceRain);
 			},
@@ -459,7 +459,7 @@ export class NetworkManager {
 		 * It used to: `updateRemotePlayerInterpolation(dt)` chased each player
 		 * toward its latest packet target with a coefficient derived from the
 		 * RENDER frame delta. That made transport state advance at the render
-		 * rate â€” a dropped frame moved remote players further â€” and it gave the
+		 * rate — a dropped frame moved remote players further — and it gave the
 		 * renderer nothing but an already-chased value to draw.
 		 *
 		 * The renderer now owns a timestamped two-sample buffer per player and
@@ -880,7 +880,7 @@ export class NetworkManager {
 
 		const tier = explosionVisualTier(distanceSq);
 
-		// Out of visual range but still audible â€” a distant explosion that is
+		// Out of visual range but still audible — a distant explosion that is
 		// completely silent reads as a bug rather than as distance.
 		if (tier === ExplosionVisualTier.Offscreen) {
 			playExplosionSound(audioIntensity(distanceSq));
@@ -889,7 +889,7 @@ export class NetworkManager {
 
 		// Light is sampled at the blast, but the crater's block edits may have
 		// already landed and removed the blocks that carried it. Message order
-		// is not guaranteed, so this deliberately does not depend on it â€” an
+		// is not guaranteed, so this deliberately does not depend on it — an
 		// explosion is emissive anyway, so a dark sample only dims the tint.
 		const packedLight = getLightByWorldCoords(px, py, pz);
 
@@ -944,7 +944,7 @@ export class NetworkManager {
 
 		if (action !== BlockActionType.Break) return;
 
-		// The local chunk still holds the PRE-break block here â€” trust it over
+		// The local chunk still holds the PRE-break block here — trust it over
 		// the wire id for visuals. Relayed Break edits have been observed to
 		// carry the post-edit state (air = 0), which made every remote break
 		// emit particles for frame 0 (cobblestone) instead of the real block.
@@ -992,7 +992,7 @@ export class NetworkManager {
 			reasonText = "invalid edit";
 		}
 
-		this.hud.addSystemMessage(`Block edit rejected (${reasonText}) â€” reverted`);
+		this.hud.addSystemMessage(`Block edit rejected (${reasonText}) — reverted`);
 	}
 
 	private sampleBreakLight(x: number, y: number, z: number): number {

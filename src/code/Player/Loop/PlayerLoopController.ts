@@ -88,7 +88,7 @@ import {
 } from "../Hud/BlockHighlight/BlockRaycaster";
 import { PlayerHud } from "../Hud/PlayerHud";
 import { updateHeldItemView } from "../Inventory/HeldItemView";
-import type { CameraFrameState, PlayerCamera } from "../PlayerCamera";
+import type { CameraFrameState, PlayerCamera } from "../Camera/PlayerCamera";
 import { Gamemodes, type PlayerStats } from "../State/PlayerStats";
 
 // Shared scratch is safe because debug-HUD formatting is synchronous and

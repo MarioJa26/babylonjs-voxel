@@ -1,7 +1,7 @@
 import { type Mesh, type SceneContext, type Vec3, vec3 } from "@babylonjs/lite";
 import type { Mount } from "../Entities/Mount";
 import { setVec3 } from "../Lib/Math";
-import type { PlayerCamera } from "./PlayerCamera";
+import type { PlayerCamera } from "./Camera/PlayerCamera";
 import type { SimpleCharacterController } from "./SimpleCharacterController";
 
 export class PlayerBodyControlState {

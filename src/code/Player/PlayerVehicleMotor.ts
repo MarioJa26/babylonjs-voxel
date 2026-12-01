@@ -46,7 +46,7 @@ import {
 import { getSpawnPosition, isSpawnPrepared } from "../World/SpawnPoint";
 import { BlockType, isCollidableBlock } from "../World/Texture/BlockType";
 import type { IPlayerBody, PlayerBodyControlState } from "./PlayerBody";
-import type { PlayerCamera } from "./PlayerCamera";
+import type { PlayerCamera } from "./Camera/PlayerCamera";
 import {
 	applyRigSkin,
 	createPlayerRigMesh,
