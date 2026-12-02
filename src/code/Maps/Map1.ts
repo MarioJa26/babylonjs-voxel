@@ -11,8 +11,8 @@ import {
 	WeatherPhase,
 } from "../Lib/WeatherCycle";
 import type { RemoteMobManager } from "../Network/Remote/RemoteMobManager";
-import type { Player } from "../Player/Player";
 import { PlayerLoadingGate } from "../Player/Loop/PlayerLoadingGate";
+import type { Player } from "../Player/Player";
 import {
 	disposeSharedResources,
 	initAtlas,

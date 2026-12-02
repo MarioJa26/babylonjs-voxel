@@ -1,8 +1,8 @@
 import type { IControls } from "@/code/Interface/IControls";
 import { isUiOpen } from "@/code/Lib/GameRuntimeState";
+import type { PlayerCamera } from "../Camera/PlayerCamera";
 import type { InventoryControls } from "./Controls/InventoryControls";
 import type { WalkingControls } from "./Controls/WalkingControls";
-import type { PlayerCamera } from "../Camera/PlayerCamera";
 
 type KeyEventHandler = (key: string, isKeyDown: boolean) => void;
 

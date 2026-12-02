@@ -17,8 +17,8 @@ import {
 	type PathWaypoint,
 } from "@/code/World/Pathfinding/Pathfinding";
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
-import { FALL_DAMAGE_PER_BLOCK, FALL_DAMAGE_THRESHOLD } from "./MobConfig";
 import { BaseMob, MobTickSet } from "./BaseMob";
+import { FALL_DAMAGE_PER_BLOCK, FALL_DAMAGE_THRESHOLD } from "./MobConfig";
 
 const GRAVITY = -18;
 const PANIC_SPEED = 5.0;

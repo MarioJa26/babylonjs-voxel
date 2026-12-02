@@ -9,19 +9,17 @@ import {
 	type Vec3,
 	vec3,
 } from "@babylonjs/lite";
+import type { IUsable } from "@/code/Interface/IUsable";
 import { Quaternion, setVec3, vec3Zero } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
+import { CustomBoatControls } from "@/code/Player/Input/Controls/CustomBoatControls";
+import type { Player } from "@/code/Player/Player";
 import {
 	BoatChunk,
 	type BoatChunkBlock,
 	type BoatChunkBounds,
 } from "@/code/World/Boat/BoatChunk";
 import { Chunk } from "@/code/World/Chunk/Chunk";
-import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
-import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
-import type { IUsable } from "@/code/Interface/IUsable";
-import { CustomBoatControls } from "@/code/Player/Input/Controls/CustomBoatControls";
-import type { Player } from "@/code/Player/Player";
 import {
 	type DynamicBlockQueryOptions,
 	type DynamicBlockSample,
@@ -32,7 +30,9 @@ import {
 	unregisterChunkBoundEntity,
 	unregisterDynamicBlockProvider,
 } from "@/code/World/Chunk/ChunkEntityAPI";
+import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
 import { VoxelObbCollider } from "@/code/World/Collision/VoxelObbCollider";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
 import { MetadataContainer } from "../MetadataContainer";
 import { Mount } from "../Mount/Mount";

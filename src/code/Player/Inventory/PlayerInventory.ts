@@ -1,7 +1,7 @@
 import type { SceneContext } from "@babylonjs/lite";
 import { Observable } from "@/code/Lib/Math";
-import { InventoryControls } from "../Input/Controls/InventoryControls";
 import { generateShapeVariants } from "../Crafting/ShapeVariantGenerator";
+import { InventoryControls } from "../Input/Controls/InventoryControls";
 import type { Player } from "../Player";
 import { dropWorldItem } from "./dropWorldItem";
 import { Item } from "./Item";

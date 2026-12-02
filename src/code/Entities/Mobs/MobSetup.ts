@@ -1,7 +1,5 @@
 import type { SceneContext, Vec3 } from "@babylonjs/lite";
 import { Map1 } from "../../Maps/Map1";
-import { MOB_SPAWN_CONFIGS, MobTypeId } from "./MobConfig";
-import { SpawnCoordinator } from "./SpawnCoordinator";
 import { Bird } from "./Bird";
 import { Chicken } from "./Chicken";
 import { Cow } from "./Cow";
@@ -10,9 +8,11 @@ import { Kraken } from "./Kraken";
 import { MayaGuardian } from "./MayaGuardian";
 import type { Mob } from "./Mob";
 import { MobRegistry, type MobSpawnConfig } from "./Mob";
+import { MOB_SPAWN_CONFIGS, MobTypeId } from "./MobConfig";
 import { Sheep } from "./Sheep";
 import { Skeleton } from "./Skeleton";
 import { Songbird } from "./Songbird";
+import { SpawnCoordinator } from "./SpawnCoordinator";
 import { Squid } from "./Squid";
 import { Zombie } from "./Zombie";
 

@@ -1,8 +1,8 @@
 import { Map1 } from "@/code/Maps/Map1";
+import { PlayerHud } from "@/code/Player/Hud/PlayerHud";
 import { VoxelAabbCollider } from "@/code/World/Collision/VoxelAabbCollider";
 import { VoxelObbCollider } from "@/code/World/Collision/VoxelObbCollider";
 import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
-import { PlayerHud } from "@/code/Player/Hud/PlayerHud";
 
 const handlers: Record<string, () => void> = {
 	f1: () => {

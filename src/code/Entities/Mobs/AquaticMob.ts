@@ -13,8 +13,8 @@ import {
 import { getChunkFast } from "@/code/World/Chunk/Runtime/ChunkRegistry";
 import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
-import { FALL_DAMAGE_PER_BLOCK, FALL_DAMAGE_THRESHOLD } from "./MobConfig";
 import { BaseMob, MobTickSet } from "./BaseMob";
+import { FALL_DAMAGE_PER_BLOCK, FALL_DAMAGE_THRESHOLD } from "./MobConfig";
 
 const GRAVITY = -18;
 const STEP_SIZE = 0.2;

@@ -1,7 +1,7 @@
 import { addVec3ToRef, type Mesh, type Quat, type Vec3 } from "@babylonjs/lite";
-import { Quaternion, vec3Zero } from "@/code/Lib/Math";
 import type { IControls } from "@/code/Interface/IControls";
 import type { IMountable } from "@/code/Interface/IMountable";
+import { Quaternion, vec3Zero } from "@/code/Lib/Math";
 import type { IPlayerBody } from "@/code/Player/Body/PlayerBody";
 import type MountOptions from "./MountOptions";
 

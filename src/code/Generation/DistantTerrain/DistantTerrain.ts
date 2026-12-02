@@ -22,13 +22,12 @@ import { getEyeLiquid } from "@/code/Maps/UnderWaterEffect";
 import { WorldEnvironment } from "@/code/Maps/WorldEnvironment";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import { ChunkWorkerPool } from "@/code/World/Chunk/ChunkWorkerPool";
-import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
-
 import {
 	type LiquidDefinition,
 	WATER_LIQUID,
 } from "@/code/World/Liquid/LiquidRegistry";
 import { setMeshBaseVisible } from "@/code/World/MeshVisibility";
+import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import {
 	createDistantTerrainMaterial,

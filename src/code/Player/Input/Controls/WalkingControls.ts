@@ -3,14 +3,10 @@ import type { Mob } from "@/code/Entities/Mobs/Mob";
 import { segmentMobHit } from "@/code/Entities/Mobs/MobHitTest";
 import { getMeleeDamage, getMeleeRange } from "@/code/Entities/WeaponStats";
 import type { IControls } from "@/code/Interface/IControls";
+import { isUiOpen, UiFocus } from "@/code/Lib/GameRuntimeState";
 import { Map1 } from "@/code/Maps/Map1";
 import { playMobDamage } from "@/code/Maps/PlayParticles";
-import { Chunk } from "@/code/World/Chunk/Chunk";
-import {
-	dumpStreamingDiagnostics,
-	validateChunksAround,
-} from "@/code/World/Chunk/ChunkLoadingSystem";
-import { isUiOpen, UiFocus } from "@/code/Lib/GameRuntimeState";
+import type { PlayerVehicleMotor } from "@/code/Player/Body/PlayerVehicleMotor";
 import type { BlockRaycastHit } from "@/code/Player/Hud/BlockHighlight/BlockRaycaster";
 import { pickTarget } from "@/code/Player/Hud/BlockHighlight/BlockRaycaster";
 import { BlockBreakingHandler } from "@/code/Player/Hud/BlockHighlight/BreakingBlockHandler";
@@ -26,7 +22,11 @@ import {
 } from "@/code/Player/Inventory/ItemUseActions";
 import type { Player } from "@/code/Player/Player";
 import { Gamemodes } from "@/code/Player/State/PlayerStats";
-import type { PlayerVehicleMotor } from "@/code/Player/Body/PlayerVehicleMotor";
+import { Chunk } from "@/code/World/Chunk/Chunk";
+import {
+	dumpStreamingDiagnostics,
+	validateChunksAround,
+} from "@/code/World/Chunk/ChunkLoadingSystem";
 import { handleDebugKey } from "./DebugControlHelper";
 
 type MeleeRay = {

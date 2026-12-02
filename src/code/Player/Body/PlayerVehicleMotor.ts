@@ -11,8 +11,23 @@ import {
 	type Vec3,
 	vec3,
 } from "@babylonjs/lite";
+import { playFootstep, playLand } from "@/code/Audio/SurfaceAudio";
+import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
+import {
+	FALL_DAMAGE_PER_BLOCK,
+	FALL_DAMAGE_THRESHOLD,
+} from "@/code/Entities/Mobs/MobConfig";
+import type { Mount } from "@/code/Entities/Mount/Mount";
 import { copyVec3, lengthSqVec3, Quaternion, setVec3 } from "@/code/Lib/Math";
-import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
+import { playLandingDust } from "@/code/Maps/PlayParticles";
+import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
+import {
+	getBlockAndStateByWorldCoordsInto,
+	getBlockByWorldCoords,
+	getLightByWorldCoords,
+	type ResolvedBlock,
+	resolveBlockAtWorldCoordsInto,
+} from "@/code/World/Chunk/ChunkLoadingSystem";
 import {
 	_voxelResolveScratch,
 	Axis,
@@ -21,21 +36,6 @@ import {
 	VoxelAabbCollider,
 	voxelStepUp,
 } from "@/code/World/Collision/VoxelAabbCollider";
-import { playFootstep, playLand } from "@/code/Audio/SurfaceAudio";
-import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
-import {
-	FALL_DAMAGE_PER_BLOCK,
-	FALL_DAMAGE_THRESHOLD,
-} from "@/code/Entities/Mobs/MobConfig";
-import type { Mount } from "@/code/Entities/Mount/Mount";
-import { playLandingDust } from "@/code/Maps/PlayParticles";
-import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
-import {
-	getBlockAndStateByWorldCoordsInto,
-	getBlockByWorldCoords,
-	type ResolvedBlock,
-	resolveBlockAtWorldCoordsInto,
-} from "@/code/World/Chunk/ChunkLoadingSystem";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
 import { getShapeForBlockId } from "@/code/World/Shape/BlockShapes";
 import {
@@ -45,7 +45,6 @@ import {
 } from "@/code/World/Shape/FenceConnect";
 import { getSpawnPosition, isSpawnPrepared } from "@/code/World/SpawnPoint";
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
-import type { IPlayerBody, PlayerBodyControlState } from "./PlayerBody";
 import type { PlayerCamera } from "../Camera/PlayerCamera";
 import {
 	applyRigSkin,
@@ -60,6 +59,7 @@ import {
 	WALK_STRIDE_FACTOR,
 } from "../Model/PlayerModel";
 import { Gamemodes, type PlayerStats } from "../State/PlayerStats";
+import type { IPlayerBody, PlayerBodyControlState } from "./PlayerBody";
 import { SimpleCharacterController } from "./SimpleCharacterController";
 
 type PlayerVehicleMotorOptions = {

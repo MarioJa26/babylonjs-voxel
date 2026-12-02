@@ -37,7 +37,10 @@ import {
 	VoxelAabbCollider,
 } from "@/code/World/Collision/VoxelAabbCollider";
 import { explode } from "@/code/World/Explosion/Explosion";
-import { TNT_BLAST_RADIUS, tntBlastRadius } from "@/code/World/Explosion/ExplosionSim";
+import {
+	TNT_BLAST_RADIUS,
+	tntBlastRadius,
+} from "@/code/World/Explosion/ExplosionSim";
 import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import { onGpuWorkDone } from "@/code/World/Shader/liteGpuBuffer.js";
 import { getShapeForBlockId } from "@/code/World/Shape/BlockShapes";

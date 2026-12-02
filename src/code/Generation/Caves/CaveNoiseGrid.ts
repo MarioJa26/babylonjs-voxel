@@ -1,10 +1,10 @@
-import { cellCannotCarve } from "./CaveCarver";
 import type { NoiseInstance } from "../NoiseAndParameters/FastNoise/FastNoiseFactory";
 import type { GenerationParamsType } from "../NoiseAndParameters/GenerationParams";
 import {
 	type NoiseCellParams,
 	NoiseSampler,
 } from "../NoiseAndParameters/NoiseSampler";
+import { cellCannotCarve } from "./CaveCarver";
 
 /**
  * Pre-samples 3 cave noise functions at a coarse grid (default sampleRate=4)

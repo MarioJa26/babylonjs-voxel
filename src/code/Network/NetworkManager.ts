@@ -34,12 +34,12 @@ import {
 	playPlaceScaled,
 	playScaled,
 } from "@/code/Maps/PlayParticles";
+import type { CameraFrameState } from "@/code/Player/Camera/PlayerCamera";
 import {
 	currentWorldSeed,
 	runLocateCommand,
 } from "@/code/Player/Commands/LocateCommand";
 import type { Player } from "@/code/Player/Player";
-import type { CameraFrameState } from "@/code/Player/Camera/PlayerCamera";
 import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {

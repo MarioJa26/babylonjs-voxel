@@ -8,9 +8,9 @@ import {
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
-import { isNightTimeFraction } from "./MobConfig";
 import { Bird } from "./Bird";
 import type { Mob, MobRegistry, MobSpawnConfig } from "./Mob";
+import { isNightTimeFraction } from "./MobConfig";
 
 const SPAWN_MIN_RADIUS = 24;
 const SPAWN_MAX_RADIUS = 96;

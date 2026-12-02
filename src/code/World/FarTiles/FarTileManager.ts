@@ -23,11 +23,11 @@ import {
 } from "@babylonjs/lite";
 import MapFog from "@/code/Maps/MapFog";
 import { getEyeLiquid } from "@/code/Maps/UnderWaterEffect";
-import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import {
 	type LiquidDefinition,
 	WATER_LIQUID,
 } from "@/code/World/Liquid/LiquidRegistry";
+import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import { frameProfiler } from "../../Lib/FrameProfiler";
 import { ChunkWorkerPool } from "../Chunk/ChunkWorkerPool";
 import type { FarTileGeneratedMessage } from "../Chunk/DataStructures/WorkerMessageType";

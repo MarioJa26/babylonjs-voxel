@@ -8,9 +8,9 @@ import type {
 import { addToScene, setMeshVisible } from "@babylonjs/lite";
 import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
 import { interactWithGlyph } from "@/code/Entities/Maya/MayaTempleGlyphs";
+import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";
 import { type IMountableUser, Mount } from "@/code/Entities/Mount/Mount";
 import { igniteTnt } from "@/code/Entities/PrimedTnt";
-import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";
 import { Map1 } from "@/code/Maps/Map1";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import { tryCreateBoatFromMarker } from "@/code/World/Boat/BoatCreatorSystem";
@@ -19,7 +19,9 @@ import { tntBlastRadius } from "@/code/World/Explosion/ExplosionSim";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { IControls } from "../Interface/IControls";
 import { getIsPaused, isUiOpen, setIsPaused } from "../Lib/GameRuntimeState";
-import { WalkingControls } from "./Input/Controls/WalkingControls";
+import { PlayerBodyControlState } from "./Body/PlayerBody";
+import { PlayerVehicleMotor } from "./Body/PlayerVehicleMotor";
+import type { PlayerCamera } from "./Camera/PlayerCamera";
 import {
 	pickDroppedItem,
 	pickTarget,
@@ -30,15 +32,14 @@ import {
 } from "./Hud/BlockHighlight/BreakingBlockHandler";
 import { PauseMenu } from "./Hud/PauseMenu";
 import { PlayerHud } from "./Hud/PlayerHud";
+import { WalkingControls } from "./Input/Controls/WalkingControls";
+import { PlayerInputController } from "./Input/PlayerInputController";
 import { DroppedItem } from "./Inventory/DroppedItem";
 import { HeldItemView } from "./Inventory/HeldItemView";
 import { setOnBlockPlaced } from "./Inventory/Item";
 import { PlayerInventory } from "./Inventory/PlayerInventory";
-import { PlayerBodyControlState } from "./Body/PlayerBody";
-import type { PlayerCamera } from "./Camera/PlayerCamera";
-import { PlayerFlashLight } from "./Model/PlayerFlashLight";
-import { PlayerInputController } from "./Input/PlayerInputController";
 import { PlayerLoopController } from "./Loop/PlayerLoopController";
+import { PlayerFlashLight } from "./Model/PlayerFlashLight";
 import {
 	applyRigSkin,
 	createPlayerRigMesh,
@@ -54,7 +55,6 @@ import {
 	WALK_STRIDE_FACTOR,
 } from "./Model/PlayerModel";
 import { PlayerStats } from "./State/PlayerStats";
-import { PlayerVehicleMotor } from "./Body/PlayerVehicleMotor";
 
 const BODY_LIGHT_REFRESH_INTERVAL_MS = 250;
 const BODY_WALK_SMOOTHING_RATE = 10;

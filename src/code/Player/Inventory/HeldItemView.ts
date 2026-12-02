@@ -29,7 +29,6 @@ import {
 	getDiffuseArray,
 	getNormalArray,
 } from "@/code/World/Texture/TextureAtlasFactory";
-import type { Player } from "../Player";
 import {
 	PLAYER_LIGHT_SAMPLE_Y_OFFSET,
 	PUNCH_DURATION_S,
@@ -37,6 +36,7 @@ import {
 	setRigHeldItemTransform,
 	WALK_STRIDE_FACTOR,
 } from "../Model/PlayerModel";
+import type { Player } from "../Player";
 import {
 	getBillboardQuadGeometry,
 	getIconTexture,
