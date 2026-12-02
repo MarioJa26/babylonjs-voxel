@@ -26,7 +26,7 @@ import {
 	type LiquidDefinition,
 	WATER_LIQUID,
 } from "@/code/World/Liquid/LiquidRegistry";
-import { setMeshBaseVisible } from "@/code/World/MeshVisibility";
+import { setMeshBaseVisible } from "@/code/World/Occlusion/MeshVisibility";
 import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import {

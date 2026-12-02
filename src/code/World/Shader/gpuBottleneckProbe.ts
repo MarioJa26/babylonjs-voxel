@@ -40,7 +40,7 @@ import {
 } from "@babylonjs/lite";
 import { getAllGroups } from "../Chunk/Meshing/MergedMeshManager";
 import { FarTileManager } from "../FarTiles/FarTileManager";
-import { isMeshCulled } from "../MeshVisibility";
+import { isMeshCulled } from "../Occlusion/MeshVisibility";
 
 let probeEnabled = false;
 let bisectRunning = false;

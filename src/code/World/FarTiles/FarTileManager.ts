@@ -31,7 +31,7 @@ import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import { frameProfiler } from "../../Lib/FrameProfiler";
 import { ChunkWorkerPool } from "../Chunk/ChunkWorkerPool";
 import type { FarTileGeneratedMessage } from "../Chunk/DataStructures/WorkerMessageType";
-import { setMeshBaseVisible } from "../MeshVisibility";
+import { setMeshBaseVisible } from "../Occlusion/MeshVisibility";
 import {
 	bindFarTileBuffers,
 	createFarTileTerrainMaterial,

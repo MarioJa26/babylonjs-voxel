@@ -28,12 +28,12 @@ import {
 } from "../Chunk/Meshing/MergedMeshManager";
 import { pendingConnectivity } from "../Chunk/Runtime/ChunkConnectivityQueue";
 import { getChunkFast } from "../Chunk/Runtime/ChunkRegistry";
-import { setMeshCulled } from "../MeshVisibility";
 import {
 	FrustumHint,
 	getOctreeGroupCount,
 	traverseGroupOctree,
 } from "./GroupOctree";
+import { setMeshCulled } from "./MeshVisibility";
 
 export interface OcclusionStats {
 	total: number;

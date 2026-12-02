@@ -51,7 +51,7 @@ import {
 	ChunkPipelineStage,
 	noteChunkStage,
 } from "@/code/World/Chunk/Loading/ChunkPipeline";
-import { setMeshBaseVisible } from "../../MeshVisibility.js";
+import { setMeshBaseVisible } from "../../Occlusion/MeshVisibility.js";
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import type { MergedFaceRange } from "./MergedMeshManager.js";
 

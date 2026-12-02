@@ -16,7 +16,7 @@ import {
 	WATER_LIQUID,
 } from "@/code/World/Liquid/LiquidRegistry";
 
-import { carryMeshCulled } from "../../MeshVisibility";
+import { carryMeshCulled } from "../../Occlusion/MeshVisibility";
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import {
 	createLod2CutoutMaterial,
