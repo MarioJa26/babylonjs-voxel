@@ -1,5 +1,5 @@
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
 
 export const DIR_X = [1, 0, -1, 0] as const;
 export const DIR_Z = [0, 1, 0, -1] as const;

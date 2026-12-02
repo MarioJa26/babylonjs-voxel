@@ -1,5 +1,5 @@
 import { CHUNK_SIZE, worldToChunkCoord } from "@/code/Lib/VoxelMath";
-import { getFinalTerrainHeight } from "../Generation/TerrainHeightMap";
+import { getFinalTerrainHeight } from "../Generation/Surface/TerrainHeightMap";
 import {
 	getBlockByWorldCoords,
 	getLightByWorldCoords,

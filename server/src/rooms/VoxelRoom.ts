@@ -23,7 +23,7 @@
  */
 import { type Client, ClientState, CloseCode, Room } from "colyseus";
 import { isNightTimeFraction, MOB_STATS } from "@/code/Entities/Mobs/MobConfig";
-import { setTerrainSeed } from "@/code/Generation/TerrainHeightMap.ts";
+import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap.ts";
 import { computeSeedAsInt } from "@/code/Generation/WorldSeed.ts";
 import { DEBUG_ENABLED, debugLog } from "@/code/Lib/debugLog";
 import { CHUNK_SHIFT, CHUNK_SIZE } from "@/code/Lib/VoxelMath.ts";

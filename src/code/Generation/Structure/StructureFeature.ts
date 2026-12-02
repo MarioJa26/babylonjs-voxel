@@ -1,6 +1,6 @@
 import type { Biome } from "../Biome/BiomeTypes";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
-import { getFinalTerrainHeight } from "../TerrainHeightMap";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
+import { getFinalTerrainHeight } from "../Surface/TerrainHeightMap";
 import type { ColumnPrepassResolver, IWorldFeature } from "./IWorldFeature";
 import {
 	aabbOverlaps,

@@ -1,5 +1,5 @@
 import type { Biome } from "../Biome/BiomeTypes";
-import type { ColumnPrepassQuery, PlaceBlockFn } from "../SurfaceGenerator";
+import type { ColumnPrepassQuery, PlaceBlockFn } from "../Surface/SurfaceGenerator";
 
 /**
  * Optional absolute vertical bounds for an IWorldFeature, expressed in world

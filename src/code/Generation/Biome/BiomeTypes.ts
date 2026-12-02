@@ -1,4 +1,4 @@
-import type { PlaceBlockFn } from "../SurfaceGenerator";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
 
 export type TreeDefinition = {
 	woodId: number;

@@ -4,7 +4,7 @@ import type {
 	IWorldFeature,
 	StructureEmitContext,
 } from "../Structure/IWorldFeature";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
+import type { PlaceBlockFn } from "./SurfaceGenerator";
 
 const STRUCTURE_SEARCH_RADIUS = 2;
 

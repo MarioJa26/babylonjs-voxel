@@ -3,14 +3,14 @@
 	update as updateDistantTerrain,
 } from "@/code/Generation/DistantTerrain/DistantTerrain";
 import { structureColumnTopY } from "@/code/Generation/Structure/StructureColumnTops";
-import { SURFACE_DENSITY_INFLUENCE_RANGE } from "@/code/Generation/SurfaceGenerator";
+import { SURFACE_DENSITY_INFLUENCE_RANGE } from "@/code/Generation/Surface/SurfaceGenerator";
 import {
 	columnMinHeight,
 	effectiveColumnTopChunkY,
 	getFinalTerrainHeight,
 	getTerrainSeedAsInt,
 	isOceanFloorBandChunk,
-} from "@/code/Generation/TerrainHeightMap";
+} from "@/code/Generation/Surface/TerrainHeightMap";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "@/code/Lib/FrameWorkBudget";
 import { isInCave } from "@/code/Lib/GameRuntimeState";
 import { recordUpdateChunksMs } from "@/code/Lib/StreamingMetrics";

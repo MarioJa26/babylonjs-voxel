@@ -1,6 +1,6 @@
 import type { SceneContext } from "@babylonjs/lite";
 import { onBeforeRender } from "@babylonjs/lite";
-import { getFinalTerrainHeight } from "../../Generation/TerrainHeightMap";
+import { getFinalTerrainHeight } from "../../Generation/Surface/TerrainHeightMap";
 import { worldToChunkCoord } from "../../Lib/VoxelMath";
 import { updateChunksAround } from "../../World/Chunk/ChunkLoadingSystem";
 import { areChunksLoadedAround } from "../../World/Chunk/Loading/ChunkReadiness";

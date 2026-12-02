@@ -1,6 +1,6 @@
 import { BlockType } from "../../World/Texture/BlockType";
 import type { Biome } from "../Biome/BiomeTypes";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
 import type { IWorldFeature } from "./IWorldFeature";
 import {
 	MINESHAFT_CELL_HEIGHT,

@@ -7,7 +7,7 @@
  */
 
 import { parentPort } from "node:worker_threads";
-import { setTerrainSeed } from "@/code/Generation/TerrainHeightMap";
+import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
 import { loadWasmNoiseFromFile } from "@/code/Lib/WasmNoise";
 import { compressBlocks } from "../world/ChunkCompression.ts";
 import { PendingTaskKindType } from "./workerProtocol.ts";

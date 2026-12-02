@@ -2,7 +2,7 @@ import { GenerationParams } from "@/code/Generation/NoiseAndParameters/Generatio
 import {
 	getFinalTerrainHeight,
 	setTerrainSeed,
-} from "@/code/Generation/TerrainHeightMap";
+} from "@/code/Generation/Surface/TerrainHeightMap";
 import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
 import type { ChunkGenerationService } from "./ChunkGenerationService.ts";
 import type { ServerWorldStorage } from "./ServerWorldStorage.ts";

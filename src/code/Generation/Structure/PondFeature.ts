@@ -2,9 +2,9 @@ import { BlockType } from "../../World/Texture/BlockType";
 import { BIOME_ID, type Biome } from "../Biome/BiomeTypes";
 import { GenerationParams } from "../NoiseAndParameters/GenerationParams";
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
-import { SUBSURFACE_LAYER_DEPTH } from "../Terrain/SurfaceBlockResolver";
-import { getBiome } from "../TerrainHeightMap";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
+import { SUBSURFACE_LAYER_DEPTH } from "../Surface/SurfaceBlockResolver";
+import { getBiome } from "../Surface/TerrainHeightMap";
 import type { ColumnPrepassResolver, IWorldFeature } from "./IWorldFeature";
 import {
 	aabbOverlaps,

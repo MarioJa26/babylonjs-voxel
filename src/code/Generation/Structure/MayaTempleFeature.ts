@@ -1,7 +1,7 @@
 import { BlockType } from "../../World/Texture/BlockType";
 import { BIOME_ID, type Biome } from "../Biome/BiomeTypes";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
-import { getFinalTerrainHeight } from "../TerrainHeightMap";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
+import { getFinalTerrainHeight } from "../Surface/TerrainHeightMap";
 import type {
 	ColumnPrepassResolver,
 	IWorldFeature,

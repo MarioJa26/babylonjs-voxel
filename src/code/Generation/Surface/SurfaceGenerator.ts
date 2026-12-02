@@ -1,24 +1,24 @@
-import { CHUNK_SIZE } from "../Lib/VoxelMath";
-import { BlockType } from "../World/Texture/BlockType";
-import { BIOME_ID, type Biome } from "./Biome/BiomeTypes";
+import { CHUNK_SIZE } from "../../Lib/VoxelMath";
+import { BlockType } from "../../World/Texture/BlockType";
+import { BIOME_ID, type Biome } from "../Biome/BiomeTypes";
 import {
 	NO_SURFACE_Y as CAVE_NO_SURFACE_Y,
 	evaluateCaveCarve,
 	getSurfaceCarveBlend,
-} from "./Caves/CaveCarver";
-import type { CaveNoiseGrid } from "./Caves/CaveNoiseGrid";
-import type { NoiseInstance } from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
+} from "../Caves/CaveCarver";
+import type { CaveNoiseGrid } from "../Caves/CaveNoiseGrid";
+import type { NoiseInstance } from "../NoiseAndParameters/FastNoise/FastNoiseFactory";
 import {
 	GenerationParams,
 	type GenerationParamsType,
-} from "./NoiseAndParameters/GenerationParams";
+} from "../NoiseAndParameters/GenerationParams";
 import { RiverGenerator } from "./RiverGeneration";
-import type { IWorldFeature } from "./Structure/IWorldFeature";
-import { generateStructures } from "./Terrain/StructurePlacer";
+import type { IWorldFeature } from "../Structure/IWorldFeature";
+import { generateStructures } from "./StructurePlacer";
 import {
 	resolveSolidBlockId,
 	SURFACE_RESET_AIR_GAP,
-} from "./Terrain/SurfaceBlockResolver";
+} from "./SurfaceBlockResolver";
 import {
 	fillTerrainNoiseGrid,
 	fillTerrainNoiseGridRect,
@@ -29,7 +29,7 @@ import {
 	prefetchChunkCorners,
 	type TerrainNoiseGrid,
 } from "./TerrainHeightMap";
-import { createWorldFeatures } from "./WorldFeatures";
+import { createWorldFeatures } from "../WorldFeatures";
 
 export type PlaceBlockFn = (
 	x: number,

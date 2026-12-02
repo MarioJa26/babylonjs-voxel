@@ -1,7 +1,7 @@
 import type { Biome } from "../Biome/BiomeTypes";
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
-import { getFinalTerrainHeight } from "../TerrainHeightMap";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
+import { getFinalTerrainHeight } from "../Surface/TerrainHeightMap";
 import type { ColumnPrepassResolver, IWorldFeature } from "./IWorldFeature";
 import {
 	aabbOverlaps,

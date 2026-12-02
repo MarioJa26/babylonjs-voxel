@@ -1,14 +1,14 @@
 import Alea from "alea";
-import type { NoiseInstance } from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
+import type { NoiseInstance } from "../NoiseAndParameters/FastNoise/FastNoiseFactory";
 import {
 	createFastNoise2DWithInstance,
 	createFastNoise3D,
-} from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
+} from "../NoiseAndParameters/FastNoise/FastNoiseFactory";
 import {
 	GenerationParams,
 	type GenerationParamsType,
-} from "./NoiseAndParameters/GenerationParams";
-import { Spline } from "./NoiseAndParameters/Spline";
+} from "../NoiseAndParameters/GenerationParams";
+import { Spline } from "../NoiseAndParameters/Spline";
 
 export class RiverGenerator {
 	private params: GenerationParamsType;

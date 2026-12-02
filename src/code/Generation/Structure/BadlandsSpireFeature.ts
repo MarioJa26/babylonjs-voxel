@@ -3,8 +3,8 @@ import { BIOME_ID, type Biome } from "../Biome/BiomeTypes";
 import { createFastNoise3DWithInstance } from "../NoiseAndParameters/FastNoise/FastNoiseFactory";
 import { FractalType } from "../NoiseAndParameters/FastNoise/FastNoiseLite";
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
-import { getBiome, getFinalTerrainHeight } from "../TerrainHeightMap";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
+import { getBiome, getFinalTerrainHeight } from "../Surface/TerrainHeightMap";
 import type { ColumnPrepassResolver, IWorldFeature } from "./IWorldFeature";
 import {
 	aabbOverlaps,

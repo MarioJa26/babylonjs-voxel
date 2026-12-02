@@ -1,5 +1,5 @@
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
-import { getFinalTerrainHeight } from "@/code/Generation/TerrainHeightMap";
+import { getFinalTerrainHeight } from "@/code/Generation/Surface/TerrainHeightMap";
 import { LIGHT_NIBBLE_MASK, SKY_LIGHT_SHIFT } from "@/code/Lib/VoxelMath";
 import { unpackBlockId } from "../DataStructures/BlockEncoding";
 import { isTransparent } from "../Meshing/ChunkFaceMasks";

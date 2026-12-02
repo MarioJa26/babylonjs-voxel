@@ -6,7 +6,7 @@ import {
 } from "@/code/World/Texture/BlockTextures";
 import { FaceName } from "@/code/World/Texture/FaceName";
 import { GenerationParams } from "../NoiseAndParameters/GenerationParams";
-import { getBiome, getFinalTerrainHeight } from "../TerrainHeightMap";
+import { getBiome, getFinalTerrainHeight } from "../Surface/TerrainHeightMap";
 
 const DEFAULT_TILE_X = 14;
 const DEFAULT_TILE_Y = 0;

@@ -1,7 +1,7 @@
 // MountainTrees.ts
 
 import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
-import type { PlaceBlockFn } from "@/code/Generation/SurfaceGenerator";
+import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 
 export const CONIFER_TREE: TreeDefinition = {

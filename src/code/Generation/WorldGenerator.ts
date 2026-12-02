@@ -13,8 +13,8 @@ import type { GenerationParamsType } from "./NoiseAndParameters/GenerationParams
 import { GenerationParams } from "./NoiseAndParameters/GenerationParams";
 import { getPRNGBySeed } from "./NoiseAndParameters/Squirrel13";
 import { OreGenerator } from "./OreGenerator";
-import { SurfaceGenerator } from "./SurfaceGenerator";
-import { getBiome } from "./TerrainHeightMap";
+import { SurfaceGenerator } from "./Surface/SurfaceGenerator";
+import { getBiome } from "./Surface/TerrainHeightMap";
 import { UndergroundBiomeSelector } from "./Underground/UndergroundBiomes";
 import { UndergroundGenerator } from "./Underground/UndergroundGenerator";
 import { computeSeedAsInt } from "./WorldSeed";

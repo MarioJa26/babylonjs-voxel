@@ -17,7 +17,7 @@ import type { Vec3 } from "@babylonjs/lite";
 import { playExplosionSound } from "@/code/Audio/TntAudio";
 import { spawnRemotePrimedTnt } from "@/code/Entities/PrimedTnt";
 import { resetDistantTerrain } from "@/code/Generation/DistantTerrain/DistantTerrain";
-import { setTerrainSeed } from "@/code/Generation/TerrainHeightMap";
+import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
 import { debugLog } from "@/code/Lib/debugLog";
 import { setIsPaused } from "@/code/Lib/GameRuntimeState";
 import { setVec3, vec3Zero } from "@/code/Lib/Math";

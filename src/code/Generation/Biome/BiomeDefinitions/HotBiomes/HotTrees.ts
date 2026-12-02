@@ -1,5 +1,5 @@
 import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
-import type { PlaceBlockFn } from "@/code/Generation/SurfaceGenerator";
+import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIAG_X, DIAG_Z, generateBaobab } from "../../TreeDefinition";
 

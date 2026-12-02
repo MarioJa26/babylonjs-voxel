@@ -1,9 +1,9 @@
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
-import { SurfaceGenerator } from "@/code/Generation/SurfaceGenerator";
+import { SurfaceGenerator } from "@/code/Generation/Surface/SurfaceGenerator";
 import {
 	getBiome,
 	getFinalTerrainHeight,
-} from "@/code/Generation/TerrainHeightMap";
+} from "@/code/Generation/Surface/TerrainHeightMap";
 import { BlockFaceTileX, BlockFaceTileY } from "../Texture/BlockTextures";
 import { FaceName } from "../Texture/FaceName";
 import {

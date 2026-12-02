@@ -1,4 +1,4 @@
-import { getFinalTerrainHeight } from "../TerrainHeightMap";
+import { getFinalTerrainHeight } from "../Surface/TerrainHeightMap";
 import {
 	buildMineshaftLayout,
 	computeMineshaftSealBox,

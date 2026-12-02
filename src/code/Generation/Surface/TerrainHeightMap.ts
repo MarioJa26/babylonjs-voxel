@@ -1,20 +1,20 @@
 import Alea from "alea";
 import { CHUNK_SHIFT, CHUNK_SIZE } from "@/code/Lib/VoxelMath";
-import { getBiomeFor } from "./Biome/Biomes";
-import type { Biome } from "./Biome/BiomeTypes";
+import { getBiomeFor } from "../Biome/Biomes";
+import type { Biome } from "../Biome/BiomeTypes";
 import {
 	createFastNoise2D,
 	createFastNoise2DWithInstance,
-} from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
-import { FractalType } from "./NoiseAndParameters/FastNoise/FastNoiseLite";
+} from "../NoiseAndParameters/FastNoise/FastNoiseFactory";
+import { FractalType } from "../NoiseAndParameters/FastNoise/FastNoiseLite";
 import {
 	GenerationParams,
 	type GenerationParamsType,
-} from "./NoiseAndParameters/GenerationParams";
-import { Spline } from "./NoiseAndParameters/Spline";
-import { getPRNGBySeed } from "./NoiseAndParameters/Squirrel13";
+} from "../NoiseAndParameters/GenerationParams";
+import { Spline } from "../NoiseAndParameters/Spline";
+import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
 import { RiverGenerator } from "./RiverGeneration";
-import { computeSeedAsInt } from "./WorldSeed";
+import { computeSeedAsInt } from "../WorldSeed";
 
 // ---------------------------------------------------------------------------
 // Constants

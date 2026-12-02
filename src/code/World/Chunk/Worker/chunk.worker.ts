@@ -3,7 +3,7 @@
 import { resetCacheAndTracking as resetDistantTerrainCache } from "@/code/Generation/DistantTerrain/DistantTerrainGenerator";
 import type { GenerationParamsType } from "@/code/Generation/NoiseAndParameters/GenerationParams";
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
-import { setTerrainSeed } from "@/code/Generation/TerrainHeightMap";
+import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
 import { WorldGenerator } from "@/code/Generation/WorldGenerator";
 import { enableWasmNoise } from "@/code/Lib/WasmNoise";
 import { packCoords } from "../DataStructures/ChunkCoords";

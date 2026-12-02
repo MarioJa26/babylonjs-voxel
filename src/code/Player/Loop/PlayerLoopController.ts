@@ -8,7 +8,7 @@ import {
 	getBiome,
 	getFinalTerrainHeight,
 	getTerrainNoiseDebug,
-} from "../../Generation/TerrainHeightMap";
+} from "../../Generation/Surface/TerrainHeightMap";
 import type { IControls } from "../../Interface/IControls";
 import { frameProfiler } from "../../Lib/FrameProfiler";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "../../Lib/FrameWorkBudget";

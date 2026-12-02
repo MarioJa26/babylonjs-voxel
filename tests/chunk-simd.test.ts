@@ -29,7 +29,7 @@ import {
 	setNoiseBackend,
 } from "../src/code/Generation/NoiseAndParameters/FastNoise/FastNoiseFactory";
 import { GenerationParams } from "../src/code/Generation/NoiseAndParameters/GenerationParams";
-import { setTerrainSeed } from "../src/code/Generation/TerrainHeightMap";
+import { setTerrainSeed } from "../src/code/Generation/Surface/TerrainHeightMap";
 import { WorldGenerator } from "../src/code/Generation/WorldGenerator";
 import { createWasmNoiseBackend } from "../src/code/Lib/WasmKernels";
 

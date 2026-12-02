@@ -1,6 +1,6 @@
 import type { Biome } from "../Biome/BiomeTypes";
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
-import type { PlaceBlockFn } from "../SurfaceGenerator";
+import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
 import type { IWorldFeature } from "./IWorldFeature";
 import {
 	aabbOverlaps,

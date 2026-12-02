@@ -15,7 +15,7 @@ import { Arrow } from "./Entities/Arrow/Arrow";
 import { createMayaDungeonEncounter } from "./Entities/Maya/MayaDungeonEncounter";
 import { preloadMobSkins } from "./Entities/Mobs/MobInstancePool";
 import { createMobCoordinator } from "./Entities/Mobs/MobSetup";
-import { setTerrainSeed } from "./Generation/TerrainHeightMap";
+import { setTerrainSeed } from "./Generation/Surface/TerrainHeightMap";
 import { computeSeedAsInt } from "./Generation/WorldSeed";
 import { beginFrameClock } from "./Lib/FrameClock";
 import { FRAME_WORK_BUDGET } from "./Lib/FrameWorkBudget";
