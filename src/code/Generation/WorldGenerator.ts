@@ -12,7 +12,7 @@ import {
 import type { GenerationParamsType } from "./NoiseAndParameters/GenerationParams";
 import { GenerationParams } from "./NoiseAndParameters/GenerationParams";
 import { getPRNGBySeed } from "./NoiseAndParameters/Squirrel13";
-import { OreGenerator } from "./OreGenerator";
+import { OreGenerator } from "./Underground/OreGenerator";
 import { SurfaceGenerator } from "./Surface/SurfaceGenerator";
 import { getBiome } from "./Surface/TerrainHeightMap";
 import { UndergroundBiomeSelector } from "./Underground/UndergroundBiomes";

@@ -1,7 +1,7 @@
 import { BlockType } from "@/code/World/Texture/BlockType";
-import { BIOME_ID, type Biome } from "./Biome/BiomeTypes";
-import type { GenerationParamsType } from "./NoiseAndParameters/GenerationParams";
-import { getPRNGBySeed } from "./NoiseAndParameters/Squirrel13";
+import { BIOME_ID, type Biome } from "../Biome/BiomeTypes";
+import type { GenerationParamsType } from "../NoiseAndParameters/GenerationParams";
+import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
 
 type OreDefinition = {
 	id: number;
