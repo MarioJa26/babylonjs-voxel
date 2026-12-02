@@ -10,7 +10,7 @@
  * which are plain TypeScript.
  */
 
-import { clamp01 } from "../Generation/CaveCarver";
+import { clamp01 } from "../Generation/Caves/CaveCarver";
 import { getPRNGBySeed } from "../Generation/NoiseAndParameters/Squirrel13";
 
 /** Current phase of the weather cycle. */

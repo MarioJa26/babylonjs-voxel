@@ -1,6 +1,6 @@
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { isLiquidBlockId } from "../World/Liquid/LiquidRegistry";
-import { CaveNoiseGrid } from "./CaveNoiseGrid";
+import { CaveNoiseGrid } from "./Caves/CaveNoiseGrid";
 import { LightGenerator, type LightSeedState } from "./LightGenerator";
 import {
 	createFastNoise,
@@ -15,8 +15,8 @@ import { getPRNGBySeed } from "./NoiseAndParameters/Squirrel13";
 import { OreGenerator } from "./OreGenerator";
 import { SurfaceGenerator } from "./SurfaceGenerator";
 import { getBiome } from "./TerrainHeightMap";
-import { UndergroundBiomeSelector } from "./UndergroundBiomes";
-import { UndergroundGenerator } from "./UndergroundGenerator";
+import { UndergroundBiomeSelector } from "./Underground/UndergroundBiomes";
+import { UndergroundGenerator } from "./Underground/UndergroundGenerator";
 import { computeSeedAsInt } from "./WorldSeed";
 
 type GenerateChunkOptions = {

@@ -21,7 +21,7 @@ import {
 	type ShaderMaterial,
 	setShaderUniform,
 } from "@babylonjs/lite";
-import { clamp01 } from "../Generation/CaveCarver";
+import { clamp01 } from "../Generation/Caves/CaveCarver";
 import { GLOBAL_VALUES } from "../World/Settings/GLOBAL_VALUES";
 import { SETTING_PARAMS } from "../World/Settings/SETTINGS_PARAMS";
 import { createSkyMaterial } from "../World/Shader/SkyShaderLite";

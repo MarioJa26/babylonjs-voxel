@@ -2,7 +2,7 @@ import type { EngineContext, SceneContext } from "@babylonjs/lite";
 import type { MobRegistry } from "../Entities/Mobs/Mob";
 import { preloadMobSkins } from "../Entities/Mobs/MobInstancePool";
 import { XpOrb } from "../Entities/Mobs/XpOrb";
-import { clamp01 } from "../Generation/CaveCarver";
+import { clamp01 } from "../Generation/Caves/CaveCarver";
 import { initDistantTerrain } from "../Generation/DistantTerrain/DistantTerrain";
 import { setGameTimeScale } from "../Lib/GameRuntimeState";
 import {

@@ -1,14 +1,14 @@
-import { isLiquidBlockId } from "../World/Liquid/LiquidRegistry";
-import { BlockType } from "../World/Texture/BlockType";
+import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
+import { BlockType } from "@/code/World/Texture/BlockType";
 import {
 	CAVE_FLAG_CARVED,
 	CAVE_FLAG_TUNNEL_CORE,
 	evaluateCaveCarve,
-} from "./CaveCarver";
-import type { CaveNoiseGrid } from "./CaveNoiseGrid";
-import type { GenerationParamsType } from "./NoiseAndParameters/GenerationParams";
-import { fillMineshaftSealMask } from "./Structure/MineshaftSeal";
-import { fillSealColumnMask } from "./Structure/StructureSeal";
+} from "../Caves/CaveCarver";
+import type { CaveNoiseGrid } from "../Caves/CaveNoiseGrid";
+import type { GenerationParamsType } from "../NoiseAndParameters/GenerationParams";
+import { fillMineshaftSealMask } from "../Structure/MineshaftSeal";
+import { fillSealColumnMask } from "../Structure/StructureSeal";
 
 const SMOOTHING_PASSES = 2;
 

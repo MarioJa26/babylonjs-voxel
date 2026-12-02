@@ -1,5 +1,5 @@
-import { BlockType } from "../World/Texture/BlockType";
-import { getPRNGBySeed } from "./NoiseAndParameters/Squirrel13";
+import { BlockType } from "@/code/World/Texture/BlockType";
+import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
 
 export type UndergroundBiome = {
 	id: number;

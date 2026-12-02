@@ -1,4 +1,4 @@
-import type { GenerationParamsType } from "./NoiseAndParameters/GenerationParams";
+import type { GenerationParamsType } from "../NoiseAndParameters/GenerationParams";
 
 export const CAVE_FLAG_CARVED = 1;
 export const CAVE_FLAG_TUNNEL_CORE = 1 << 1;

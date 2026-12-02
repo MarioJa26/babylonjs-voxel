@@ -5,8 +5,8 @@ import {
 	NO_SURFACE_Y as CAVE_NO_SURFACE_Y,
 	evaluateCaveCarve,
 	getSurfaceCarveBlend,
-} from "./CaveCarver";
-import type { CaveNoiseGrid } from "./CaveNoiseGrid";
+} from "./Caves/CaveCarver";
+import type { CaveNoiseGrid } from "./Caves/CaveNoiseGrid";
 import type { NoiseInstance } from "./NoiseAndParameters/FastNoise/FastNoiseFactory";
 import {
 	GenerationParams,
