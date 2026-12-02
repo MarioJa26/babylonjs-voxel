@@ -1,5 +1,5 @@
 import { type Mesh, scaleVec3InPlace, type Vec3, vec3 } from "@babylonjs/lite";
-import type { Mount } from "@/code/Entities/Mount";
+import type { Mount } from "@/code/Entities/Mount/Mount";
 import type { IControls } from "@/code/Interface/IControls";
 import {
 	Matrix,

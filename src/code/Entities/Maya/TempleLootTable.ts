@@ -1,17 +1,17 @@
-import { getPRNGBySeed } from "../Generation/NoiseAndParameters/Squirrel13";
+import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import {
 	MAYA_SEAL_HALF_EXTENT,
 	type MayaLootTier,
 	type MayaTempleLayout,
-} from "../Generation/Structure/MayaTempleLayout";
+} from "@/code/Generation/Structure/MayaTempleLayout";
 import {
 	buildTempleLayout,
 	resolveTempleInRegion,
-} from "../Generation/Structure/StructureSeal";
-import { computeSeedAsInt } from "../Generation/WorldSeed";
-import { CHUNK_SIZE } from "../Lib/VoxelMath";
-import type { SavedBlockInventory } from "../World/BlockInventory/BlockInventoryManager";
-import { getWorldNameFromUrl, worldSeedFor } from "../World/WorldContext";
+} from "@/code/Generation/Structure/StructureSeal";
+import { computeSeedAsInt } from "@/code/Generation/WorldSeed";
+import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
+import type { SavedBlockInventory } from "@/code/World/BlockInventory/BlockInventoryManager";
+import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/WorldContext";
 
 // ---------------------------------------------------------------------------
 // Deterministic loot for Maya temple caches.

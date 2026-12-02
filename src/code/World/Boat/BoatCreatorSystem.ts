@@ -1,5 +1,5 @@
 import { type Vec3, vec3 } from "@babylonjs/lite";
-import { CustomBoat } from "@/code/Entities/CustomBoat";
+import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
 import type { Player } from "@/code/Player/Player";
 import { BoatChunk, type BoatChunkBlock } from "@/code/World/Boat/BoatChunk";

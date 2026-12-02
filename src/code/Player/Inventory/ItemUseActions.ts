@@ -4,8 +4,8 @@ import {
 	ARROW_TYPES,
 	getArrowTypeIndexByItemId,
 } from "@/code/Entities/Arrow/ArrowTypes";
-import { CustomBoat } from "@/code/Entities/CustomBoat";
-import { MobTypeId } from "@/code/Entities/MobConfig";
+import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
+import { MobTypeId } from "@/code/Entities/Mobs/MobConfig";
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
 import { Map1 } from "@/code/Maps/Map1";
 import {

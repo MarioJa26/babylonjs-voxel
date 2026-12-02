@@ -9,7 +9,7 @@ import { getChunkFast } from "@/code/World/Chunk/Runtime/ChunkRegistry";
 import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
 import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
-import { DEFAULT_FLEE_RADIUS_SQ, isNightTimeFraction } from "../MobConfig";
+import { DEFAULT_FLEE_RADIUS_SQ, isNightTimeFraction } from "./MobConfig";
 import { BaseMob, MobTickSet } from "./BaseMob";
 
 const STEP_SIZE = 0.2;

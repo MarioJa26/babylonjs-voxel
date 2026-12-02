@@ -2,17 +2,17 @@ import {
 	MAYA_SEAL_HALF_EXTENT,
 	type MayaGlyph,
 	type MayaTempleLayout,
-} from "../Generation/Structure/MayaTempleLayout";
+} from "@/code/Generation/Structure/MayaTempleLayout";
 import {
 	buildTempleLayout,
 	resolveTempleInRegion,
-} from "../Generation/Structure/StructureSeal";
-import { CHUNK_SIZE } from "../Lib/VoxelMath";
+} from "@/code/Generation/Structure/StructureSeal";
+import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
 import {
 	getBlockByWorldCoords,
 	setBlock,
-} from "../World/Chunk/ChunkLoadingSystem";
-import { BlockType } from "../World/Texture/BlockType";
+} from "@/code/World/Chunk/ChunkLoadingSystem";
+import { BlockType } from "@/code/World/Texture/BlockType";
 
 // ---------------------------------------------------------------------------
 // Maya temple glyph puzzle.

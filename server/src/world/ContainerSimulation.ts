@@ -8,7 +8,7 @@
 import {
 	findTempleCacheAt,
 	rollTempleCrate,
-} from "@/code/Entities/TempleLootTable.ts";
+} from "@/code/Entities/Maya/TempleLootTable.ts";
 import type {
 	PersistedContainer,
 	ServerWorldStorage,

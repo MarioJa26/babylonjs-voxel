@@ -22,21 +22,21 @@ import {
 	createVoxelColliderBlockSampler,
 	VoxelAabbCollider,
 } from "@/code/World/Collision/VoxelAabbCollider";
-import type { IUsable } from "../Interface/IUsable";
-import { PaddleBoatControls } from "../Player/Input/Controls/PaddleBoatControls";
-import type { Player } from "../Player/Player";
+import type { IUsable } from "@/code/Interface/IUsable";
+import { PaddleBoatControls } from "@/code/Player/Input/Controls/PaddleBoatControls";
+import type { Player } from "@/code/Player/Player";
 import {
 	getBlockByWorldCoords,
 	resolveBlockAtWorldCoordsInto,
-} from "../World/Chunk/ChunkLoadingSystem";
-import { getShapeForBlockId } from "../World/Shape/BlockShapes";
+} from "@/code/World/Chunk/ChunkLoadingSystem";
+import { getShapeForBlockId } from "@/code/World/Shape/BlockShapes";
 import {
 	computeFenceNeighborMask,
 	getFenceDynamicShape,
 	isFenceBlockId,
-} from "../World/Shape/FenceConnect";
-import { BlockType, isCollidableBlock } from "../World/Texture/BlockType";
-import { Mount } from "./Mount";
+} from "@/code/World/Shape/FenceConnect";
+import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
+import { Mount } from "../Mount/Mount";
 
 export class AdvancedBoat implements IUsable {
 	#collisionHalfExtents = vec3(1.15, 0.6, 1.15);

@@ -3,20 +3,20 @@ import {
 	MAYA_SEAL_HALF_EXTENT,
 	type MayaGuardianPost,
 	type MayaTempleLayout,
-} from "../Generation/Structure/MayaTempleLayout";
+} from "@/code/Generation/Structure/MayaTempleLayout";
 import {
 	buildTempleLayout,
 	resolveTempleInRegion,
-} from "../Generation/Structure/StructureSeal";
-import { CHUNK_SIZE } from "../Lib/VoxelMath";
-import { Map1 } from "../Maps/Map1";
-import { Chunk } from "../World/Chunk/Chunk";
-import { resolveBlockAtWorldCoords } from "../World/Chunk/ChunkLoadingSystem";
-import { BlockType } from "../World/Texture/BlockType";
-import { MAYA_GUARDIAN_MOB_TYPE, MayaGuardian } from "./Mobs/MayaGuardian";
-import type { Mob } from "./Mobs/Mob";
-import { Skeleton } from "./Mobs/Skeleton";
-import { Zombie } from "./Mobs/Zombie";
+} from "@/code/Generation/Structure/StructureSeal";
+import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
+import { Map1 } from "@/code/Maps/Map1";
+import { Chunk } from "@/code/World/Chunk/Chunk";
+import { resolveBlockAtWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
+import { BlockType } from "@/code/World/Texture/BlockType";
+import { MAYA_GUARDIAN_MOB_TYPE, MayaGuardian } from "../Mobs/MayaGuardian";
+import type { Mob } from "../Mobs/Mob";
+import { Skeleton } from "../Mobs/Skeleton";
+import { Zombie } from "../Mobs/Zombie";
 
 // ---------------------------------------------------------------------------
 // Populates Maya temple dungeons with guardians.

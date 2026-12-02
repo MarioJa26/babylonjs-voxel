@@ -10,7 +10,7 @@
  * whose weapon has a projectile profile shoots instead of swinging.
  */
 
-import { MobTypeId } from "./MobConfig";
+import { MobTypeId } from "./Mobs/MobConfig";
 
 /** Unarmed reach in blocks (player punches and fist-fighters). */
 export const FISTS_RANGE = 2.6;

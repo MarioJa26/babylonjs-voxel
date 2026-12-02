@@ -8,7 +8,7 @@
  * icons live in public/texture/items/food/.
  */
 
-import { MobTypeId } from "@/code/Entities/MobConfig";
+import { MobTypeId } from "@/code/Entities/Mobs/MobConfig";
 
 export interface MobFoodDrop {
 	itemId: number;

@@ -22,7 +22,7 @@
  *    track pending edits without GC pressure.
  */
 import { type Client, ClientState, CloseCode, Room } from "colyseus";
-import { isNightTimeFraction, MOB_STATS } from "@/code/Entities/MobConfig";
+import { isNightTimeFraction, MOB_STATS } from "@/code/Entities/Mobs/MobConfig";
 import { setTerrainSeed } from "@/code/Generation/TerrainHeightMap.ts";
 import { computeSeedAsInt } from "@/code/Generation/WorldSeed.ts";
 import { DEBUG_ENABLED, debugLog } from "@/code/Lib/debugLog";

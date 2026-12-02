@@ -73,7 +73,7 @@ import {
 import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { BlockType } from "@/code/World/Texture/BlockType";
-import { isHostileTypeId, MobTypeId } from "../../Entities/MobConfig";
+import { isHostileTypeId, MobTypeId } from "../../Entities/Mobs/MobConfig";
 import type { NetClient } from "../NetClient";
 import { ClientHandlerBinding } from "../PendingOpenBroker";
 import {

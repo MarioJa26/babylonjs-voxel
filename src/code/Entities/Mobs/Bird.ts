@@ -1,7 +1,7 @@
 import { type SceneContext, type Vec3, vec3 } from "@babylonjs/lite";
 import { Color3 } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
-import { getMobStats, MobTypeId } from "../MobConfig";
+import { getMobStats, MobTypeId } from "./MobConfig";
 import { FlyingMob } from "./FlyingMob";
 import type { MobRegistry } from "./Mob";
 import { dropMobItemsForType } from "./MobDrops";

@@ -4,7 +4,7 @@ import { Map1 } from "@/code/Maps/Map1";
 import { dropWorldItem } from "../../Player/Inventory/dropWorldItem";
 import { Item } from "../../Player/Inventory/Item";
 import { registerChunkEntityLoader } from "../../World/Chunk/ChunkLoadingSystem";
-import { getMobStats, MobTypeId } from "../MobConfig";
+import { getMobStats, MobTypeId } from "./MobConfig";
 import { dropMobFoodForType } from "./MobDrops";
 import { type InstanceSlotHandle, MobInstancePool } from "./MobInstancePool";
 import { registerMobLight, releaseMobRenderSlot } from "./MobLighting";

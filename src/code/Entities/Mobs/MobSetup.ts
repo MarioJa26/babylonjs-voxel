@@ -1,7 +1,7 @@
 import type { SceneContext, Vec3 } from "@babylonjs/lite";
 import { Map1 } from "../../Maps/Map1";
-import { MOB_SPAWN_CONFIGS, MobTypeId } from "../MobConfig";
-import { SpawnCoordinator } from "../SpawnCoordinator";
+import { MOB_SPAWN_CONFIGS, MobTypeId } from "./MobConfig";
+import { SpawnCoordinator } from "./SpawnCoordinator";
 import { Bird } from "./Bird";
 import { Chicken } from "./Chicken";
 import { Cow } from "./Cow";

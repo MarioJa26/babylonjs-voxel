@@ -12,7 +12,7 @@ import {
 } from "@babylonjs/lite";
 import { applyAudioSettings } from "./Audio/AudioManager";
 import { Arrow } from "./Entities/Arrow/Arrow";
-import { createMayaDungeonEncounter } from "./Entities/MayaDungeonEncounter";
+import { createMayaDungeonEncounter } from "./Entities/Maya/MayaDungeonEncounter";
 import { preloadMobSkins } from "./Entities/Mobs/MobInstancePool";
 import { createMobCoordinator } from "./Entities/Mobs/MobSetup";
 import { setTerrainSeed } from "./Generation/TerrainHeightMap";

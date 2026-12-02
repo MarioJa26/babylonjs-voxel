@@ -22,12 +22,12 @@ import {
 	voxelStepUp,
 } from "@/code/World/Collision/VoxelAabbCollider";
 import { playFootstep, playLand } from "@/code/Audio/SurfaceAudio";
-import { CustomBoat } from "@/code/Entities/CustomBoat";
+import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
 import {
 	FALL_DAMAGE_PER_BLOCK,
 	FALL_DAMAGE_THRESHOLD,
-} from "@/code/Entities/MobConfig";
-import type { Mount } from "@/code/Entities/Mount";
+} from "@/code/Entities/Mobs/MobConfig";
+import type { Mount } from "@/code/Entities/Mount/Mount";
 import { playLandingDust } from "@/code/Maps/PlayParticles";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import {

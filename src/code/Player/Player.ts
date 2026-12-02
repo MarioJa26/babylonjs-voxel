@@ -6,11 +6,11 @@ import type {
 	Vec3,
 } from "@babylonjs/lite";
 import { addToScene, setMeshVisible } from "@babylonjs/lite";
-import { CustomBoat } from "@/code/Entities/CustomBoat";
-import { interactWithGlyph } from "@/code/Entities/MayaTempleGlyphs";
-import { type IMountableUser, Mount } from "@/code/Entities/Mount";
+import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
+import { interactWithGlyph } from "@/code/Entities/Maya/MayaTempleGlyphs";
+import { type IMountableUser, Mount } from "@/code/Entities/Mount/Mount";
 import { igniteTnt } from "@/code/Entities/PrimedTnt";
-import { activeWorldSeedAsInt } from "@/code/Entities/TempleLootTable";
+import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";
 import { Map1 } from "@/code/Maps/Map1";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import { tryCreateBoatFromMarker } from "@/code/World/Boat/BoatCreatorSystem";

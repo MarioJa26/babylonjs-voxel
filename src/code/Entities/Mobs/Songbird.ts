@@ -5,7 +5,7 @@ import {
 	resolveBlockAtWorldCoordsInto,
 } from "../../World/Chunk/ChunkLoadingSystem";
 import { BlockType, isCollidableBlock } from "../../World/Texture/BlockType";
-import { getMobStats, LEAF_BLOCK_IDS, MobTypeId } from "../MobConfig";
+import { getMobStats, LEAF_BLOCK_IDS, MobTypeId } from "./MobConfig";
 import { FlyingMob } from "./FlyingMob";
 import { dropMobItemsForType } from "./MobDrops";
 import { type InstanceSlotHandle, MobInstancePool } from "./MobInstancePool";

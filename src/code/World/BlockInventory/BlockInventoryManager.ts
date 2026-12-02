@@ -1,7 +1,7 @@
 import {
 	findTempleCacheAt,
 	rollTempleCrate,
-} from "@/code/Entities/TempleLootTable";
+} from "@/code/Entities/Maya/TempleLootTable";
 import { Item } from "@/code/Player/Inventory/Item";
 import { ItemSlot } from "@/code/Player/Inventory/ItemSlot";
 

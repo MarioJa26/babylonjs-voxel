@@ -19,9 +19,9 @@ import {
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
 import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
-import type { IUsable } from "../Interface/IUsable";
-import { CustomBoatControls } from "../Player/Input/Controls/CustomBoatControls";
-import type { Player } from "../Player/Player";
+import type { IUsable } from "@/code/Interface/IUsable";
+import { CustomBoatControls } from "@/code/Player/Input/Controls/CustomBoatControls";
+import type { Player } from "@/code/Player/Player";
 import {
 	type DynamicBlockQueryOptions,
 	type DynamicBlockSample,
@@ -31,11 +31,11 @@ import {
 	registerDynamicBlockProvider,
 	unregisterChunkBoundEntity,
 	unregisterDynamicBlockProvider,
-} from "../World/Chunk/ChunkEntityAPI";
-import { VoxelObbCollider } from "../World/Collision/VoxelObbCollider";
-import { BlockType, isCollidableBlock } from "../World/Texture/BlockType";
-import { MetadataContainer } from "./MetadataContainer";
-import { Mount } from "./Mount";
+} from "@/code/World/Chunk/ChunkEntityAPI";
+import { VoxelObbCollider } from "@/code/World/Collision/VoxelObbCollider";
+import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
+import { MetadataContainer } from "../MetadataContainer";
+import { Mount } from "../Mount/Mount";
 
 export type CustomBoatOptions = {
 	collisionHalfExtents?: Vec3;

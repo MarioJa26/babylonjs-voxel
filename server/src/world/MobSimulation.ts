@@ -27,7 +27,7 @@ import {
 	MOB_SPAWN_CONFIGS,
 	MOB_STATS,
 	MobTypeId,
-} from "@/code/Entities/MobConfig";
+} from "@/code/Entities/Mobs/MobConfig";
 import {
 	getMeleeRange,
 	getMobWeaponIdByTypeId,

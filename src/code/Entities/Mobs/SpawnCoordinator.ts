@@ -1,16 +1,16 @@
 import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
-import { Map1 } from "../Maps/Map1";
+import { Map1 } from "@/code/Maps/Map1";
 import {
 	getLightByWorldCoords,
 	type ResolvedBlock,
 	resolveBlockAtWorldCoords,
-} from "../World/Chunk/ChunkLoadingSystem";
-import { SETTING_PARAMS } from "../World/SETTINGS_PARAMS";
-import { BlockType } from "../World/Texture/BlockType";
+} from "@/code/World/Chunk/ChunkLoadingSystem";
+import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { BlockType } from "@/code/World/Texture/BlockType";
 import { isNightTimeFraction } from "./MobConfig";
-import { Bird } from "./Mobs/Bird";
-import type { Mob, MobRegistry, MobSpawnConfig } from "./Mobs/Mob";
+import { Bird } from "./Bird";
+import type { Mob, MobRegistry, MobSpawnConfig } from "./Mob";
 
 const SPAWN_MIN_RADIUS = 24;
 const SPAWN_MAX_RADIUS = 96;

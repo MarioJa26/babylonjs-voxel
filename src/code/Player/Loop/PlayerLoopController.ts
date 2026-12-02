@@ -1,8 +1,8 @@
 import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
 import { getUpdateChunksPercentiles } from "@/code/Lib/StreamingMetrics";
 import { playFootstep } from "../../Audio/SurfaceAudio";
-import { CustomBoat } from "../../Entities/CustomBoat";
-import { MobTypeId } from "../../Entities/MobConfig";
+import { CustomBoat } from "../../Entities/Boats/CustomBoat";
+import { MobTypeId } from "../../Entities/Mobs/MobConfig";
 import { update as updateDistantTerrain } from "../../Generation/DistantTerrain/DistantTerrain";
 import {
 	getBiome,
