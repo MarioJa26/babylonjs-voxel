@@ -22,7 +22,7 @@ import {
 	explosionFalloff,
 	TNT_BLAST_RADIUS,
 	TNT_MAX_DAMAGE,
-} from "@/code/World/ExplosionSim";
+} from "@/code/World/Explosion/ExplosionSim";
 
 /** Ignites a live TNT block with a short fuse (chain reactions). */
 export type ChainIgniter = (x: number, y: number, z: number) => void;

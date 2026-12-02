@@ -22,8 +22,8 @@ import {
 	setShaderUniform,
 } from "@babylonjs/lite";
 import { clamp01 } from "../Generation/CaveCarver";
-import { GLOBAL_VALUES } from "../World/GLOBAL_VALUES";
-import { SETTING_PARAMS } from "../World/SETTINGS_PARAMS";
+import { GLOBAL_VALUES } from "../World/Settings/GLOBAL_VALUES";
+import { SETTING_PARAMS } from "../World/Settings/SETTINGS_PARAMS";
 import { createSkyMaterial } from "../World/Shader/SkyShaderLite";
 
 const DOME_MOVE_THRESHOLD = 1.25;

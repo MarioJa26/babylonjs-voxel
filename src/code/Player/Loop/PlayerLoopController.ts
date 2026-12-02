@@ -64,7 +64,7 @@ import {
 	isLiquidBlockId,
 } from "../../World/Liquid/LiquidRegistry";
 import { OcclusionCuller } from "../../World/Occlusion/OcclusionCuller";
-import { SETTING_PARAMS } from "../../World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "../../World/Settings/SETTINGS_PARAMS";
 import {
 	cycleGpuProbe,
 	getGpuExecSnapshot,

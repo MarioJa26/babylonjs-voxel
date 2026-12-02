@@ -10,7 +10,7 @@
 // like it is standing in the same light as the terrain has to use the same
 // formula.
 
-import { GLOBAL_VALUES } from "../GLOBAL_VALUES";
+import { GLOBAL_VALUES } from "../Settings/GLOBAL_VALUES";
 
 export type SunLightState = {
 	/** Direction pointing towards the sun. */

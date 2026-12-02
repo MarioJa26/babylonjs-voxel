@@ -139,7 +139,7 @@ import {
 	blastMobDamages,
 	collectExplosionTargets,
 	TNT_MAX_DAMAGE,
-} from "@/code/World/ExplosionSim.ts";
+} from "@/code/World/Explosion/ExplosionSim.ts";
 import { isRegisteredBlockId } from "@/code/World/Shape/BlockShapes";
 import {
 	deflate,

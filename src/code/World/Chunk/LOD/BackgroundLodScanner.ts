@@ -9,7 +9,7 @@
 // actually be scheduled.
 // ---------------------------------------------------------------------------
 
-import { SETTING_PARAMS } from "../../SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import { Chunk } from "../Chunk";
 import { packInflightKey } from "../Runtime/RemeshFlightTracker";
 

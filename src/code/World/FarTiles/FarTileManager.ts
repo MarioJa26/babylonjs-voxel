@@ -23,7 +23,7 @@ import {
 } from "@babylonjs/lite";
 import MapFog from "@/code/Maps/MapFog";
 import { getEyeLiquid } from "@/code/Maps/UnderWaterEffect";
-import { GLOBAL_VALUES } from "@/code/World/GLOBAL_VALUES";
+import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import {
 	type LiquidDefinition,
 	WATER_LIQUID,

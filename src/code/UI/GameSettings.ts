@@ -4,7 +4,7 @@ import {
 	normalizeCrosshairId,
 	normalizeCrosshairSize,
 } from "@/code/Player/Hud/Crosshair/CrosshairOptions";
-import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 
 /**
  * Locally persisted game options (localStorage). The main-menu Options screen

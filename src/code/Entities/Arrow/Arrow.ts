@@ -34,7 +34,7 @@ import {
 	getBlockByWorldCoords,
 	getLightByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { explode } from "@/code/World/Explosion";
+import { explode } from "@/code/World/Explosion/Explosion";
 import { isCollidableBlock } from "@/code/World/Texture/BlockType";
 import type { Player } from "../../Player/Player";
 

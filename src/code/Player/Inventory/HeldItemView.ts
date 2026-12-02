@@ -22,8 +22,8 @@ import {
 } from "@babylonjs/lite";
 import { Map1 } from "@/code/Maps/Map1";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { GLOBAL_VALUES } from "@/code/World/GLOBAL_VALUES";
-import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { isRegisteredBlockId } from "@/code/World/Shape/BlockShapes";
 import {
 	getDiffuseArray,

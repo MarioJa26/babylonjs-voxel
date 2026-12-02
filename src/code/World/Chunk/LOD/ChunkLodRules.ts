@@ -1,4 +1,4 @@
-import { SETTING_PARAMS } from "../../SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 
 /**
  * Highest per-chunk LOD band index. LOD4+ use geometric downsampling in the

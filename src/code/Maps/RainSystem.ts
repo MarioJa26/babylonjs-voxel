@@ -18,7 +18,7 @@ import {
 	getBlockByWorldCoords,
 	getLightByWorldCoords,
 } from "../World/Chunk/ChunkLoadingSystem";
-import { GLOBAL_VALUES } from "../World/GLOBAL_VALUES";
+import { GLOBAL_VALUES } from "../World/Settings/GLOBAL_VALUES";
 import { isCollidableBlock } from "../World/Texture/BlockType";
 import { getEyeLiquid } from "./UnderWaterEffect";
 import { WorldEnvironment } from "./WorldEnvironment";

@@ -15,7 +15,7 @@ import {
 	loadGameSettings,
 	saveGameSettings,
 } from "@/code/UI/GameSettings";
-import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import {
 	flushChunkBoundEntities,
 	updateChunksAround,

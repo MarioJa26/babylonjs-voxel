@@ -1,6 +1,6 @@
 // .js suffix: keeps this module compilable/runnable outside Vite (the
 // standalone far-tile self-test compiles the import graph with plain tsc).
-import { SETTING_PARAMS } from "../SETTINGS_PARAMS.js";
+import { SETTING_PARAMS } from "../Settings/SETTINGS_PARAMS.js";
 
 /**
  * Far-tile LOD ladder (LOD6+).

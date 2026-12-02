@@ -32,7 +32,7 @@ import {
 	UNLOADED_SOLID_RESOLVE,
 	VoxelAabbCollider,
 } from "@/code/World/Collision/VoxelAabbCollider";
-import { GLOBAL_VALUES } from "@/code/World/GLOBAL_VALUES";
+import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import {
 	FACE_NX,
 	FACE_NY,

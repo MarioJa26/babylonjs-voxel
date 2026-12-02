@@ -6,7 +6,7 @@ import {
 	type ResolvedBlock,
 	resolveBlockAtWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { isNightTimeFraction } from "./MobConfig";
 import { Bird } from "./Bird";

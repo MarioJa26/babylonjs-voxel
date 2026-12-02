@@ -4,7 +4,7 @@ import { getFinalTerrainHeight } from "../../Generation/TerrainHeightMap";
 import { worldToChunkCoord } from "../../Lib/VoxelMath";
 import { updateChunksAround } from "../../World/Chunk/ChunkLoadingSystem";
 import { areChunksLoadedAround } from "../../World/Chunk/Loading/ChunkReadiness";
-import { SETTING_PARAMS } from "../../World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "../../World/Settings/SETTINGS_PARAMS";
 import {
 	getSpawnPosition,
 	isSpawnPrepared,

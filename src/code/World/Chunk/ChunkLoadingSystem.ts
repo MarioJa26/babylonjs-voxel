@@ -1,6 +1,6 @@
 ﻿import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import { worldToBlockCoord, worldToChunkCoord } from "@/code/Lib/VoxelMath";
-import { SETTING_PARAMS } from "../SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "../Settings/SETTINGS_PARAMS";
 import {
 	type SavedChunkData,
 	type SavedChunkEntityData,

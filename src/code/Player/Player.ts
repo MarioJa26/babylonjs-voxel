@@ -15,7 +15,7 @@ import { Map1 } from "@/code/Maps/Map1";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import { tryCreateBoatFromMarker } from "@/code/World/Boat/BoatCreatorSystem";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { tntBlastRadius } from "@/code/World/ExplosionSim";
+import { tntBlastRadius } from "@/code/World/Explosion/ExplosionSim";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { IControls } from "../Interface/IControls";
 import { getIsPaused, isUiOpen, setIsPaused } from "../Lib/GameRuntimeState";

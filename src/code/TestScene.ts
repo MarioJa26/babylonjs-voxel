@@ -37,7 +37,7 @@ import { applyGameSettingsToEngine, loadGameSettings } from "./UI/GameSettings";
 import { installLightDebugTool } from "./World/Chunk/LightDebugTool";
 import { updateGlobalUniforms } from "./World/Chunk/Meshing/ChunkMesher";
 import { ensureDefaultInstance } from "./World/Chunk/Simulation/WaterSimulation";
-import { SETTING_PARAMS } from "./World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "./World/Settings/SETTINGS_PARAMS";
 import { createFallbackSpawn } from "./World/SpawnPoint";
 import { getServerNameFromUrl, worldSeedFor } from "./World/WorldContext";
 import { WorldStorage } from "./World/WorldStorage";

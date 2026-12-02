@@ -4,7 +4,7 @@ import {
 	getLightByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { getPRNGUnit2 } from "../Generation/NoiseAndParameters/Squirrel13";
-import { GLOBAL_VALUES } from "../World/GLOBAL_VALUES";
+import { GLOBAL_VALUES } from "../World/Settings/GLOBAL_VALUES";
 import { BlockFaceTileX, BlockFaceTileY } from "../World/Texture/BlockTextures";
 import { BlockType, isCollidableBlock } from "../World/Texture/BlockType";
 import { FaceName } from "../World/Texture/FaceName";

@@ -1,6 +1,6 @@
 import { logCall } from "../Lib/logDecorators";
 import { Chunk } from "./Chunk/Chunk";
-import { GLOBAL_VALUES } from "./GLOBAL_VALUES";
+import { GLOBAL_VALUES } from "./Settings/GLOBAL_VALUES";
 import type { SpawnPosition } from "./SpawnPoint";
 import {
 	type ChunkReadCoord,

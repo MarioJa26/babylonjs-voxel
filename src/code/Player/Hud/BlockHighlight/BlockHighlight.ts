@@ -12,7 +12,7 @@ import {
 	setShaderUniform,
 } from "@babylonjs/lite";
 import { Map1 } from "@/code/Maps/Map1";
-import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { getTransformedShapeBoxes } from "@/code/World/Shape/BlockShapeTransforms";
 import type { BlockRaycastHit } from "./BlockRaycaster";
 import { resolveBoatBlockContext } from "./BoatBlockContext";

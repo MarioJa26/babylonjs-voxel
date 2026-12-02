@@ -1,4 +1,4 @@
-import { SETTING_PARAMS } from "../../SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import { type SavedChunkEntityData, WorldStorage } from "../../WorldStorage";
 import type { Chunk } from "../Chunk";
 

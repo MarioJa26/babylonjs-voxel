@@ -16,7 +16,7 @@ import { isInCave } from "@/code/Lib/GameRuntimeState";
 import { recordUpdateChunksMs } from "@/code/Lib/StreamingMetrics";
 import { CHUNK_SHIFT } from "@/code/Lib/VoxelMath";
 import { FarTileManager } from "../../FarTiles/FarTileManager";
-import { SETTING_PARAMS } from "../../SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import { Chunk } from "../Chunk";
 import { ChunkWorkerPool } from "../ChunkWorkerPool";
 import { packCoords } from "../DataStructures/ChunkCoords";

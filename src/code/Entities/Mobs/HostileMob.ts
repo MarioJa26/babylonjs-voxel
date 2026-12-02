@@ -17,7 +17,7 @@ import {
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { getChunkFast } from "@/code/World/Chunk/Runtime/ChunkRegistry";
 import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
-import { GLOBAL_VALUES } from "@/code/World/GLOBAL_VALUES";
+import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import {
 	findPathInto,
 	type PathWaypoint,

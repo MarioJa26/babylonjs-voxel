@@ -18,7 +18,7 @@ import { GenerationParams } from "@/code/Generation/NoiseAndParameters/Generatio
 import { isOceanFloorBandChunk } from "@/code/Generation/TerrainHeightMap";
 import { isInCave } from "@/code/Lib/GameRuntimeState";
 import { Map1 } from "@/code/Maps/Map1";
-import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { Chunk } from "../Chunk/Chunk";
 import { facePairIndex } from "../Chunk/Meshing/ChunkFaceMasks";
 import {

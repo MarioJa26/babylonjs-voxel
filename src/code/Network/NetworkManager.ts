@@ -56,7 +56,7 @@ import {
 	ExplosionVisualTier,
 	explosionVisualTier,
 	resetExplosionDedup,
-} from "@/code/World/ExplosionEvents";
+} from "@/code/World/Explosion/ExplosionEvents";
 import { FarTileManager } from "@/code/World/FarTiles/FarTileManager";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
 import { setSpawnPosition } from "@/code/World/SpawnPoint";

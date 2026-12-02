@@ -18,7 +18,7 @@ import {
 } from "@/code/World/Boat/BoatChunk";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import { Axis } from "@/code/World/Collision/VoxelAabbCollider";
-import { SETTING_PARAMS } from "@/code/World/SETTINGS_PARAMS";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import type { IUsable } from "@/code/Interface/IUsable";
 import { CustomBoatControls } from "@/code/Player/Input/Controls/CustomBoatControls";
 import type { Player } from "@/code/Player/Player";
