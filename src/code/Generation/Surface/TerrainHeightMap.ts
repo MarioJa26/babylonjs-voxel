@@ -13,8 +13,8 @@ import {
 } from "../NoiseAndParameters/GenerationParams";
 import { Spline } from "../NoiseAndParameters/Spline";
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
-import { RiverGenerator } from "./RiverGeneration";
 import { computeSeedAsInt } from "../WorldSeed";
+import { RiverGenerator } from "./RiverGeneration";
 
 // ---------------------------------------------------------------------------
 // Constants

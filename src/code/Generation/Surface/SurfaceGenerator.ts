@@ -12,8 +12,9 @@ import {
 	GenerationParams,
 	type GenerationParamsType,
 } from "../NoiseAndParameters/GenerationParams";
-import { RiverGenerator } from "./RiverGeneration";
 import type { IWorldFeature } from "../Structure/IWorldFeature";
+import { createWorldFeatures } from "../WorldFeatures";
+import { RiverGenerator } from "./RiverGeneration";
 import { generateStructures } from "./StructurePlacer";
 import {
 	resolveSolidBlockId,
@@ -29,7 +30,6 @@ import {
 	prefetchChunkCorners,
 	type TerrainNoiseGrid,
 } from "./TerrainHeightMap";
-import { createWorldFeatures } from "../WorldFeatures";
 
 export type PlaceBlockFn = (
 	x: number,
