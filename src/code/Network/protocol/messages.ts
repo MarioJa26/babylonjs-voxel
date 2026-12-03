@@ -18,6 +18,14 @@
  * imports this module via its "@/code/Network/protocol/*" path alias.
  */
 
+// The chat wire format (message type tag + data shape) lives in the standalone
+// @b102/chat package. Re-export the data shape here so the rest of the game
+// keeps importing the protocol from one place, and anchor the tag below to the
+// package's constant so the two can never drift.
+export type { ChatMessageData } from "@b102/chat/protocol";
+
+import { CHAT_MESSAGE_TAG } from "@b102/chat/protocol";
+
 export const MessageType = {
 	// Client → Server
 	PlayerState: 0x01,
@@ -46,7 +54,7 @@ export const MessageType = {
 	ChunkData: 0x15,
 	ChunkUnchanged: 0x16, // Server says "your cached chunk is still valid"
 	WorldTime: 0x17,
-	ChatMessage: 0x18,
+	ChatMessage: CHAT_MESSAGE_TAG,
 	ChunkDataBatch: 0x19,
 	ChunkUnchangedBatch: 0x1c, // Server → client: multiple "still valid" stamps
 	WorldConfig: 0x1a, // Server → client: authoritative world seed on join
@@ -207,12 +215,6 @@ export const MAX_SKIN_BYTES = 16 * 1024;
 export interface PlayerSkinData {
 	index: number;
 	png: Uint8Array;
-}
-
-export interface ChatMessageData {
-	sessionId: string;
-	name: string;
-	message: string;
 }
 
 /** One entry of a S→C MobUpdateBatch: identity + snapshot state. */

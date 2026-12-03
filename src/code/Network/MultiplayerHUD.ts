@@ -1,19 +1,27 @@
 /**
  * MultiplayerHUD — overlay showing connection status, player count, and chat.
+ *
+ * The status bar and player list are game-specific and stay here. The chat is
+ * the reusable `@b102/chat` widget, used as a thin transport:
+ *
+ *   - `handleCommands: false` — this game's MP commands are partly local and
+ *     partly server-authoritative, so the host (NetworkManager.sendChat) is the
+ *     one that interprets them. The widget only forwards raw text and displays
+ *     whatever the host feeds it.
+ *   - `echoLocalMessages: false` — the server relays a player's message back to
+ *     everyone else, and the client echoes the sender's own line, so the widget
+ *     must not also render the typed line locally (that would double-echo).
+ *   - `showNames: true` — messages show a bold `name:` prefix.
  */
 import "@/style/MultiplayerHUD.css";
-import { ChatHistory } from "@/code/Lib/ChatHistory";
+import { Chat } from "@b102/chat/client";
 
 export class MultiplayerHUD {
 	private container: HTMLElement;
 	private statusEl: HTMLElement;
 	private playerCountEl: HTMLElement;
 	private playerListEl: HTMLElement;
-	private chatMessagesEl: HTMLElement;
-	private chatInput: HTMLInputElement;
-	private chatOpen = false;
-	private history = new ChatHistory();
-	private messageCount = 0;
+	private chat: Chat;
 	private _lastNamesKey = "";
 
 	constructor(
@@ -42,42 +50,40 @@ export class MultiplayerHUD {
 		this.playerListEl = document.createElement("div");
 		this.playerListEl.className = "mp-player-list hidden";
 
-		// Chat messages
-		this.chatMessagesEl = document.createElement("div");
-		this.chatMessagesEl.className = "mp-chat-messages";
-
-		// Chat input (hidden until T is pressed)
-		this.chatInput = document.createElement("input");
-		this.chatInput.type = "text";
-		this.chatInput.id = "chat";
-		this.chatInput.className = "mp-chat-input hidden";
-		this.chatInput.placeholder = "Type a message...";
-		this.chatInput.maxLength = 256;
-		this.chatInput.addEventListener("keydown", (e) => {
-			e.stopPropagation();
-			if (e.key === "Enter" && this.chatInput.value.trim()) {
-				this.history.add(this.chatInput.value.trim());
-				this.onSendChat(this.chatInput.value.trim());
-				this.chatInput.value = "";
-				this.closeChat();
-			} else if (e.key === "Escape") {
-				this.closeChat();
-			} else if (e.key === "ArrowUp") {
-				e.preventDefault();
-				const prev = this.history.previous();
-				if (prev !== null) this.chatInput.value = prev;
-			} else if (e.key === "ArrowDown") {
-				e.preventDefault();
-				const next = this.history.next();
-				this.chatInput.value = next ?? "";
-			}
+		// Reusable chat widget (transport mode — see file header). Appended into
+		// the .mp-hud container so it shares the overlay's stacking context and
+		// is torn down with the HUD.
+		this.chat = new Chat({
+			root: this.container,
+			handleCommands: false,
+			echoLocalMessages: false,
+			showNames: true,
+			onSend: (msg) => this.onSendChat(msg),
+			onToggle: (open) => this.onToggleChat(open),
 		});
-		this.chatInput.addEventListener("blur", () => this.closeChat());
+
+		// In transport mode the command set is really the host's (local
+		// NetworkManager + server). Register the names as completion-only so Tab
+		// still autocompletes them — the widget forwards the text, it doesn't
+		// dispatch locally. Keep this in sync with NetworkManager.handleCommand.
+		for (const name of [
+			"g",
+			"gamemode",
+			"tp",
+			"teleport",
+			"seed",
+			"time",
+			"weather",
+			"locate",
+			"find",
+			"h",
+			"help",
+		]) {
+			this.chat.addCompletionName(name);
+		}
 
 		this.container.appendChild(statusBar);
 		this.container.appendChild(this.playerListEl);
-		this.container.appendChild(this.chatMessagesEl);
-		this.container.appendChild(this.chatInput);
 
 		document.body.appendChild(this.container);
 	}
@@ -108,68 +114,23 @@ export class MultiplayerHUD {
 	}
 
 	addChatMessage(name: string, message: string): void {
-		const msgEl = document.createElement("div");
-		msgEl.className = "mp-chat-msg";
-		msgEl.innerHTML = `<span class="mp-chat-name">${this.escapeHtml(name)}:</span> ${this.escapeHtml(message)}`;
-		this.chatMessagesEl.appendChild(msgEl);
-		this.messageCount++;
-		this.#trimToMax();
-		this.#scheduleFade(msgEl, 10000);
+		this.chat.addMessage(message, "player", name);
 	}
 
 	addSystemMessage(text: string): void {
-		const msgEl = document.createElement("div");
-		msgEl.className = "mp-chat-msg mp-chat-system";
-		msgEl.textContent = text;
-		this.chatMessagesEl.appendChild(msgEl);
-		this.messageCount++;
-		this.#trimToMax();
-		this.#scheduleFade(msgEl, 4000);
-	}
-
-	#trimToMax(): void {
-		while (this.chatMessagesEl.children.length > 50) {
-			this.chatMessagesEl.removeChild(this.chatMessagesEl.firstChild!);
-		}
-		this.chatMessagesEl.scrollTop = this.chatMessagesEl.scrollHeight;
-	}
-
-	#scheduleFade(el: HTMLElement, delay: number): void {
-		setTimeout(() => {
-			el.classList.add("mp-chat-msg-fade");
-			setTimeout(() => {
-				if (el.parentNode) el.parentNode.removeChild(el);
-			}, 1000);
-		}, delay);
+		this.chat.addSystem(text);
 	}
 
 	openChat(): void {
-		this.chatOpen = true;
-		this.chatInput.classList.remove("hidden");
-		this.chatInput.value = "";
-		this.history.reset();
-		this.chatInput.focus();
-		this.onToggleChat(true);
+		this.chat.open();
 	}
 
-	private closeChat(): void {
-		if (!this.chatOpen) return;
-		this.chatOpen = false;
-		this.chatInput.classList.add("hidden");
-		this.chatInput.blur();
-		this.onToggleChat(false);
-	}
-
-	private escapeHtml(text: string): string {
-		return text
-			.replace(/&/g, "&amp;")
-			.replace(/</g, "&lt;")
-			.replace(/>/g, "&gt;")
-			.replace(/"/g, "&quot;")
-			.replace(/'/g, "&#39;");
+	closeChat(): void {
+		this.chat.close();
 	}
 
 	dispose(): void {
+		this.chat.dispose();
 		this.container.remove();
 	}
 }

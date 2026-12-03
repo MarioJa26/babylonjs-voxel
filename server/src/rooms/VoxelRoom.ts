@@ -22,6 +22,7 @@
  *    track pending edits without GC pressure.
  */
 import { type Client, ClientState, CloseCode, Room } from "colyseus";
+import { ChatRelay } from "@b102/chat/server";
 import { isNightTimeFraction, MOB_STATS } from "@/code/Entities/Mobs/MobConfig";
 import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap.ts";
 import { computeSeedAsInt } from "@/code/Generation/WorldSeed.ts";
@@ -52,7 +53,6 @@ import {
 	encodeArrowSpawn,
 	encodeBlockEditBatch,
 	encodeBlockEditRejected,
-	encodeChatMessage,
 	encodeChunkData,
 	encodeChunkDataDeflatedPayload,
 	encodeChunkUnchanged,
@@ -832,6 +832,17 @@ export class VoxelRoom extends Room {
 		name: "",
 		message: "",
 	};
+	/**
+	 * Reusable chat relay from the @b102/chat package. It owns the command
+	 * routing decision and the `!`-command registry; the transport below gives
+	 * it the Colyseus send/broadcast primitives. Commands (`!time`, `!weather`)
+	 * are registered in onCreate.
+	 */
+	private readonly chatRelay = new ChatRelay<Client>({
+		sendTo: (client, bytes) => client.sendBytes("binary", bytes),
+		broadcastExcept: (client, bytes) =>
+			this.broadcastBytes("binary", bytes, { except: client }),
+	});
 	private readonly itemDropScratch: ItemDropData = {
 		itemId: 0,
 		stackSize: 0,
@@ -950,6 +961,9 @@ export class VoxelRoom extends Room {
 	async onCreate(options: { worldName?: string; seed?: string }) {
 		this.worldName = options.worldName ?? "default";
 		console.log(`[VoxelRoom] created for world: ${this.worldName}`);
+
+		// Register the room's authoritative chat commands with the relay.
+		this.registerChatCommands();
 
 		this.chunkGen = new ChunkGenerationService();
 		this.seed = this.config.seed;
@@ -1251,33 +1265,37 @@ export class VoxelRoom extends Room {
 		);
 	}
 
-	private handleChatCommand(client: Client, raw: string): boolean {
-		const parts = raw.split(/\s+/);
-		const cmd = parts[0]?.toLowerCase();
-		if (cmd !== "time" && cmd !== "weather") return false;
+	/**
+	 * Register the room's authoritative `!` commands with the chat relay.
+	 *
+	 * The relay handles routing + dispatch; the room supplies the actual time /
+	 * weather logic because it owns the world state. Called once in onCreate.
+	 */
+	private registerChatCommands(): void {
+		this.chatRelay.registerCommand(
+			"time",
+			(args, reply) => this.handleTimeCommand(args, reply),
+		);
+		this.chatRelay.registerCommand(
+			"weather",
+			(args, reply) => this.handleWeatherCommand(args, reply),
+		);
+	}
 
-		const args = parts.slice(1);
-		const reply = (text: string): void => {
-			client.sendBytes(
-				"binary",
-				encodeChatMessage({
-					sessionId: client.sessionId,
-					name: "Server",
-					message: text,
-				}),
-			);
-		};
-
-		if (cmd === "weather") {
-			this.handleWeatherCommand(args, reply);
-			return true;
-		}
-
+	/**
+	 * `!time [<0-1000> | +<amount> | day]` — the current time, or set / advance it.
+	 *
+	 * The server owns the clock, so the change has to happen here.
+	 */
+	private handleTimeCommand(
+		args: string[],
+		reply: (text: string) => void,
+	): void {
 		if (args.length === 0) {
 			reply(
 				`Time: ${Math.round(this.timeOfDay * 1000)} (${timeOfDayLabel(this.timeOfDay)})`,
 			);
-			return true;
+			return;
 		}
 
 		let fraction: number | null = null;
@@ -1300,7 +1318,7 @@ export class VoxelRoom extends Room {
 
 		if (fraction === null) {
 			reply("Usage: !time [<0-1000> | +<amount> | day]");
-			return true;
+			return;
 		}
 
 		this.timeOfDay = fraction;
@@ -1317,7 +1335,6 @@ export class VoxelRoom extends Room {
 		reply(
 			`Time set to ${Math.round(fraction * 1000)} (${timeOfDayLabel(fraction)})`,
 		);
-		return true;
 	}
 
 	/**
@@ -3217,27 +3234,25 @@ export class VoxelRoom extends Room {
 			}
 
 			case MessageType.ChatMessage: {
-				const chat = dec.readChatMessageInto(this.chatScratch);
 				const player = this.players.get(client.sessionId);
 				if (!player) return;
 
-				const trimmed = chat.message.trim();
-				if (trimmed.length === 0) return;
-				const firstChar = trimmed.charCodeAt(0);
+				// The outer dispatcher already consumed the 0x18 type byte.
+				// `readChatMessageInto` reads the chat payload (sessionId, name,
+				// message) — it delegates to the standalone @b102/chat codec.
+				const chat = dec.readChatMessageInto(this.chatScratch);
 
-				if (firstChar === 33 || firstChar === 47) {
-					if (this.handleChatCommand(client, trimmed.slice(1).trim())) break;
-				}
-
-				this.broadcastBytes(
-					"binary",
-					encodeChatMessage({
-						sessionId: client.sessionId,
-						name: player.name,
-						message: chat.message,
-					}),
-					{ except: client },
-				);
+				// Hand off to the reusable relay: it routes `!` commands and
+				// relays plain messages. `name` is the sender's *authoritative*
+				// display name from the room's player map (a client cannot
+				// impersonate another player), so the relayed frame is signed by
+				// the server, not the client's self-declared name.
+				this.chatRelay.handleIncoming({
+					client,
+					sessionId: client.sessionId,
+					name: player.name,
+					message: chat.message,
+				});
 				break;
 			}
 

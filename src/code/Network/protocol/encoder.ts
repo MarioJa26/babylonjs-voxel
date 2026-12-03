@@ -7,6 +7,7 @@
  * module via its "@/code/Network/protocol/*" path alias.
  */
 
+import { readChatStringsInto } from "@b102/chat/protocol";
 import { deflate } from "../../World/Storage/BlobCompression";
 import type { RemoteChunkData } from "../chunk/RemoteChunkProvider";
 import {
@@ -598,10 +599,16 @@ export class BinaryDecoder {
 		return target;
 	}
 
+	/**
+	 * Read a chat message payload (sessionId, name, message) into `target`.
+	 *
+	 * The 0x18 type byte is consumed by the dispatcher before this is called.
+	 * Delegates the actual framing to the standalone @b102/chat codec so the
+	 * string rules have one home; this wrapper just bridges the big decoder's
+	 * buffer/offset to the package's offset-based API.
+	 */
 	readChatMessageInto(target: ChatMessageData): ChatMessageData {
-		target.sessionId = this.readString();
-		target.name = this.readString();
-		target.message = this.readString();
+		this.offset = readChatStringsInto(this.buffer, this.offset, target);
 		return target;
 	}
 

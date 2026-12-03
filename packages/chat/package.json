@@ -1,0 +1,15 @@
+{
+	"name": "@b102/chat",
+	"version": "0.1.0",
+	"type": "module",
+	"private": true,
+	"description": "Standalone, reusable chat: a self-contained binary message codec, a transport-agnostic chat UI, and a pluggable server relay with a !command registry.",
+	"exports": {
+		".": "./src/index.ts",
+		"./protocol": "./src/protocol/index.ts",
+		"./client": "./src/client/index.ts",
+		"./server": "./src/server/index.ts"
+	},
+	"main": "./src/index.ts",
+	"types": "./src/index.ts"
+}

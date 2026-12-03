@@ -76,8 +76,7 @@
 .hotbar-wrapper,
 .hotbar-container,
 .hud-close-button,
-#chat-input,
-.mp-chat-input,
+.b102chat-input,
 #item-tooltip {
 	box-sizing: border-box;
 }
@@ -1345,73 +1344,10 @@
 }
 
 /* ─── Chat ────────────────────────────────────────────────────────────────── */
-
-#chat-container {
-	position: fixed;
-	bottom: var(--chat-bottom); /* above the input bar */
-	left: 20px; /* matches #stats-container left edge */
-	width: min(30vw, 400px);
-	display: flex;
-	flex-direction: column;
-	justify-content: flex-end;
-	pointer-events: none; /* Minecraft-style: text only, never blocks gameplay */
-	font-family: var(--ui-font-family);
-}
-
-#chat-messages {
-	display: flex;
-	flex-direction: column;
-	justify-content: flex-end;
-	gap: 2px;
-}
-
-.chat-message {
-	color: var(--hud-text-muted);
-	word-wrap: break-word;
-	line-height: 1.3;
-	text-shadow: var(--hud-text-shadow);
-}
-
-.chat-message--player {
-	color: var(--hud-text);
-}
-
-.chat-message--system {
-	color: var(--hud-accent);
-	font-style: italic;
-}
-
-.chat-message--command {
-	color: var(--hud-warn);
-}
-
-.chat-message--fade {
-	opacity: 0;
-	transition: opacity 1s ease-out;
-}
-
-#chat-input {
-	position: fixed;
-	bottom: var(
-		--chat-input-bottom
-	); /* sits above the stats block, below the chat box */
-	left: 20px; /* matches #stats-container left edge */
-	width: min(30vw, 400px);
-	box-sizing: border-box;
-
-	background: var(--hud-bg-inset);
-	border: var(--hud-border-width) solid var(--hud-frame-dim);
-	border-radius: var(--hud-radius-sm);
-	color: var(--hud-text);
-	padding: 6px 8px;
-	font-family: var(--ui-font-family);
-	font-size: 1em;
-	outline: none;
-}
-
-#chat-input:focus {
-	border-color: var(--hud-accent);
-}
+/* The chat UI (singleplayer and multiplayer) is the reusable `@b102/chat`
+   widget. Its styles live in the package (chat.css) under `.b102chat-*` and
+   theme themselves off the `--hud-*` tokens below; positioning comes from the
+   `--chat-bottom` / `--chat-input-bottom` vars defined on :root above. */
 
 /* ─── Item Tooltip ────────────────────────────────────────────────────────── */
 
@@ -1754,9 +1690,8 @@ body.hud-hidden #item-tooltip,
 body.hud-hidden #debug-panel,
 body.hud-hidden .debug-panel,
 body.hud-hidden .mp-hud,
-body.hud-hidden #chat-container,
-body.hud-hidden #chat-messages,
-body.hud-hidden #chat-input {
+body.hud-hidden .b102chat-root,
+body.hud-hidden .b102chat-input {
 	/* biome-ignore lint/complexity/noImportantStyles: <Needed to hide elements> */
 	display: none !important;
 }

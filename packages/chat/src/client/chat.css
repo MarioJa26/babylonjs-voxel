@@ -1,0 +1,114 @@
+/*
+ * Reusable chat widget styles.
+ *
+ * Self-contained: every visual is driven by a CSS custom property that has a
+ * sensible built-in fallback, so the widget works standalone AND themes itself
+ * to match a host that defines its own tokens (the game maps these to its
+ * existing HUD tokens). All class names are `b102chat-`-prefixed to avoid
+ * colliding with the host page.
+ */
+
+.b102chat-root {
+	/* Layout + sizing */
+	--b102chat-font-family: var(
+		--ui-font-family,
+		system-ui,
+		-apple-system,
+		sans-serif
+	);
+	--b102chat-left: var(--chat-left, 20px);
+	--b102chat-width: var(--chat-width, min(30vw, 400px));
+	--b102chat-gap: 2px;
+
+	/* Colours (fall back to a neutral palette when the host defines none) */
+	--b102chat-text: var(--hud-text, #e8e8e8);
+	--b102chat-text-muted: var(--hud-text-muted, #b0b0b0);
+	--b102chat-accent: var(--hud-accent, #7cc4ff);
+	--b102chat-warn: var(--hud-warn, #ffd166);
+	--b102chat-name: var(--hud-mana, #9d7bff);
+	--b102chat-bg-inset: var(--hud-bg-inset, rgba(0, 0, 0, 0.45));
+	--b102chat-frame-dim: var(--hud-frame-dim, rgba(255, 255, 255, 0.12));
+	--b102chat-border-width: var(--hud-border-width, 1px);
+	--b102chat-radius-sm: var(--hud-radius-sm, 4px);
+	--b102chat-text-shadow: var(--hud-text-shadow, 0 1px 2px rgba(0, 0, 0, 0.8));
+
+	position: fixed;
+	bottom: var(--chat-bottom, 178px);
+	left: var(--b102chat-left);
+	width: var(--b102chat-width);
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	pointer-events: none; /* Minecraft-style: text only, never blocks gameplay */
+	font-family: var(--b102chat-font-family);
+	z-index: var(--b102chat-z, 10001);
+}
+
+/* Input bar */
+.b102chat-input {
+	position: fixed;
+	bottom: var(--chat-input-bottom, 138px);
+	left: var(--b102chat-left);
+	width: var(--b102chat-width);
+	box-sizing: border-box;
+	padding: 8px 12px;
+
+	background: var(--b102chat-bg-inset);
+	border: var(--b102chat-border-width) solid var(--b102chat-frame-dim);
+	border-radius: var(--b102chat-radius-sm);
+	color: var(--b102chat-text);
+	font-family: var(--b102chat-font-family);
+	font-size: var(--b102chat-font-size, 14px);
+	outline: none;
+	pointer-events: auto;
+}
+
+.b102chat-input.hidden {
+	display: none;
+}
+
+.b102chat-input:focus {
+	border-color: var(--b102chat-accent);
+	box-shadow: var(--hud-focus-ring, 0 0 0 2px rgba(124, 196, 255, 0.3));
+}
+
+/* Message list */
+.b102chat-messages {
+	display: flex;
+	flex-direction: column;
+	justify-content: flex-end;
+	gap: var(--b102chat-gap);
+	max-height: var(--b102chat-max-height, 60vh);
+	overflow-y: auto;
+	scrollbar-width: thin;
+}
+
+.b102chat-message {
+	color: var(--b102chat-text-muted);
+	word-wrap: break-word;
+	line-height: 1.3;
+	text-shadow: var(--b102chat-text-shadow);
+}
+
+.b102chat-message--player {
+	color: var(--b102chat-text);
+}
+
+.b102chat-message--system {
+	color: var(--b102chat-accent);
+	font-style: italic;
+}
+
+.b102chat-message--command {
+	color: var(--b102chat-warn);
+}
+
+.b102chat-name {
+	font-weight: 600;
+	color: var(--b102chat-name);
+}
+
+.b102chat-message--fade {
+	opacity: 0;
+	transition: opacity 1s ease-out;
+}
