@@ -3,8 +3,8 @@ import {
 	flushChunkBoundEntities,
 	flushModifiedChunks,
 } from "../../World/Chunk/ChunkLoadingSystem";
-import { worldLocalStorageKey } from "../../World/WorldContext";
-import { WorldStorage } from "../../World/WorldStorage";
+import { worldLocalStorageKey } from "../../World/Core/WorldContext";
+import { WorldStorage } from "../../World/Core/WorldStorage";
 import type { SavedInventoryState } from "../Inventory/Types/InventoryTypes";
 import type { Player } from "../Player";
 import type { SavedPlayerStats } from "./PlayerStats";

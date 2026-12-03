@@ -3,7 +3,7 @@ import { MainMenu } from "./code/UI/MainMenu";
 import {
 	getServerNameFromUrl,
 	getWorldNameFromUrl,
-} from "./code/World/WorldContext";
+} from "./code/World/Core/WorldContext";
 // PERF: only theme.css is needed for the main menu. HUD stylesheets ship
 // with the game chunk via dynamic import below so `/` doesn't pay for
 // hud/crosshair/item/multiplayer CSS + full TestScene graph upfront.

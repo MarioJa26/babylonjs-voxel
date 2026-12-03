@@ -6,7 +6,7 @@ import {
 	suggestLocatableStructures,
 } from "@/code/Generation/StructureLocator";
 import { computeSeedAsInt } from "@/code/Generation/WorldSeed";
-import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/WorldContext";
+import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/Core/WorldContext";
 
 // ---------------------------------------------------------------------------
 // `!locate` — shared by both chat front-ends.

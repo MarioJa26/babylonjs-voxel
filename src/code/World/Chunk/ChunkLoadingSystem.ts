@@ -5,7 +5,7 @@ import {
 	type SavedChunkData,
 	type SavedChunkEntityData,
 	WorldStorage,
-} from "../WorldStorage";
+} from "../Core/WorldStorage";
 import { addChunkDisposeHook, Chunk, persistDirtyChunks } from "./Chunk";
 import { ChunkWorkerPool } from "./ChunkWorkerPool";
 import { packCoords } from "./DataStructures/ChunkCoords";

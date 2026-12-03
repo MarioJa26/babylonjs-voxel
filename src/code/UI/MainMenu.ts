@@ -31,7 +31,7 @@ import {
 	WORLD_SEED_BASE_KEY,
 	worldLocalStorageKey,
 	worldPath,
-} from "../World/WorldContext";
+} from "../World/Core/WorldContext";
 import { loadGameSettings, saveGameSettings } from "./GameSettings";
 import "./MainMenu.css";
 import worldNames from "./worldNames.json";

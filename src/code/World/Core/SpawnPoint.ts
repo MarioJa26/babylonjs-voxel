@@ -1,12 +1,12 @@
 import { CHUNK_SIZE, worldToChunkCoord } from "@/code/Lib/VoxelMath";
-import { getFinalTerrainHeight } from "../Generation/Surface/TerrainHeightMap";
+import { getFinalTerrainHeight } from "../../Generation/Surface/TerrainHeightMap";
 import {
 	getBlockByWorldCoords,
 	getLightByWorldCoords,
 	setBlock,
-} from "./Chunk/ChunkLoadingSystem";
-import { areChunksLoadedAround } from "./Chunk/Loading/ChunkReadiness";
-import { isLiquidBlockId } from "./Liquid/LiquidRegistry";
+} from "../Chunk/ChunkLoadingSystem";
+import { areChunksLoadedAround } from "../Chunk/Loading/ChunkReadiness";
+import { isLiquidBlockId } from "../Liquid/LiquidRegistry";
 
 export interface SpawnPosition {
 	x: number;

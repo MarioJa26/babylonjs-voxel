@@ -1,5 +1,5 @@
 import type { SceneContext, Vec3 } from "@babylonjs/lite";
-import type { SavedChunkEntityData } from "@/code/World/WorldStorage";
+import type { SavedChunkEntityData } from "@/code/World/Core/WorldStorage";
 
 export interface Mob {
 	position: Vec3;

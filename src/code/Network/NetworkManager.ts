@@ -59,9 +59,9 @@ import {
 } from "@/code/World/Explosion/ExplosionEvents";
 import { FarTileManager } from "@/code/World/FarTiles/FarTileManager";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
-import { setSpawnPosition } from "@/code/World/SpawnPoint";
-import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/WorldContext";
-import { WorldStorage } from "@/code/World/WorldStorage";
+import { setSpawnPosition } from "@/code/World/Core/SpawnPoint";
+import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/Core/WorldContext";
+import { WorldStorage } from "@/code/World/Core/WorldStorage";
 import { RemoteChunkProvider } from "./chunk/RemoteChunkProvider";
 import { MultiplayerHUD } from "./MultiplayerHUD";
 import { NetClient, type RemotePlayer } from "./NetClient";

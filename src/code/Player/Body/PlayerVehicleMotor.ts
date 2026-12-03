@@ -43,7 +43,7 @@ import {
 	getFenceDynamicShape,
 	isFenceBlockId,
 } from "@/code/World/Shape/FenceConnect";
-import { getSpawnPosition, isSpawnPrepared } from "@/code/World/SpawnPoint";
+import { getSpawnPosition, isSpawnPrepared } from "@/code/World/Core/SpawnPoint";
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
 import type { PlayerCamera } from "../Camera/PlayerCamera";
 import {

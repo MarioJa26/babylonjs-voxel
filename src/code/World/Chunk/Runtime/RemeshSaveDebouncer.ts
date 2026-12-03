@@ -1,4 +1,4 @@
-import { WorldStorage } from "../../WorldStorage";
+import { WorldStorage } from "../../Core/WorldStorage";
 import { Chunk } from "../Chunk";
 
 const REMESH_SAVE_DEBOUNCE_MS = 500;

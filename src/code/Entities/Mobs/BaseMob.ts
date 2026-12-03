@@ -24,7 +24,7 @@ import {
 	isFenceBlockId,
 } from "@/code/World/Shape/FenceConnect";
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
-import type { SavedChunkEntityData } from "@/code/World/WorldStorage";
+import type { SavedChunkEntityData } from "@/code/World/Core/WorldStorage";
 import type { Mob } from "./Mob";
 
 const STEP_SIZE = 0.2;

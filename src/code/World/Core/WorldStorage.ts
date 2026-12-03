@@ -1,6 +1,6 @@
-import { logCall } from "../Lib/logDecorators";
-import { Chunk } from "./Chunk/Chunk";
-import { GLOBAL_VALUES } from "./Settings/GLOBAL_VALUES";
+import { logCall } from "../../Lib/logDecorators";
+import { Chunk } from "../Chunk/Chunk";
+import { GLOBAL_VALUES } from "../Settings/GLOBAL_VALUES";
 import type { SpawnPosition } from "./SpawnPoint";
 import {
 	type ChunkReadCoord,
@@ -8,7 +8,7 @@ import {
 	isCacheResetError,
 	LevelDbChunkStore,
 	packChunkKeyNumeric,
-} from "./Storage/LevelDbChunkStore";
+} from "../Storage/LevelDbChunkStore";
 import {
 	deserializeEntities,
 	deserializeVoxelDataShared,
@@ -16,7 +16,7 @@ import {
 	type SavedChunkEntityData,
 	serializeEntities,
 	serializeVoxelData,
-} from "./Storage/VoxelSerializer";
+} from "../Storage/VoxelSerializer";
 import {
 	getServerNameFromUrl,
 	getWorldNameFromUrl,

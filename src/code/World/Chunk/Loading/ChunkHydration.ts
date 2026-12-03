@@ -1,4 +1,4 @@
-import type { SavedChunkData } from "../../WorldStorage";
+import type { SavedChunkData } from "../../Core/WorldStorage";
 import type { Chunk } from "../Chunk";
 
 /**

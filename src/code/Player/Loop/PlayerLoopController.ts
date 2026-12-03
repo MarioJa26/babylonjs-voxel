@@ -80,7 +80,7 @@ import {
 	publishGpuPressure,
 	resetGpuPressure,
 } from "../../World/Shader/liteGpuBuffer";
-import { onSpawnPrepared } from "../../World/SpawnPoint";
+import { onSpawnPrepared } from "../../World/Core/SpawnPoint";
 import { isCollidableBlock } from "../../World/Texture/BlockType";
 import type { CameraFrameState, PlayerCamera } from "../Camera/PlayerCamera";
 import {

@@ -20,7 +20,7 @@ import {
 	flushChunkBoundEntities,
 	updateChunksAround,
 } from "../../World/Chunk/ChunkLoadingSystem";
-import { WorldStorage } from "../../World/WorldStorage";
+import { WorldStorage } from "../../World/Core/WorldStorage";
 import type { Player } from "../Player";
 import type { Crosshair } from "./Crosshair/Crosshair";
 import {

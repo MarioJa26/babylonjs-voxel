@@ -7,7 +7,7 @@ import {
 } from "@/code/Player/Commands/LocateCommand";
 import { runWeatherCommand } from "@/code/Player/Commands/WeatherCommand";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
-import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/WorldContext";
+import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/Core/WorldContext";
 import type { Player } from "../Player";
 import { Gamemodes } from "../State/PlayerStats";
 

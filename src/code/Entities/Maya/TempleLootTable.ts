@@ -11,7 +11,7 @@ import {
 import { computeSeedAsInt } from "@/code/Generation/WorldSeed";
 import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
 import type { SavedBlockInventory } from "@/code/World/BlockInventory/BlockInventoryManager";
-import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/WorldContext";
+import { getWorldNameFromUrl, worldSeedFor } from "@/code/World/Core/WorldContext";
 
 // ---------------------------------------------------------------------------
 // Deterministic loot for Maya temple caches.

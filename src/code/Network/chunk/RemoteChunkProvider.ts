@@ -56,7 +56,7 @@ import {
 	deserializeVoxelDataShared,
 	serializeVoxelData,
 } from "../../World/Storage/VoxelSerializer";
-import { mpLocalCacheName } from "../../World/WorldContext";
+import { mpLocalCacheName } from "../../World/Core/WorldContext";
 import type { NetClient } from "../NetClient";
 import {
 	BinaryDecoder,

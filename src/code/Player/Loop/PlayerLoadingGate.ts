@@ -9,7 +9,7 @@ import {
 	getSpawnPosition,
 	isSpawnPrepared,
 	setSpawnPosition,
-} from "../../World/SpawnPoint";
+} from "../../World/Core/SpawnPoint";
 import type { Player } from "../Player";
 
 const PREFIX = "[PlayerLoadingGate]";

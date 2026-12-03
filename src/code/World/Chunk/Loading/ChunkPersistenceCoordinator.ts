@@ -1,5 +1,5 @@
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
-import { type SavedChunkEntityData, WorldStorage } from "../../WorldStorage";
+import { type SavedChunkEntityData, WorldStorage } from "../../Core/WorldStorage";
 import type { Chunk } from "../Chunk";
 
 export interface ChunkPersistenceCoordinatorAdapter {
@@ -35,7 +35,7 @@ export class ChunkPersistenceCoordinator {
 	private readonly candidateChunkIdsScratch: bigint[] = [];
 	private readonly batchItemsScratch: {
 		chunkId: bigint;
-		entities: import("../../WorldStorage").SavedChunkEntityData[];
+		entities: import("../../Core/WorldStorage").SavedChunkEntityData[];
 	}[] = [];
 
 	public constructor(
