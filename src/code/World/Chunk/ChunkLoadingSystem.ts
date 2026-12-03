@@ -1,11 +1,11 @@
 ﻿import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import { worldToBlockCoord, worldToChunkCoord } from "@/code/Lib/VoxelMath";
-import { SETTING_PARAMS } from "../Settings/SETTINGS_PARAMS";
 import {
 	type SavedChunkData,
 	type SavedChunkEntityData,
 	WorldStorage,
 } from "../Core/WorldStorage";
+import { SETTING_PARAMS } from "../Settings/SETTINGS_PARAMS";
 import { addChunkDisposeHook, Chunk, persistDirtyChunks } from "./Chunk";
 import { ChunkWorkerPool } from "./ChunkWorkerPool";
 import { packCoords } from "./DataStructures/ChunkCoords";

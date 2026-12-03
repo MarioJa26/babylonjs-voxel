@@ -58,6 +58,7 @@ import {
 	processWaterUpdate,
 	scheduleChunkWaterUpdates,
 } from "../../World/Chunk/Simulation/WaterSimulation";
+import { onSpawnPrepared } from "../../World/Core/SpawnPoint";
 import { FarTileManager } from "../../World/FarTiles/FarTileManager";
 import {
 	getLiquidDefinitionBySourceId,
@@ -80,7 +81,6 @@ import {
 	publishGpuPressure,
 	resetGpuPressure,
 } from "../../World/Shader/liteGpuBuffer";
-import { onSpawnPrepared } from "../../World/Core/SpawnPoint";
 import { isCollidableBlock } from "../../World/Texture/BlockType";
 import type { CameraFrameState, PlayerCamera } from "../Camera/PlayerCamera";
 import {

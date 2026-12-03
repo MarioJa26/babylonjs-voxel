@@ -3,11 +3,10 @@ import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "@/code/Lib/FrameWorkBudget";
 import type { RemoteChunkProvider } from "../../Network/chunk/RemoteChunkProvider";
 import { RemoteGenerationPump } from "../../Network/chunk/RemoteGenerationPump";
-
-import { SETTING_PARAMS } from "../Settings/SETTINGS_PARAMS";
-import { shapeInitPromise } from "../Shape/BlockShapes";
 import { getWorldNameFromUrl, worldSeedFor } from "../Core/WorldContext";
 import { WorldStorage } from "../Core/WorldStorage";
+import { SETTING_PARAMS } from "../Settings/SETTINGS_PARAMS";
+import { shapeInitPromise } from "../Shape/BlockShapes";
 import { addChunkDisposeHook, Chunk } from "./Chunk";
 import { packCoords } from "./DataStructures/ChunkCoords";
 import type { MeshData } from "./DataStructures/MeshData";

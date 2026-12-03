@@ -1,4 +1,4 @@
-﻿import type { Mesh } from "@babylonjs/lite";
+import type { Mesh } from "@babylonjs/lite";
 import { frameClock } from "@/code/Lib/FrameClock";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "@/code/Lib/FrameWorkBudget";
 import { notePipelineWork } from "@/code/Lib/PipelineStats";
@@ -10,6 +10,7 @@ import {
 	noteChunkStage,
 } from "@/code/World/Chunk/Loading/ChunkPipeline";
 import {
+	OCTREE_GROUP_EXTENT,
 	octreeClear,
 	octreeInsert,
 	octreeRemove,
@@ -87,8 +88,41 @@ export interface MergedMeshGroup {
 	gridZ: number;
 	lodBucket: number;
 	minLodLevel: number;
-	members: Map<number, ChunkMemberData>;
-	membersArray: ChunkMemberData[];
+
+	/*
+	 * Fixed 64-slot member table indexed by localIndex (the chunk's 4-bit
+	 * position within the 4×4—4 cell × unique per chunk in a group). Replaces
+	 * the old Map<number, ChunkMemberData> + parallel membersArray: lookup is
+	 * O(1) without a hash, insert/remove touch no Map internals, and the
+	 * rebuild loops scan a fixed, densely-shaped array instead of a growing
+	 * JS array. memberCount tracks live entries (slots are null when free).
+	 */
+	members: (ChunkMemberData | null)[];
+	memberCount: number;
+
+	/*
+	 * Stamp of the last BFS query in which any member chunk of this group was
+	 * visited by the occlusion culler's BFS. Maintained O(1) per group by the
+	 * culler: resetChunkBfs writes it whenever it stamps a chunk, and
+	 * assignChunkToGroup folds in a late stamp when a chunk joins (or re-joins)
+	 * a group *after* the BFS has already reached it. Replaces the old
+	 * per-sweep O(members) scan of membersArray checking each chunk's
+	 * bfsQueryId. 0 = never reached (initial / pre-BFS state).
+	 */
+	bfsQueryId: number;
+
+	/*
+	 * The culled state last APPLIED to this group's three meshes by the culler
+	 * (applyGroupCulled in OcclusionCuller). Lets that apply skip the three
+	 * setMeshCulled calls entirely when the decision is unchanged (the common
+	 * case for a stationary camera). A fresh group starts not-culled
+	 * (visible), matching the freshly-created mesh. A mesh replacement
+	 * inherits the same state via carryMeshCulled, and first-time layer
+	 * creation re-applies it in the ChunkMesher rebuild consumer, so this
+	 * stays consistent without extra bookkeeping.
+	 */
+	lastCulled: boolean;
+
 	totalOpaqueFaces: number;
 	totalWaterFaces: number;
 	totalCutoutFaces: number;
@@ -127,6 +161,30 @@ export interface MergedMeshGroup {
 	dirtyWaterRanges: MergedFaceRange[] | null;
 	dirtyCutoutRanges: MergedFaceRange[] | null;
 
+	/*
+	 * Cached Uint32 word views over the layer buffers, for the chunk-index OR
+	 * pass in rebuildGroupData. Previously a fresh `new Uint32Array(...)` view
+	 * was allocated per rebuild (up to 3x), which churned the GC during
+	 * streaming. The view is valid as long as the wrapping buffer (the layer
+	 * data array) is unchanged, so each cache is keyed on that array's
+	 * identity — a grow/shrink replaces the array, which invalidates the cache
+	 * automatically (no explicit teardown needed).
+	 */
+	opaqueWordView: Uint32Array | null;
+	opaqueWordViewSrc: Uint8Array | null;
+	waterWordView: Uint32Array | null;
+	waterWordViewSrc: Uint8Array | null;
+	cutoutWordView: Uint32Array | null;
+	cutoutWordViewSrc: Uint8Array | null;
+
+	/*
+	 * Marker: is this group currently held in the flush distance-rings? The
+	 * rings are a scheduling overlay on the authoritative `dirtyGroups` Set;
+	 * this flag is what reconcileFlushRings() checks to detect drift and
+	 * rebuild. Never true for a group that is not in dirtyGroups.
+	 */
+	inFlushRing: boolean;
+
 	opaqueMeshRef: any | null;
 	waterMeshRef: any | null;
 	cutoutMeshRef: any | null;
@@ -159,16 +217,221 @@ const MAX_GROUP_MEMBERS = GROUP_SIZE * GROUP_SIZE * GROUP_SIZE;
 const groups = new Map<number, MergedMeshGroup>();
 const dirtyGroups = new Set<MergedMeshGroup>();
 
-// Set whenever group membership or mesh refs change (new/removed members,
-// rebuilt meshes). The occlusion culler consumes it once per frame to force a
-// visibility sweep even when the camera is standing still — otherwise rebuilt
-// meshes come back forced-visible and stay unculled until the camera moves.
-let _groupsMutatedSinceSweep = false;
+/*
+ * Topology-change tracking (replaces the old `_groupsMutatedSinceSweep`
+ * blanket flag).
+ *
+ * The old design set a module flag on EVERY `markGroupDirty` call (i.e. on
+ * every chunk assign/remove — every streaming frame) and the culler turned that
+ * into a full O(all groups) pass, which defeated both the 3-frame sweep
+ * amortization and the octree culled-subtree cache during streaming.
+ *
+ * Now this flag is set ONLY when group topology actually changes: a group is
+ * created (its first chunk joins) or destroyed (its last chunk leaves). Those
+ * are the cases that move which subtrees exist and that introduce a fresh
+ * VISIBLE mesh the culler must reach. They are rare relative to per-chunk
+ * dirties, so the culler can safely turn them into a full pass without the
+ * per-frame cost the old blanket flag caused.
+ *
+ * Rebuilt meshes need no such flag: a replaced mesh inherits its culled state
+ * via carryMeshCulled, and the octree marks its own path dirty on group
+ * create/destroy so a cached-culled subtree is re-emitted.
+ */
+let _topologyChangedSinceSweep = false;
 
-export function consumeGroupsMutated(): boolean {
-	const mutated = _groupsMutatedSinceSweep;
-	_groupsMutatedSinceSweep = false;
-	return mutated;
+export function consumeTopologyChanged(): boolean {
+	const changed = _topologyChangedSinceSweep;
+	_topologyChangedSinceSweep = false;
+	return changed;
+}
+
+function noteTopologyChanged(): void {
+	_topologyChangedSinceSweep = true;
+}
+
+/*
+ * Distance-ordered flush queue (replaces the old per-flush whole-set snapshot
+ * copy, which was O(backlog) every frame during deep streaming).
+ *
+ * `dirtyGroups` (the Set) stays the AUTHORITATIVE record of what is dirty. The
+ * rings below are a pure SCHEDULING structure over it: dirty groups are
+ * distributed into coarse distance rings (one ring per 8-group block from the
+ * camera) so a flush processes the NEAREST dirty groups first — which is what
+ * keeps the visible frustum current while a backlog drains — and re-queues the
+ * rest.
+ *
+ * The win vs the snapshot:
+ *  - Inserting a newly-dirty group is O(1) (a ring push + a marker) instead of
+ *    being part of a full O(backlog) array rebuild. When the camera is
+ *    stationary (the common streaming case) the rings are built once and then
+ *    only O(1)-pushed on — the exact O(all groups)/frame cost the review
+ *    called out.
+ *  - A flush iterates the rings directly instead of copying the whole set, so
+ *    there is no O(backlog) snapshot allocation/copy.
+ *
+ * Safety: the rings can never LOSE a group. Every flush begins with a reconcile
+ * that compares the ring contents against the authoritative Set (via the
+ * `inFlushRing` marker) and rebuilds the rings from the Set if they disagree,
+ * so the worst case degrades to today's Set-ordered behavior, never to a
+ * frozen group. The camera position (in group units) is updated by the
+ * occlusion culler each frame; when it moves and groups are pending, the rings
+ * are rebuilt around the new camera so the nearest-first order stays correct.
+ *
+ * Each ring is its own contiguous array (no shared storage / head offsets), so
+ * removal is a standard in-place swap-with-tail and insertion is a push.
+ */
+const MAX_FLUSH_RINGS = 64;
+const _flushRings: MergedMeshGroup[][] = new Array(MAX_FLUSH_RINGS);
+for (let _ringInit = 0; _ringInit < MAX_FLUSH_RINGS; _ringInit++) {
+	_flushRings[_ringInit] = [];
+}
+
+// Camera position in GROUP units (group = 4 chunks), set each frame by the
+// occlusion culler. -1 = unknown (first frame); the first flush with a real
+// camera orders the rings nearest-first around it.
+let _camGroupX = -1;
+let _camGroupY = -1;
+let _camGroupZ = -1;
+
+/**
+ * Tells the flush scheduler where the camera is, in WORLD units. Called once
+ * per frame by the occlusion culler (which already reads the camera position
+ * for its sweep) so MergedMeshManager never has to reach for the camera
+ * itself. The position is quantized to group units: closer than one group
+ * block does not change any group's ring, so the rings are only rebuilt when
+ * the camera crosses an 8-chunk boundary — not on every sub-pixel move.
+ */
+export function notifyMergedFlushCamera(
+	worldX: number,
+	worldY: number,
+	worldZ: number,
+): void {
+	const groupExtent = OCTREE_GROUP_EXTENT;
+	const groupX = Math.floor(worldX / groupExtent);
+	const groupY = Math.floor(worldY / groupExtent);
+	const groupZ = Math.floor(worldZ / groupExtent);
+
+	const changed =
+		groupX !== _camGroupX || groupY !== _camGroupY || groupZ !== _camGroupZ;
+
+	_camGroupX = groupX;
+	_camGroupY = groupY;
+	_camGroupZ = groupZ;
+
+	if (changed && _flushRingTotalCount() > 0) {
+		// The camera crossed a group block, so the rings' nearest-first order
+		// is stale. Rebuild from the (unchanged) dirty set around the new
+		// camera.
+		rebuildFlushRings();
+	}
+}
+
+function _flushRingTotalCount(): number {
+	let total = 0;
+	for (let r = 0; r < MAX_FLUSH_RINGS; r++) {
+		total += _flushRings[r]!.length;
+	}
+	return total;
+}
+
+function flushRingFor(group: MergedMeshGroup): number {
+	const dx = group.gridX - _camGroupX;
+	const dy = group.gridY - _camGroupY;
+	const dz = group.gridZ - _camGroupZ;
+
+	// Coarse Chebyshev distance (one ring per 8-group block). Cheaper than a
+	// sqrt and fine for scheduling order (ties within a ring are irrelevant).
+	let d = dx < 0 ? -dx : dx;
+	const ay = dy < 0 ? -dy : dy;
+	const az = dz < 0 ? -dz : dz;
+
+	if (ay > d) d = ay;
+	if (az > d) d = az;
+
+	let ring = d >> 3;
+
+	if (ring < 0) ring = 0;
+	if (ring >= MAX_FLUSH_RINGS) ring = MAX_FLUSH_RINGS - 1;
+
+	return ring;
+}
+
+function rebuildFlushRings(): void {
+	// Clear stale markers from the old rings (same group objects are reused).
+	for (let r = 0; r < MAX_FLUSH_RINGS; r++) {
+		const ring = _flushRings[r]!;
+
+		for (let i = 0; i < ring.length; i++) {
+			ring[i]!.inFlushRing = false;
+			ring[i] = null as unknown as MergedMeshGroup;
+		}
+
+		ring.length = 0;
+	}
+
+	for (const group of dirtyGroups) {
+		const ring = _flushRings[flushRingFor(group)]!;
+
+		ring.push(group);
+		group.inFlushRing = true;
+	}
+}
+
+function insertIntoFlushRings(group: MergedMeshGroup): void {
+	if (group.inFlushRing) return;
+
+	_flushRings[flushRingFor(group)]!.push(group);
+	group.inFlushRing = true;
+}
+
+/**
+ * Removes a group from whichever ring holds it (in-place swap-with-tail).
+ * Returns false if the group is not present — callers fall back to the Set as
+ * truth.
+ */
+function removeFromFlushRings(group: MergedMeshGroup): boolean {
+	if (!group.inFlushRing) return false;
+
+	for (let r = 0; r < MAX_FLUSH_RINGS; r++) {
+		const ring = _flushRings[r]!;
+		const length = ring.length;
+
+		for (let i = 0; i < length; i++) {
+			if (ring[i] === group) {
+				const last = ring[length - 1]!;
+				ring[i] = last;
+				last.inFlushRing = true;
+				ring.length = length - 1;
+				group.inFlushRing = false;
+				return true;
+			}
+		}
+	}
+
+	group.inFlushRing = false;
+	return false;
+}
+
+/**
+ * Runs once per flush to guarantee the rings can never drift from the
+ * authoritative `dirtyGroups` Set. If the counts agree and every Set member is
+ * marked in the rings, the rings are consistent (a ring entry is always a Set
+ * member — insertion only happens alongside a Set add — so membership implies
+ * count match). A mismatch rebuilds the rings from the Set — degrading to Set
+ * order, never to a lost group.
+ */
+function reconcileFlushRings(): void {
+	if (_flushRingTotalCount() !== dirtyGroups.size) {
+		rebuildFlushRings();
+		return;
+	}
+
+	for (const group of dirtyGroups) {
+		if (!group.inFlushRing) {
+			rebuildFlushRings();
+			return;
+		}
+	}
 }
 
 const _opaqueFaceCounts = new Uint32Array(MAX_GROUP_MEMBERS);
@@ -184,6 +447,77 @@ const FACE_WORDS = 3;
 const MIN_SLOT_FACES = 32;
 const COMPACT_MIN_WASTE_FACES = 1024;
 const LAYER_SHRINK_MIN_CAPACITY_FACES = 2048;
+
+/*
+ * Capacity classes (size-class pooling).
+ *
+ * A layer's backing buffer is sized to a fixed ladder of face counts (1.25x
+ * growth steps, bottomed at 256 faces and capped at the arena limit) instead of
+ * the exact needed count or a raw 2x doubling. Grow and shrink both snap to the
+ * nearest class, so same-sized buffers are byte-identical and the Uint8 pool
+ * below reuses them across groups (the pool is keyed by byte length). Without
+ * classes, every group grew to its own arbitrary size and the pool saw a unique
+ * key per allocation — the whole point of size-class pooling is to collapse
+ * those into a small number of shared sizes.
+ *
+ * The 1.25x step also gives ~1.25x headroom above the current extent, so an
+ * extent wiggling within a class no longer triggers a grow (the old 2x doubling
+ * left up to 2x slack in the buffer).
+ */
+const CAPACITY_MIN_FACES = 256;
+const CAPACITY_GROWTH = 1.25;
+
+/**
+ * Built LAZILY on first use, not at module load: the top of the ladder is the
+ * arena limit (maxFacesPerArena), which is derived from the GPU device's
+ * storage-binding size and is only known after PackedChunkMesh has
+ * initialized. Building at import time would bake in the 128 MB default and
+ * silently mis-cap every buffer. disposeAll resets it so a rebuilt world
+ * (potentially on a different device/limit) rebuilds a correct ladder.
+ */
+let _capacityLadder: number[] | null = null;
+
+function buildCapacityLadder(maxFaces: number): number[] {
+	const ladder: number[] = [];
+
+	for (let size = CAPACITY_MIN_FACES; ; ) {
+		if (size >= maxFaces) {
+			ladder.push(maxFaces);
+			break;
+		}
+		ladder.push(size);
+		size = Math.ceil(size * CAPACITY_GROWTH);
+	}
+
+	return ladder;
+}
+
+function capacityLadder(): number[] {
+	return (_capacityLadder ??= buildCapacityLadder(maxFacesPerArena()));
+}
+
+/**
+ * Smallest capacity class that holds `faceCount` faces. Always within the
+ * ladder's bounds (top class == the arena limit), so a caller whose
+ * `maximumFaces` is the arena limit does not need an extra clamp.
+ */
+function capacityClassFor(faceCount: number): number {
+	const ladder = capacityLadder();
+	let lo = 0;
+	let hi = ladder.length - 1;
+
+	while (lo < hi) {
+		const mid = (lo + hi) >>> 1;
+
+		if (ladder[mid]! < faceCount) {
+			lo = mid + 1;
+		} else {
+			hi = mid;
+		}
+	}
+
+	return ladder[lo]!;
+}
 
 // rebuildGroupData is synchronous, so one module-level result is sufficient.
 const _slotResult: SlotResult = { offset: 0, faces: 0 };
@@ -226,6 +560,107 @@ function clearSlotHoleArray(array: SlotHole[]): void {
 	}
 
 	array.length = 0;
+}
+
+// ---------------------------------------------------------------------------
+// ChunkMemberData pool
+// ---------------------------------------------------------------------------
+
+const _memberDataPool: ChunkMemberData[] = [];
+const MAX_POOLED_MEMBER_DATA = 1024;
+
+/**
+ * Acquire (or reuse) a ChunkMemberData. Pooled so a chunk streaming in and out
+ * of a group does not allocate a fresh 15-field object every time — the old
+ * design built one per assignChunkToGroup call.
+ */
+function makeChunkMemberData(
+	chunk: Chunk,
+	opaqueData: MeshData | null,
+	waterData: MeshData | null,
+	cutoutData: MeshData | null,
+	localIndex: number,
+): ChunkMemberData {
+	const memberData = _memberDataPool.pop();
+
+	if (memberData) {
+		memberData.chunkId = chunk.numericId;
+		memberData.chunk = chunk;
+		memberData.opaqueData = opaqueData;
+		memberData.waterData = waterData;
+		memberData.cutoutData = cutoutData;
+		memberData.localIndex = localIndex;
+		memberData.lastBuiltOpaque = null;
+		memberData.lastBuiltWater = null;
+		memberData.lastBuiltCutout = null;
+		memberData.slotOpaqueOffset = 0;
+		memberData.slotOpaqueFaces = 0;
+		memberData.slotWaterOffset = 0;
+		memberData.slotWaterFaces = 0;
+		memberData.slotCutoutOffset = 0;
+		memberData.slotCutoutFaces = 0;
+		return memberData;
+	}
+
+	return {
+		chunkId: chunk.numericId,
+		chunk,
+		opaqueData,
+		waterData,
+		cutoutData,
+		localIndex,
+		lastBuiltOpaque: null,
+		lastBuiltWater: null,
+		lastBuiltCutout: null,
+		slotOpaqueOffset: 0,
+		slotOpaqueFaces: 0,
+		slotWaterOffset: 0,
+		slotWaterFaces: 0,
+		slotCutoutOffset: 0,
+		slotCutoutFaces: 0,
+	};
+}
+
+function releaseChunkMemberData(memberData: ChunkMemberData): void {
+	if (_memberDataPool.length >= MAX_POOLED_MEMBER_DATA) return;
+
+	// Null the Chunk/MeshData refs so a pooled record never keeps a chunk (and
+	// its block arrays) alive while it sits in the pool.
+	memberData.chunk = null as unknown as Chunk;
+	memberData.chunkId = 0;
+	memberData.opaqueData = null;
+	memberData.waterData = null;
+	memberData.cutoutData = null;
+	memberData.localIndex = 0;
+	memberData.lastBuiltOpaque = null;
+	memberData.lastBuiltWater = null;
+	memberData.lastBuiltCutout = null;
+	memberData.slotOpaqueOffset = 0;
+	memberData.slotOpaqueFaces = 0;
+	memberData.slotWaterOffset = 0;
+	memberData.slotWaterFaces = 0;
+	memberData.slotCutoutOffset = 0;
+	memberData.slotCutoutFaces = 0;
+	_memberDataPool.push(memberData);
+}
+
+/**
+ * Releases every live member of a group's member table and nulls the slots.
+ * Used by disposeAll / clearDiscardedGroup when a group is being torn down.
+ */
+function clearMemberTable(group: MergedMeshGroup): void {
+	const members = group.members;
+
+	for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+		const memberData = members[i]!;
+
+		if (memberData !== null) {
+			releaseChunkMemberData(memberData);
+			members[i] = null;
+		}
+	}
+
+	group.memberCount = 0;
 }
 
 function pushReleasedSlot(
@@ -492,6 +927,12 @@ function slotClassFor(count: number, maximumFaces: number): number {
 // ---------------------------------------------------------------------------
 
 const _rangePool: MergedFaceRange[] = [];
+// Cap the pool so a long streaming session (where released ranges routinely
+// outpace re-acquisition) does not retain a large number of tiny {start,
+// count} objects for nothing. A group rebuild only ever needs a handful of
+// ranges, so 4096 is far above any steady-state need yet bounds the worst case
+// to ~100 KB of pooled objects.
+const MAX_POOLED_RANGES = 4096;
 
 function acquireRange(start: number, count: number): MergedFaceRange {
 	const r = _rangePool.pop();
@@ -501,6 +942,12 @@ function acquireRange(start: number, count: number): MergedFaceRange {
 		return r;
 	}
 	return { start, count };
+}
+
+function releaseRange(range: MergedFaceRange): void {
+	if (_rangePool.length < MAX_POOLED_RANGES) {
+		_rangePool.push(range);
+	}
 }
 
 /**
@@ -644,7 +1091,7 @@ function pushDirtyRange(
 	}
 
 	for (let i = first + 1; i < last; i++) {
-		_rangePool.push(ranges[i]);
+		releaseRange(ranges[i]!);
 	}
 
 	ranges.splice(first + 1, redundantCount);
@@ -667,7 +1114,7 @@ function pushFullDirtyRange(
 	if (count <= 0) return;
 
 	for (let i = 0; i < ranges.length; i++) {
-		_rangePool.push(ranges[i]);
+		releaseRange(ranges[i]!);
 	}
 	ranges.length = 0;
 
@@ -695,7 +1142,7 @@ function clipDirtyRanges(ranges: MergedFaceRange[], extentFaces: number): void {
 		const range = ranges[i];
 
 		if (range.start >= extentFaces) {
-			_rangePool.push(range);
+			releaseRange(range);
 			continue;
 		}
 
@@ -728,7 +1175,7 @@ function takeDirtyRanges(
 
 	if (ranges) {
 		for (let i = 0; i < ranges.length; i++) {
-			_rangePool.push(ranges[i]);
+			releaseRange(ranges[i]!);
 		}
 
 		ranges.length = 0;
@@ -746,10 +1193,26 @@ function takeDirtyRanges(
 	return ranges;
 }
 
+// True while flushDirtyMergedGroups is inside its main loop. A markGroupDirty
+// during the pass (a rebuild callback re-dirtying a group) must NOT insert
+// into the rings yet: re-inserting at a ring's tail would let the in-progress
+// pass revisit the group (rebuild, re-dirty, re-insert, revisit ...) — the
+// exact unbounded loop the pass is structured to avoid. Instead, the group is
+// collected in _requeue and re-inserted into the rings AFTER the loop ends,
+// so it takes its turn on the next flush.
+let _flushPassActive = false;
+const _requeue: MergedMeshGroup[] = [];
+
 function markGroupDirty(group: MergedMeshGroup): void {
 	group.dirty = true;
 	dirtyGroups.add(group);
-	_groupsMutatedSinceSweep = true;
+
+	if (_flushPassActive) {
+		_requeue.push(group);
+	} else {
+		insertIntoFlushRings(group);
+	}
+
 	_requestFlush?.();
 }
 
@@ -827,6 +1290,16 @@ export function getAllGroups(): MergedMeshGroup[] {
 	return _allGroupsReuse;
 }
 
+/**
+ * Cheap group count for the culler's octree-vs-fallback decision. The octree
+ * mirrors group create/destroy (octreeInsert/octreeRemove), so its count always
+ * equals groups.size and the culler no longer needs to build the full array
+ * (getAllGroups) just to compare lengths.
+ */
+export function getGroupCount(): number {
+	return groups.size;
+}
+
 // ---------------------------------------------------------------------------
 // Public: data management
 // ---------------------------------------------------------------------------
@@ -873,8 +1346,10 @@ export function assignChunkToGroup(
 			gridZ: gz,
 			lodBucket,
 			minLodLevel: chunkLod,
-			members: new Map(),
-			membersArray: [],
+			members: new Array(MAX_GROUP_MEMBERS).fill(null),
+			memberCount: 0,
+			bfsQueryId: 0,
+			lastCulled: false,
 			totalOpaqueFaces: 0,
 			totalWaterFaces: 0,
 			totalCutoutFaces: 0,
@@ -898,17 +1373,44 @@ export function assignChunkToGroup(
 			dirtyOpaqueRanges: null,
 			dirtyWaterRanges: null,
 			dirtyCutoutRanges: null,
+			opaqueWordView: null,
+			opaqueWordViewSrc: null,
+			waterWordView: null,
+			waterWordViewSrc: null,
+			cutoutWordView: null,
+			cutoutWordViewSrc: null,
+			inFlushRing: false,
 			opaqueMeshRef: null,
 			waterMeshRef: null,
 			cutoutMeshRef: null,
 		};
 		groups.set(groupKey, group);
 		octreeInsert(group);
+		// A brand-new group introduces a fresh (visible) mesh the culler must
+		// reach; octreeInsert already flagged its path so the cached-culled
+		// subtree re-emits, and this forces a sweep when the camera is still.
+		noteTopologyChanged();
 	}
 
-	const existing = group.members.get(chunk.numericId);
+	const localIndex = getLocalIndex(chunk.chunkX, chunk.chunkY, chunk.chunkZ);
+
+	const existing = group.members[localIndex]!;
 
 	if (existing) {
+		/*
+		 * A DIFFERENT Chunk instance can land on the same localIndex slot
+		 * (same coordinates, replacement chunk object). The old Map was keyed
+		 * by numericId, so a replacement chunk got a fresh entry; the fixed
+		 * slot reuses the same record, so its chunk reference must be
+		 * refreshed — otherwise the rebuild reads lodLevel from a stale
+		 * (possibly pooled/recycled) chunk. Done BEFORE the early return
+		 * below so a data-identical replacement still fixes the reference.
+		 */
+		if (existing.chunk !== chunk) {
+			existing.chunk = chunk;
+			existing.chunkId = chunk.numericId;
+		}
+
 		if (
 			existing.opaqueData === opaqueData &&
 			existing.waterData === waterData &&
@@ -921,25 +1423,14 @@ export function assignChunkToGroup(
 		existing.waterData = waterData;
 		existing.cutoutData = cutoutData;
 	} else {
-		const memberData: ChunkMemberData = {
-			chunkId: chunk.numericId,
+		group.members[localIndex] = makeChunkMemberData(
 			chunk,
 			opaqueData,
 			waterData,
 			cutoutData,
-			localIndex: getLocalIndex(chunk.chunkX, chunk.chunkY, chunk.chunkZ),
-			lastBuiltOpaque: null,
-			lastBuiltWater: null,
-			lastBuiltCutout: null,
-			slotOpaqueOffset: 0,
-			slotOpaqueFaces: 0,
-			slotWaterOffset: 0,
-			slotWaterFaces: 0,
-			slotCutoutOffset: 0,
-			slotCutoutFaces: 0,
-		};
-		group.members.set(chunk.numericId, memberData);
-		group.membersArray.push(memberData);
+			localIndex,
+		);
+		group.memberCount++;
 	}
 
 	if (chunkLod < group.minLodLevel) {
@@ -947,6 +1438,18 @@ export function assignChunkToGroup(
 	}
 
 	chunk.mergedGroupKey = groupKey;
+	chunk.mergedGroup = group;
+
+	/*
+	 * A chunk can be reached by the BFS before it is (re)assigned here, in which
+	 * case the group's stamp is still stale (older than the chunk's). Fold in the
+	 * chunk's fresher stamp so the group does not look unreachable until the next
+	 * BFS. This is the mirror of the culler's resetChunkBfs write.
+	 */
+	if (chunk.bfsQueryId > group.bfsQueryId) {
+		group.bfsQueryId = chunk.bfsQueryId;
+	}
+
 	markGroupDirty(group);
 	return group;
 }
@@ -957,10 +1460,12 @@ export function removeChunkFromGroup(chunk: Chunk): void {
 
 	const group = groups.get(groupKey);
 	chunk.mergedGroupKey = null;
+	chunk.mergedGroup = null;
 
 	if (!group) return;
 
-	const member = group.members.get(chunk.numericId);
+	const localIndex = getLocalIndex(chunk.chunkX, chunk.chunkY, chunk.chunkZ);
+	const member = group.members[localIndex]!;
 
 	if (member) {
 		pushReleasedSlot(
@@ -978,11 +1483,13 @@ export function removeChunkFromGroup(chunk: Chunk): void {
 			member.slotCutoutOffset,
 			member.slotCutoutFaces,
 		);
+
+		releaseChunkMemberData(member);
+		group.members[localIndex] = null;
+		group.memberCount--;
 	}
 
-	group.members.delete(chunk.numericId);
-
-	if (group.members.size === 0) {
+	if (group.memberCount === 0) {
 		if (group.opaqueMeshRef) {
 			disposeGroupMesh(group.opaqueMeshRef);
 		}
@@ -1005,26 +1512,28 @@ export function removeChunkFromGroup(chunk: Chunk): void {
 
 		groups.delete(groupKey);
 		dirtyGroups.delete(group);
+		removeFromFlushRings(group);
 		octreeRemove(group);
 
 		clearDiscardedGroup(group);
 
-		_groupsMutatedSinceSweep = true;
+		// The group is gone; octreeRemove flagged its path so a cached-culled
+		// subtree re-emits (and now counts one fewer group).
+		noteTopologyChanged();
 		return;
 	}
 
-	const members = group.membersArray;
-	const removedId = chunk.numericId;
-
-	let writeIndex = 0;
+	/*
+	 * The fixed member table needs no compaction — the departing slot is just
+	 * nulled above. Recompute minLodLevel over the surviving members (the
+	 * departing chunk's LOD might have been the minimum, so it can only go up).
+	 */
 	let minimumLod = Infinity;
 
-	for (let i = 0; i < members.length; i++) {
-		const current = members[i];
+	for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+		const current = group.members[i]!;
 
-		if (current.chunkId === removedId) continue;
-
-		members[writeIndex++] = current;
+		if (current === null) continue;
 
 		const lod = current.chunk.lodLevel ?? 0;
 
@@ -1033,16 +1542,15 @@ export function removeChunkFromGroup(chunk: Chunk): void {
 		}
 	}
 
-	members.length = writeIndex;
 	group.minLodLevel = minimumLod;
 
 	/*
 	 * Only the departing member's slots changed, and those are already queued
 	 * in each layer's `released` list — the rebuild zero-fills them and pushes
 	 * exactly those ranges, then re-uploads the survivors' untouched slots. The
-	 * departing member is no longer in membersArray, so there is nothing to
-	 * invalidate: clearing its cache would only imply it takes part in the next
-	 * rebuild.
+	 * departing member's slot is nulled in the member table, so there is nothing
+	 * to invalidate: clearing its cache would only imply it takes part in the
+	 * next rebuild.
 	 */
 	markGroupDirty(group);
 }
@@ -1187,32 +1695,54 @@ const DEFAULT_GPU_UPLOAD_BUDGET_BYTES = 2 * 1024 * 1024;
  * now, and the flush's own time and byte deadlines still apply afterwards.
  */
 function estimateGroupUploadBytes(group: MergedMeshGroup): number {
-	const rangeLists: (MergedFaceRange[] | null)[] = [
-		group.dirtyOpaqueRanges,
-		group.dirtyWaterRanges,
-		group.dirtyCutoutRanges,
-	];
-
-	// Per-layer full-rewrite cost. Indexed to match `rangeLists` so a missing
-	// range list charges ONLY its own layer.
-	const fullLayerFaces = [
-		group.opaqueSlots.appendedFaces,
-		group.waterSlots.appendedFaces,
-		group.cutoutSlots.appendedFaces,
-	];
-
+	/*
+	 * Unrolled (no scratch-array allocation — this runs once per group per
+	 * flush, so during a deep streaming backlog the two temporary arrays an
+	 * earlier version built per call were pure GC churn). A layer with no
+	 * dirty-range record is fully rewritten, so it charges its own
+	 * `appendedFaces`; a missing range list charges ONLY its own layer.
+	 */
 	let faces = 0;
 
-	for (let layer = 0; layer < rangeLists.length; layer++) {
-		const ranges = rangeLists[layer];
+	const opaqueRanges = group.dirtyOpaqueRanges;
 
-		if (ranges === null || ranges === undefined || ranges.length === 0) {
-			faces += fullLayerFaces[layer];
-			continue;
+	if (
+		opaqueRanges === null ||
+		opaqueRanges === undefined ||
+		opaqueRanges.length === 0
+	) {
+		faces += group.opaqueSlots.appendedFaces;
+	} else {
+		for (let i = 0; i < opaqueRanges.length; i++) {
+			faces += opaqueRanges[i]!.count;
 		}
+	}
 
-		for (let i = 0; i < ranges.length; i++) {
-			faces += ranges[i].count;
+	const waterRanges = group.dirtyWaterRanges;
+
+	if (
+		waterRanges === null ||
+		waterRanges === undefined ||
+		waterRanges.length === 0
+	) {
+		faces += group.waterSlots.appendedFaces;
+	} else {
+		for (let i = 0; i < waterRanges.length; i++) {
+			faces += waterRanges[i]!.count;
+		}
+	}
+
+	const cutoutRanges = group.dirtyCutoutRanges;
+
+	if (
+		cutoutRanges === null ||
+		cutoutRanges === undefined ||
+		cutoutRanges.length === 0
+	) {
+		faces += group.cutoutSlots.appendedFaces;
+	} else {
+		for (let i = 0; i < cutoutRanges.length; i++) {
+			faces += cutoutRanges[i]!.count;
 		}
 	}
 
@@ -1245,7 +1775,46 @@ export function flushDirtyMergedGroups(
 	let gpuBudgetExhausted = false;
 	let frameBudgetExhausted = false;
 
-	for (const group of dirtyGroups) {
+	/*
+	 * Iterate the distance rings (nearest first) instead of the live Set or a
+	 * snapshot copy. A JS Set visits entries added during iteration, and the
+	 * old snapshot approach copied the whole backlog (O(all groups)) every
+	 * flush. The rings give us nearest-first order with O(1) inserts and no
+	 * per-flush copy: removal is a swap-with-tail inside the ring array (order-
+	 * independent). A group left dirty after its rebuild (the arena-limit
+	 * path) or re-dirtied by a rebuild callback is NOT re-inserted into the
+	 * rings during the pass (that would let the pass revisit it — the
+	 * unbounded retry loop the pass is structured to avoid). The post-pass
+	 * requeue drain (below) re-inserts them once, after the loop, so they
+	 * take their turn on the NEXT flush — the normal streaming cadence.
+	 */
+	_requeue.length = 0;
+	_flushPassActive = true;
+
+	// Reconcile first so a ring/Set drift (however it could arise) degrades to
+	// Set order rather than dropping a group.
+	reconcileFlushRings();
+
+	let ringIndex = 0;
+	let ringPos = 0;
+
+	while (ringIndex < MAX_FLUSH_RINGS) {
+		// Advance to the next ring that still has members.
+		while (
+			ringIndex < MAX_FLUSH_RINGS &&
+			ringPos >= _flushRings[ringIndex]!.length
+		) {
+			ringIndex++;
+			ringPos = 0;
+		}
+
+		if (ringIndex >= MAX_FLUSH_RINGS) {
+			break;
+		}
+
+		const ring = _flushRings[ringIndex]!;
+		const group = ring[ringPos]!;
+
 		if (processedCount !== 0 && performance.now() >= deadline) {
 			budgetExhausted = true;
 			break;
@@ -1291,7 +1860,22 @@ export function flushDirtyMergedGroups(
 			}
 		}
 
+		// Detach from the ring + authoritative set before rebuilding, so a
+		// re-dirty during the rebuild is a clean re-insert (never a revisit in
+		// this pass) and a destroyed group cannot be rebuilt. Swap the tail of
+		// this ring into ringPos (standard in-place removal); the tail group is
+		// already marked inFlushRing, so it stays correctly flagged.
 		dirtyGroups.delete(group);
+		group.inFlushRing = false;
+		{
+			const last = ring[ring.length - 1]!;
+
+			if (ringPos !== ring.length - 1) {
+				ring[ringPos] = last;
+			}
+
+			ring.length = ring.length - 1;
+		}
 
 		/*
 		 * Ignore groups that were removed or superseded after being queued.
@@ -1306,14 +1890,16 @@ export function flushDirtyMergedGroups(
 
 		/*
 		 * rebuildGroupData() can deliberately leave a group dirty when its
-		 * settled slot extent exceeds the arena limit. Requeue it only when a
-		 * custom scheduler exists, otherwise the zero-delay fallback would
-		 * create an unbounded retry loop with no state change.
+		 * settled slot extent exceeds the arena limit. It was already pulled
+		 * out of `dirtyGroups` above, so defer its re-add to the post-pass
+		 * requeue (below) — re-inserting it into the rings mid-pass would
+		 * let the pass revisit it (the unbounded retry loop the pass is
+		 * structured to avoid). Groups re-dirtied by a rebuild callback take
+		 * the same path: markGroupDirty collects them in _requeue while the
+		 * pass is active.
 		 */
 		if (group.dirty) {
-			if (_requestFlush) {
-				dirtyGroups.add(group);
-			}
+			_requeue.push(group);
 		} else {
 			/*
 			 * Counted here because this is the single point every completed group
@@ -1321,10 +1907,10 @@ export function flushDirtyMergedGroups(
 			 * actually done. Per-CHUNK, matching the chunk-level stage counters,
 			 * so the two can be reconciled.
 			 */
-			noteChunkStage(ChunkPipelineStage.Meshing, group.membersArray.length);
+			noteChunkStage(ChunkPipelineStage.Meshing, group.memberCount);
 
 			notePipelineWork({
-				chunksMeshed: group.membersArray.length,
+				chunksMeshed: group.memberCount,
 				facesGenerated:
 					group.totalOpaqueFaces +
 					group.totalWaterFaces +
@@ -1336,6 +1922,28 @@ export function flushDirtyMergedGroups(
 
 		processedCount++;
 	}
+
+	_flushPassActive = false;
+
+	/*
+	 * Re-add the groups left dirty by their rebuild (arena-limit) or
+	 * re-dirtied by a rebuild callback. Both sources land in `_requeue`
+	 * (markGroupDirty defers the ring insert while the pass is active, and
+	 * the loop pushes arena-limit groups itself), so this drain is
+	 * O(requeued) — NOT O(backlog) — and the common case (clean drain)
+	 * costs a single length check. These groups take their turn on the NEXT
+	 * flush, which is the normal streaming cadence. The group-Map identity
+	 * check skips groups destroyed in the meantime; both Set-add and ring
+	 * insert are idempotent, so duplicate queue entries are harmless.
+	 */
+	for (let i = 0; i < _requeue.length; i++) {
+		const g = _requeue[i]!;
+		if (g.dirty && groups.get(g.groupKey) === g) {
+			dirtyGroups.add(g);
+			insertIntoFlushRings(g);
+		}
+	}
+	_requeue.length = 0;
 
 	/*
 	 * The Set already contains all unprocessed groups because entries are
@@ -1413,14 +2021,21 @@ export function disposeAll(): void {
 		group.waterCapacityFaces = 0;
 		group.cutoutCapacityFaces = 0;
 
-		group.members.clear();
-		group.membersArray.length = 0;
+		clearMemberTable(group);
 	}
 
 	groups.clear();
 	dirtyGroups.clear();
 	octreeClear();
 	_allGroupsReuse.length = 0;
+
+	/*
+	 * The distance rings are a scheduling overlay on the (now empty) dirty
+	 * set — drop them too so a rebuilt world starts with no stale markers.
+	 */
+	for (let r = 0; r < MAX_FLUSH_RINGS; r++) {
+		_flushRings[r]!.length = 0;
+	}
 
 	/*
 	 * Reset-and-reuse teardown (reached from disposeSharedResources), so the
@@ -1433,8 +2048,21 @@ export function disposeAll(): void {
 	 * so clearing them here would permanently stop merged groups from
 	 * rebuilding or ever being rebuilt into meshes.
 	 */
-	_groupsMutatedSinceSweep = false;
+	_topologyChangedSinceSweep = false;
 	_mergedFlushRafScheduled = false;
+
+	/*
+	 * Drop the lazily-built capacity ladder so a rebuilt world (which may run
+	 * on a different device with a different storage-binding limit) rebuilds
+	 * it from the correct maxFacesPerArena instead of the previous session's.
+	 * The flush-ring camera is reset the same way — it is -1/"unknown" again
+	 * until the culler reports a real position, and the first real flush
+	 * reconciles the rings around it.
+	 */
+	_capacityLadder = null;
+	_camGroupX = -1;
+	_camGroupY = -1;
+	_camGroupZ = -1;
 
 	_lastMergedFlushMs = 0;
 	_mergedFlushTotalMs = 0;
@@ -1455,9 +2083,9 @@ export function disposeAll(): void {
 
 // Growth now WHOLESALE-COPIES the old buffers (`.set`) instead of handing back
 // fresh zeroed arrays: slot contents stay valid, so no member invalidation and
-// no mass recopy on the next pass. The geometric slack above the slot extent
-// is harmless — vertex data is exposed as a subarray limited to the slot
-// extent, so the mesh's face count only changes when slots are acquired.
+// no mass recopy on the next pass. The slack above the slot extent is harmless
+// — vertex data is exposed as a subarray limited to the slot extent, so the
+// mesh's face count only changes when slots are acquired.
 
 // Engine perf: single cold-path grow helper (explicit branches keep field
 // access monomorphic; only runs on capacity grow, never in per-frame hot path).
@@ -1467,7 +2095,7 @@ function ensureLayerMergedCapacity(
 	faceCount: number,
 	maximumFaces: number,
 ): void {
-	let capacity =
+	const capacity =
 		kind === 0
 			? group.opaqueCapacityFaces
 			: kind === 1
@@ -1475,12 +2103,17 @@ function ensureLayerMergedCapacity(
 				: group.cutoutCapacityFaces;
 	if (capacity >= faceCount) return;
 
-	capacity = Math.min(
-		Math.max(faceCount, capacity > 0 ? capacity * 2 : 0, 256),
-		maximumFaces,
-	);
+	/*
+	 * Grow to a capacity class (see the ladder above). The class is always >=
+	 * faceCount and <= the arena limit, so no extra clamp is needed. Snapping
+	 * to the class (instead of exact/doubling) is what lets released buffers
+	 * be reused by other groups' buffers of the same class.
+	 */
+	const newCapacity = Math.min(capacityClassFor(faceCount), maximumFaces);
 
-	const next = allocPooledU8(capacity * FACE_BYTES);
+	if (newCapacity <= capacity) return;
+
+	const next = allocPooledU8(newCapacity * FACE_BYTES);
 	const previous =
 		kind === 0
 			? group.opaqueData
@@ -1495,14 +2128,66 @@ function ensureLayerMergedCapacity(
 
 	if (kind === 0) {
 		group.opaqueData = next;
-		group.opaqueCapacityFaces = capacity;
+		group.opaqueCapacityFaces = newCapacity;
 	} else if (kind === 1) {
 		group.waterData = next;
-		group.waterCapacityFaces = capacity;
+		group.waterCapacityFaces = newCapacity;
 	} else {
 		group.cutoutData = next;
-		group.cutoutCapacityFaces = capacity;
+		group.cutoutCapacityFaces = newCapacity;
 	}
+}
+
+/**
+ * Returns a cached Uint32 word view over a layer buffer, allocating one only
+ * when the backing array changed since the last call (see the cache fields on
+ * MergedMeshGroup for the invalidation contract).
+ */
+function getLayerWordView(
+	group: MergedMeshGroup,
+	kind: 0 | 1 | 2,
+	data: Uint8Array,
+): Uint32Array {
+	if (kind === 0) {
+		if (group.opaqueWordViewSrc === data) {
+			return group.opaqueWordView!;
+		}
+		const view = new Uint32Array(
+			data.buffer,
+			data.byteOffset,
+			data.byteLength >>> 2,
+		);
+		group.opaqueWordView = view;
+		group.opaqueWordViewSrc = data;
+		return view;
+	}
+
+	if (kind === 1) {
+		if (group.waterWordViewSrc === data) {
+			return group.waterWordView!;
+		}
+		const view = new Uint32Array(
+			data.buffer,
+			data.byteOffset,
+			data.byteLength >>> 2,
+		);
+		group.waterWordView = view;
+		group.waterWordViewSrc = data;
+		return view;
+	}
+
+	if (group.cutoutWordViewSrc === data) {
+		return group.cutoutWordView!;
+	}
+
+	const view = new Uint32Array(
+		data.buffer,
+		data.byteOffset,
+		data.byteLength >>> 2,
+	);
+	group.cutoutWordView = view;
+	group.cutoutWordViewSrc = data;
+	return view;
 }
 
 // Engine optimization: Inlined Meshkind enum switch to reduce branching in the hot path
@@ -1557,7 +2242,17 @@ function shrinkGroupLayer(
 		return;
 	}
 
-	const newCapacity = Math.max(256, Math.min(extentFaces * 2, capacityFaces));
+	/*
+	 * Shrink to the smallest capacity class that keeps ~2x headroom over the
+	 * extent (the same ratio the growth guard uses: extent * 4 > capacity means
+	 * the extent fell below 1/4 of the buffer, so 2x extent fits one class or
+	 * fewer below the current one). Landing on a class, not an arbitrary size,
+	 * is what makes the shrunk buffer pool-compatible with other groups.
+	 */
+	const newCapacity = Math.max(
+		CAPACITY_MIN_FACES,
+		capacityClassFor(extentFaces * 2),
+	);
 
 	if (newCapacity >= capacityFaces) return;
 
@@ -1693,10 +2388,15 @@ function newSlotLayerState(): SlotLayerState {
 }
 
 function rebuildGroupData(group: MergedMeshGroup): void {
-	const members = group.membersArray;
-	const memberCount = members.length;
+	/*
+	 * The member table is a fixed 64-slot array keyed by localIndex (the chunk's
+	 * position in the cell). Every loop below iterates the SAME index space, so
+	 * the face-count scratch arrays (also sized 64) can be indexed by `i`
+	 * directly — no separate membersArray and no per-loop compaction.
+	 */
+	const members = group.members;
 
-	_statMembersSeen += memberCount;
+	_statMembersSeen += group.memberCount;
 
 	const opaqueRanges = takeDirtyRanges(group, 0);
 
@@ -1708,8 +2408,11 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 	let totalWater = 0;
 	let totalCutout = 0;
 
-	for (let i = 0; i < memberCount; i++) {
-		const member = members[i];
+	for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+		const member = members[i]!;
+
+		if (member === null) continue;
+
 		const lod = member.chunk.lodLevel ?? 0;
 
 		const opaqueCount = getValidatedFaceCount(
@@ -1804,8 +2507,10 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 		group.opaqueData?.fill(0);
 
-		for (let i = 0; i < memberCount; i++) {
-			const member = members[i];
+		for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+			const member = members[i]!;
+
+			if (member === null) continue;
 
 			member.slotOpaqueOffset = 0;
 			member.slotOpaqueFaces = 0;
@@ -1825,8 +2530,10 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 		group.waterData?.fill(0);
 
-		for (let i = 0; i < memberCount; i++) {
-			const member = members[i];
+		for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+			const member = members[i]!;
+
+			if (member === null) continue;
 
 			member.slotWaterOffset = 0;
 			member.slotWaterFaces = 0;
@@ -1846,8 +2553,10 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 		group.cutoutData?.fill(0);
 
-		for (let i = 0; i < memberCount; i++) {
-			const member = members[i];
+		for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+			const member = members[i]!;
+
+			if (member === null) continue;
 
 			member.slotCutoutOffset = 0;
 			member.slotCutoutFaces = 0;
@@ -1855,8 +2564,10 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 		}
 	}
 
-	for (let i = 0; i < memberCount; i++) {
-		const member = members[i];
+	for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+		const member = members[i]!;
+
+		if (member === null) continue;
 
 		const opaqueCount = _opaqueFaceCounts[i];
 
@@ -2081,10 +2792,14 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 	let waterWords: Uint32Array | null = null;
 	let cutoutWords: Uint32Array | null = null;
 
-	for (let i = 0; i < memberCount; i++) {
-		const member = members[i];
-		const chunkIndex = member.localIndex;
-		const chunkMask = IS_LITTLE_ENDIAN ? chunkIndex * 0x1000000 : chunkIndex;
+	for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
+		const member = members[i]!;
+
+		if (member === null) continue;
+
+		// The table is keyed by localIndex, so the slot index IS the chunk's
+		// local position — use it directly for the mask instead of a field read.
+		const chunkMask = IS_LITTLE_ENDIAN ? i * 0x1000000 : i;
 
 		const opaque = member.opaqueData;
 		const opaqueFaceCount = _opaqueFaceCounts[i];
@@ -2122,12 +2837,8 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 				);
 			}
 
-			if (chunkIndex !== 0) {
-				opaqueWords ??= new Uint32Array(
-					opaqueData.buffer,
-					opaqueData.byteOffset,
-					opaqueData.byteLength >>> 2,
-				);
+			if (i !== 0) {
+				opaqueWords = getLayerWordView(group, 0, opaqueData);
 
 				let wordIndex = (byteOffset >>> 2) + 2;
 				const wordEnd = wordIndex + opaqueFaceCount * FACE_WORDS;
@@ -2186,12 +2897,8 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 				);
 			}
 
-			if (chunkIndex !== 0) {
-				waterWords ??= new Uint32Array(
-					waterData.buffer,
-					waterData.byteOffset,
-					waterData.byteLength >>> 2,
-				);
+			if (i !== 0) {
+				waterWords = getLayerWordView(group, 1, waterData);
 
 				let wordIndex = (byteOffset >>> 2) + 2;
 				const wordEnd = wordIndex + waterFaceCount * FACE_WORDS;
@@ -2243,12 +2950,8 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 				);
 			}
 
-			if (chunkIndex !== 0) {
-				cutoutWords ??= new Uint32Array(
-					cutoutData.buffer,
-					cutoutData.byteOffset,
-					cutoutData.byteLength >>> 2,
-				);
+			if (i !== 0) {
+				cutoutWords = getLayerWordView(group, 2, cutoutData);
 
 				let wordIndex = (byteOffset >>> 2) + 2;
 				const wordEnd = wordIndex + cutoutFaceCount * FACE_WORDS;
@@ -2346,8 +3049,7 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 }
 
 function clearDiscardedGroup(group: MergedMeshGroup): void {
-	group.members.clear();
-	group.membersArray.length = 0;
+	clearMemberTable(group);
 
 	group.cachedOpaque = null;
 	group.cachedWater = null;

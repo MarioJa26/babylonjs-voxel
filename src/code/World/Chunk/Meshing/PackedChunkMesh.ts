@@ -1719,6 +1719,14 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 	mesh.material = input.material;
 	mesh.pickable = false;
 
+	/*
+	 * Initialize the visibility-gate bitmask (see MeshVisibility) up front so
+	 * every packed mesh shares one object shape from birth; setting it lazily
+	 * on first gate would add a dynamic property and shift the hidden class.
+	 * 0 = base visible, not culled — the default state.
+	 */
+	(mesh as { __vis?: number }).__vis = 0;
+
 	applyMeshMeta(mesh, state, input);
 	setThinInstancesRange(mesh, instanceMatrices, faceCount, 0, faceCount);
 

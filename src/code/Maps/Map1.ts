@@ -18,8 +18,8 @@ import {
 	initAtlas,
 	initEngineContext,
 } from "../World/Chunk/Meshing/ChunkMesher";
-import { FarTileManager } from "../World/FarTiles/FarTileManager";
 import { WorldStorage } from "../World/Core/WorldStorage";
+import { FarTileManager } from "../World/FarTiles/FarTileManager";
 import { disposeRain, updateRain } from "./RainSystem";
 import { WorldEnvironment } from "./WorldEnvironment";
 

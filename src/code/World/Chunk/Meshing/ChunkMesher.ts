@@ -16,7 +16,7 @@ import {
 	WATER_LIQUID,
 } from "@/code/World/Liquid/LiquidRegistry";
 
-import { carryMeshCulled } from "../../Occlusion/MeshVisibility";
+import { carryMeshCulled, setMeshCulled } from "../../Occlusion/MeshVisibility";
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import {
 	createLod2CutoutMaterial,
@@ -701,6 +701,19 @@ setOnGroupMeshNeedsRebuild((group) => {
 		cullReference,
 		1,
 	);
+
+	/*
+	 * carryMeshCulled only covers a REPLACEMENT of an existing mesh (the old
+	 * reference hands its cull state to the new one). A layer that is created
+	 * for the FIRST time here (or a water/cutout layer that appears after the
+	 * opaque one) starts visible while group.lastCulled already says "culled",
+	 * and the culler's lastCulled cache will skip re-applying it. Force the
+	 * group's current cull decision onto every ref that was just assigned.
+	 * Cheap: setMeshCulled returns early when the bit is unchanged.
+	 */
+	setMeshCulled(group.opaqueMeshRef, group.lastCulled);
+	setMeshCulled(group.waterMeshRef, group.lastCulled);
+	setMeshCulled(group.cutoutMeshRef, group.lastCulled);
 });
 
 export function createMeshFromData(

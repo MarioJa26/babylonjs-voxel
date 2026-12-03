@@ -1,5 +1,8 @@
+import {
+	type SavedChunkEntityData,
+	WorldStorage,
+} from "../../Core/WorldStorage";
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
-import { type SavedChunkEntityData, WorldStorage } from "../../Core/WorldStorage";
 import type { Chunk } from "../Chunk";
 
 export interface ChunkPersistenceCoordinatorAdapter {

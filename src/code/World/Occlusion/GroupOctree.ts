@@ -2,7 +2,9 @@
  * GroupOctree: dynamic loose octree over merged 4x4x4 chunk groups.
  *
  * The world is split into sparse 1024-unit root cells. Each root contains an
- * octree whose leaves correspond exactly to one merged terrain-group cell.
+ * octree whose leaves correspond exactly to one merged terrain-group cell
+ * (one group per leaf: OCTREE_MAX_DEPTH 3 × 128-unit halves = 128 = one 4×4×4
+ * group at CHUNK_SIZE 32).
  *
  * This module intentionally has no Babylon.js dependency.
  */
@@ -43,6 +45,13 @@ export interface OctreeTraverseStats {
 	visitedGroups: number;
 	culledSubtrees: number;
 	insideFastPath: number;
+	/**
+	 * Groups inside culled subtrees that were SKIPPED (not emitted) because
+	 * their cull cache was still valid. The culler folds this into its total/
+	 * culled counts (every group in a culled subtree is culled) so the
+	 * "X/Y culled" HUD stays accurate while the skip avoids re-emitting them.
+	 */
+	skippedCulledGroups: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -58,20 +67,68 @@ interface OctreeNode {
 	depth: number;
 
 	children: (OctreeNode | null)[] | null;
-	groups: OctreeGroupLike[];
+	/**
+	 * Primary group slot for a leaf, or null on internal nodes. A leaf's grid
+	 * cell can host several groups with the SAME gridX/Y/Z but different
+	 * groupKeys (makeGroupKey packs lodBucket into the key), so overflow goes
+	 * into `more`. Looked up by groupKey, never by reference.
+	 */
+	group: OctreeGroupLike | null;
+	more: OctreeGroupLike[] | null;
 
 	subtreeCount: number;
+
+	/*
+	 * Cull cache. A node is skipped by the frustum traversal when it is
+	 * classified OUTSIDE under the current frustum, was emitted as culled
+	 * (appliedHint === OUTSIDE), and no group was created/destroyed under it
+	 * since (dirty === false).
+	 *
+	 * OUTSIDE subtrees are ALWAYS fully culled by the culler (its processGroup
+	 * short-circuits to "culled" for hint === OUTSIDE before any BFS check),
+	 * so their cull state is independent of BFS reachability. That means a
+	 * culled subtree can be skipped on a later sweep without re-emitting its
+	 * groups — their meshes are already culled and a fresh OUTSIDE
+	 * classification leaves them culled anyway. This turns a stationary
+	 * camera's per-sweep cost from O(all groups) into O(visible + boundary
+	 * groups).
+	 *
+	 * The cache self-consists on frustum moves because every node is
+	 * re-classified on every sweep: a node that transitions OUTSIDE→INSIDE is
+	 * emitted as INSIDE (overwriting appliedHint), and INSIDE→OUTSIDE is
+	 * emitted as OUTSIDE. `dirty` is set on group create/destroy (octreeInsert/
+	 * octreeRemove) so a new group's fresh (visible) mesh inside a
+	 * previously-cached-culled subtree still gets culled, and the per-group
+	 * culled state the culler tracks is re-applied.
+	 */
+	appliedHint: number;
+	dirty: boolean;
+
+	/*
+	 * Plane-coherency hint propagated from parent to child during traversal.
+	 * Bit i = 1 when the node's AABB is already known to be fully inside plane
+	 * i, so classifyAabbAgainstPlanes can skip that plane's fully-inside test.
+	 * Initialized in makeNode (not added dynamically) so all nodes share one
+	 * hidden-class shape from the start.
+	 */
+	_insideMask: number;
 }
 
 // ---------------------------------------------------------------------------
 // Module state
 // ---------------------------------------------------------------------------
 
-const _roots = new Map<string, OctreeNode>();
+/**
+ * Roots keyed by a packed integer. Each of rootX/Y/Z is offset by 65536 so it
+ * is non-negative, then packed with 17 bits per axis. 51 bits total — exact in
+ * a double, valid as a Map<number, …> key. This avoids the template-string
+ * allocation per insert/remove (which churned the GC while chunks streamed).
+ */
+const _roots = new Map<number, OctreeNode>();
 
 let _groupCount = 0;
 
-/*
+/**
  * Traversal stacks are shared to avoid per-frame allocations. Reentrant
  * traversal is rejected because nested traversal would corrupt these stacks.
  */
@@ -79,6 +136,15 @@ const _traversalStack: OctreeNode[] = [];
 const _collectStack: OctreeNode[] = [];
 
 let _traversalActive = false;
+
+/*
+ * Fixed-size scratch for the descent path (depth 3 means at most 4 nodes:
+ * root, depth 1, depth 2, leaf) and the 3 child-indices between them. Shared
+ * by octreeInsert and octreeRemove (they are never nested). Avoids per-call
+ * array allocation.
+ */
+const _pathNodes: OctreeNode[] = new Array(4);
+const _pathIndices: number[] = new Array(3);
 
 // ---------------------------------------------------------------------------
 // Public counters
@@ -108,8 +174,10 @@ export function groupMinZ(gridZ: number): number {
 	return gridZ * OCTREE_GROUP_EXTENT;
 }
 
-function rootKeyFor(rootX: number, rootY: number, rootZ: number): string {
-	return `${rootX},${rootY},${rootZ}`;
+function rootKeyFor(rootX: number, rootY: number, rootZ: number): number {
+	return (
+		((rootX + 65536) * 131072 + (rootY + 65536)) * 131072 + (rootZ + 65536)
+	);
 }
 
 function childIndexFor(
@@ -152,8 +220,12 @@ function makeNode(
 		size,
 		depth,
 		children: null,
-		groups: [],
+		group: null,
+		more: null,
 		subtreeCount: 0,
+		appliedHint: -1,
+		dirty: false,
+		_insideMask: 0,
 	};
 }
 
@@ -164,27 +236,6 @@ function createChildren(): (OctreeNode | null)[] {
 // ---------------------------------------------------------------------------
 // AABB helpers
 // ---------------------------------------------------------------------------
-
-function aabbContainsEye(
-	minX: number,
-	minY: number,
-	minZ: number,
-	maxX: number,
-	maxY: number,
-	maxZ: number,
-	eyeX: number,
-	eyeY: number,
-	eyeZ: number,
-): boolean {
-	return (
-		eyeX >= minX &&
-		eyeX <= maxX &&
-		eyeY >= minY &&
-		eyeY <= maxY &&
-		eyeZ >= minZ &&
-		eyeZ <= maxZ
-	);
-}
 
 function nodeContainsEye(
 	node: OctreeNode,
@@ -205,8 +256,22 @@ function nodeContainsEye(
 /**
  * Classifies an AABB against packed, normalized frustum planes.
  *
+ * `insideMask` is a 6-bit hint: bit i is 1 when the AABB is already known to
+ * be fully inside plane i (from its parent), so plane i's fully-inside test
+ * can be skipped. This is the plane-coherency optimization: deep nodes
+ * typically test only 0–2 planes instead of all 6.
+ *
  * The frustum interior is n*x + d >= 0.
  */
+/**
+ * Classify results are packed into a single int — hint in the low bits, the
+ * propagated insideMask in the high bits — instead of a per-node result object
+ * (which would allocate once per classified node per sweep).
+ */
+function packClassify(hint: number, insideMask: number): number {
+	return hint | (insideMask << 2);
+}
+
 function classifyAabbAgainstPlanes(
 	minX: number,
 	minY: number,
@@ -216,10 +281,13 @@ function classifyAabbAgainstPlanes(
 	maxZ: number,
 	packed: Float32Array,
 	negativeMargin: number,
-): FrustumHint {
+	insideMask: number,
+): number {
 	let fullyInside = true;
+	let newInsideMask = insideMask;
 
-	for (let offset = 0; offset < 24; offset += 4) {
+	for (let plane = 0; plane < 6; plane++) {
+		const offset = plane * 4;
 		const nx = packed[offset];
 		const ny = packed[offset + 1];
 		const nz = packed[offset + 2];
@@ -230,10 +298,10 @@ function classifyAabbAgainstPlanes(
 		const positiveZ = nz >= 0 ? maxZ : minZ;
 
 		if (nx * positiveX + ny * positiveY + nz * positiveZ + d < negativeMargin) {
-			return FrustumHint.OUTSIDE;
+			return packClassify(FrustumHint.OUTSIDE, 0);
 		}
 
-		if (fullyInside) {
+		if (fullyInside && (insideMask & (1 << plane)) === 0) {
 			const negativeX = nx >= 0 ? minX : maxX;
 			const negativeY = ny >= 0 ? minY : maxY;
 			const negativeZ = nz >= 0 ? minZ : maxZ;
@@ -243,11 +311,16 @@ function classifyAabbAgainstPlanes(
 				negativeMargin
 			) {
 				fullyInside = false;
+			} else {
+				newInsideMask |= 1 << plane;
 			}
 		}
 	}
 
-	return fullyInside ? FrustumHint.INSIDE : FrustumHint.INTERSECT;
+	return packClassify(
+		fullyInside ? FrustumHint.INSIDE : FrustumHint.INTERSECT,
+		newInsideMask,
+	);
 }
 
 function classifyNode(
@@ -257,25 +330,47 @@ function classifyNode(
 	eyeX: number,
 	eyeY: number,
 	eyeZ: number,
-): FrustumHint {
+	insideMask: number,
+): number {
 	if (nodeContainsEye(node, eyeX, eyeY, eyeZ)) {
-		return FrustumHint.INTERSECT;
+		return packClassify(FrustumHint.INTERSECT, 0);
 	}
-
-	const maxX = node.minX + node.size;
-	const maxY = node.minY + node.size;
-	const maxZ = node.minZ + node.size;
 
 	return classifyAabbAgainstPlanes(
 		node.minX,
 		node.minY,
 		node.minZ,
-		maxX,
-		maxY,
-		maxZ,
+		node.minX + node.size,
+		node.minY + node.size,
+		node.minZ + node.size,
 		packedPlanes,
 		negativeMargin,
+		insideMask,
 	);
+}
+
+/**
+ * Emits every group held by a leaf (primary slot plus any lod-bucket overflow
+ * in `more`).
+ */
+function emitLeafGroups(
+	node: OctreeNode,
+	hint: FrustumHint,
+	visit: (group: OctreeGroupLike, hint: FrustumHint) => void,
+): void {
+	const primary = node.group;
+
+	if (primary !== null) {
+		visit(primary, hint);
+	}
+
+	const more = node.more;
+
+	if (more !== null) {
+		for (let index = 0; index < more.length; index++) {
+			visit(more[index], hint);
+		}
+	}
 }
 
 /**
@@ -355,8 +450,11 @@ export function aabbInsidePlanes(
 /**
  * Inserts a group.
  *
- * Re-inserting the same groupKey in the same group cell refreshes the stored
- * reference without changing subtree counts.
+ * Several groups can occupy the same grid cell — makeGroupKey packs lodBucket
+ * into the key, so up to 8 LOD buckets can share one 4×4×4 cell. The leaf
+ * holds the first in its primary slot and the rest in `more`; both are
+ * looked up by groupKey (not reference), so re-inserting a same-key group
+ * refreshes the stored reference without changing subtree counts.
  */
 export function octreeInsert(group: OctreeGroupLike): void {
 	const minX = group.gridX * OCTREE_GROUP_EXTENT;
@@ -364,11 +462,8 @@ export function octreeInsert(group: OctreeGroupLike): void {
 	const minZ = group.gridZ * OCTREE_GROUP_EXTENT;
 
 	const rootX = Math.floor(minX / OCTREE_ROOT_CELL_SIZE);
-
 	const rootY = Math.floor(minY / OCTREE_ROOT_CELL_SIZE);
-
 	const rootZ = Math.floor(minZ / OCTREE_ROOT_CELL_SIZE);
-
 	const rootKey = rootKeyFor(rootX, rootY, rootZ);
 
 	let root = _roots.get(rootKey);
@@ -387,14 +482,10 @@ export function octreeInsert(group: OctreeGroupLike): void {
 
 	let node = root;
 
-	/*
-	 * Maximum path length is four nodes:
-	 * root, depth 1, depth 2, leaf.
-	 */
-	const path0 = node;
-	let path1: OctreeNode | null = null;
-	let path2: OctreeNode | null = null;
-	let path3: OctreeNode | null = null;
+	// Record the descent path (root..leaf) so subtree counts and the cull cache
+	// can be updated after a successful insert. Max length 4 (depth 3).
+	let pathLength = 0;
+	_pathNodes[pathLength++] = node;
 
 	while (node.depth < OCTREE_MAX_DEPTH) {
 		const half = node.size * 0.5;
@@ -432,41 +523,75 @@ export function octreeInsert(group: OctreeGroupLike): void {
 
 		node = child;
 
-		if (node.depth === 1) {
-			path1 = node;
-		} else if (node.depth === 2) {
-			path2 = node;
+		_pathNodes[pathLength++] = node;
+	}
+
+	/*
+	 * Match by groupKey, not by reference: the same key can arrive as a
+	 * different object on refresh (the manager only replaces a group object
+	 * for a key at destroy, where the octree entry is removed first — but
+	 * key comparison is the safe invariant either way).
+	 */
+	const key = group.groupKey;
+
+	if (node.group !== null && node.group.groupKey === key) {
+		if (node.group === group) {
+			return; // already present, same reference — nothing changed
+		}
+		node.group = group;
+		return;
+	}
+
+	const more = node.more;
+
+	if (more !== null) {
+		for (let index = 0; index < more.length; index++) {
+			if (more[index].groupKey === key) {
+				if (more[index] === group) {
+					return; // already present, same reference — nothing changed
+				}
+				more[index] = group;
+				return;
+			}
+		}
+	}
+
+	/*
+	 * A genuinely new group — every same-key path above returned early, so
+	 * reaching this point always means the leaf's group set is changing. This
+	 * holds whether the leaf is empty (first group) or already holds other
+	 * LOD-bucket groups (overflow): a new group in an occupied leaf is a
+	 * topology change just like a new group in an empty one.
+	 */
+	if (node.group === null) {
+		node.group = group;
+	} else {
+		const overflow = node.more;
+
+		if (overflow !== null) {
+			overflow.push(group);
 		} else {
-			path3 = node;
+			node.more = [group];
 		}
 	}
 
-	const groups = node.groups;
-
-	for (let index = 0; index < groups.length; index++) {
-		if (groups[index].groupKey === group.groupKey) {
-			groups[index] = group;
-			return;
-		}
-	}
-
-	groups.push(group);
-
-	path0.subtreeCount++;
-
-	if (path1 !== null) {
-		path1.subtreeCount++;
-	}
-
-	if (path2 !== null) {
-		path2.subtreeCount++;
-	}
-
-	if (path3 !== null) {
-		path3.subtreeCount++;
+	for (let index = 0; index < pathLength; index++) {
+		_pathNodes[index].subtreeCount++;
 	}
 
 	_groupCount++;
+
+	/*
+	 * A newly created group starts with a VISIBLE mesh (created on the next
+	 * flush). If it sits under a subtree the cull cache has stamped as culled,
+	 * that cache would otherwise skip re-emitting it and the new mesh would
+	 * stay visible outside the frustum. Mark the path dirty so the next sweep
+	 * re-emits (and culls) it. A same-reference refresh returned above and
+	 * never reaches this code, so an unconditional mark is correct here.
+	 */
+	for (let index = 0; index < pathLength; index++) {
+		_pathNodes[index].dirty = true;
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -482,9 +607,7 @@ export function octreeRemove(group: OctreeGroupLike): void {
 	const minZ = group.gridZ * OCTREE_GROUP_EXTENT;
 
 	const rootX = Math.floor(minX / OCTREE_ROOT_CELL_SIZE);
-
 	const rootY = Math.floor(minY / OCTREE_ROOT_CELL_SIZE);
-
 	const rootZ = Math.floor(minZ / OCTREE_ROOT_CELL_SIZE);
 
 	const rootKey = rootKeyFor(rootX, rootY, rootZ);
@@ -496,8 +619,8 @@ export function octreeRemove(group: OctreeGroupLike): void {
 
 	let node = root;
 
-	const pathNodes: OctreeNode[] = [root];
-	const pathIndices: number[] = [];
+	let pathLength = 1;
+	_pathNodes[0] = root;
 
 	while (node.depth < OCTREE_MAX_DEPTH) {
 		const children = node.children;
@@ -524,57 +647,84 @@ export function octreeRemove(group: OctreeGroupLike): void {
 			return;
 		}
 
-		pathIndices.push(childIndex);
-		pathNodes.push(child);
+		_pathIndices[pathLength - 1] = childIndex;
+		_pathNodes[pathLength++] = child;
 		node = child;
 	}
 
-	const groups = node.groups;
-	let foundIndex = -1;
+	/*
+	 * Mirror of octreeInsert: locate by groupKey (primary slot first, then
+	 * overflow). Removing the primary promotes the last overflow entry into
+	 * the primary slot; removing an overflow entry swaps in the last one.
+	 * `more` is dropped back to null when it empties (the leaf is empty or
+	 * single-group again).
+	 */
+	const key = group.groupKey;
 
-	for (let index = 0; index < groups.length; index++) {
-		if (groups[index].groupKey === group.groupKey) {
-			foundIndex = index;
-			break;
+	let removed = false;
+
+	if (node.group !== null && node.group.groupKey === key) {
+		const more = node.more;
+
+		if (more !== null && more.length !== 0) {
+			node.group = more.pop() as OctreeGroupLike;
+		} else {
+			node.group = null;
+		}
+
+		if (more !== null && more.length === 0) {
+			node.more = null;
+		}
+
+		removed = true;
+	} else if (node.more !== null) {
+		const more = node.more;
+
+		for (let index = 0; index < more.length; index++) {
+			if (more[index].groupKey === key) {
+				more[index] = more[more.length - 1];
+				more.pop();
+
+				if (more.length === 0) {
+					node.more = null;
+				}
+
+				removed = true;
+				break;
+			}
 		}
 	}
 
-	if (foundIndex < 0) {
+	if (!removed) {
 		return;
 	}
 
-	const finalIndex = groups.length - 1;
-
-	if (foundIndex !== finalIndex) {
-		groups[foundIndex] = groups[finalIndex];
-	}
-
-	groups.pop();
 	_groupCount--;
 
-	for (let index = 0; index < pathNodes.length; index++) {
-		pathNodes[index].subtreeCount--;
+	for (let index = 0; index < pathLength; index++) {
+		_pathNodes[index].subtreeCount--;
+		_pathNodes[index].dirty = true;
 	}
 
 	/*
-	 * Prune from the leaf toward the root. The child index is retained from
-	 * the initial descent, avoiding repeated coordinate classification.
+	 * Prune from the leaf toward the root. The child index is retained from the
+	 * initial descent, avoiding repeated coordinate classification.
 	 */
-	for (let pathIndex = pathNodes.length - 1; pathIndex >= 1; pathIndex--) {
-		const child = pathNodes[pathIndex];
+	for (let pathIndex = pathLength - 1; pathIndex >= 1; pathIndex--) {
+		const child = _pathNodes[pathIndex];
 
 		if (child.subtreeCount !== 0) {
 			break;
 		}
 
-		const parent = pathNodes[pathIndex - 1];
+		const parent = _pathNodes[pathIndex - 1];
 		const children = parent.children;
 
 		if (children === null) {
 			break;
 		}
 
-		children[pathIndices[pathIndex - 1]] = null;
+		children[_pathIndices[pathIndex - 1]] = null;
 
 		let hasChildren = false;
 
@@ -631,10 +781,8 @@ export function octreeForEach(visit: (group: OctreeGroupLike) => void): void {
 				}
 
 				if (node.depth === OCTREE_MAX_DEPTH) {
-					const groups = node.groups;
-
-					for (let index = 0; index < groups.length; index++) {
-						visit(groups[index]);
+					if (node.group !== null || node.more !== null) {
+						emitLeafGroups(node, FrustumHint.INTERSECT, visit);
 					}
 
 					continue;
@@ -665,13 +813,18 @@ export function octreeForEach(visit: (group: OctreeGroupLike) => void): void {
 // Classified subtree emission
 // ---------------------------------------------------------------------------
 
-function visitClassifiedSubtree(
+/**
+ * Emits every group in a culled subtree to the visit callback, then stamps the
+ * node's cull cache (appliedHint = OUTSIDE, dirty = false) so it can be skipped
+ * on a later sweep (until the frustum re-classifies it differently or a group
+ * is created/destroyed under it). Used when a node is OUTSIDE: all its groups
+ * are culled, so we apply culled to each and record the decision.
+ */
+function emitCulledSubtree(
 	root: OctreeNode,
-	hint: FrustumHint,
 	visit: (group: OctreeGroupLike, hint: FrustumHint) => void,
-): number {
+): void {
 	const stack = _collectStack;
-
 	stack.length = 0;
 	stack.push(root);
 
@@ -682,11 +835,12 @@ function visitClassifiedSubtree(
 			break;
 		}
 
-		if (node.depth === OCTREE_MAX_DEPTH) {
-			const groups = node.groups;
+		node.appliedHint = FrustumHint.OUTSIDE;
+		node.dirty = false;
 
-			for (let index = 0; index < groups.length; index++) {
-				visit(groups[index], hint);
+		if (node.depth === OCTREE_MAX_DEPTH) {
+			if (node.group !== null || node.more !== null) {
+				emitLeafGroups(node, FrustumHint.OUTSIDE, visit);
 			}
 
 			continue;
@@ -706,8 +860,54 @@ function visitClassifiedSubtree(
 			}
 		}
 	}
+}
 
-	return root.subtreeCount;
+/**
+ * Emits every group in a subtree with the given (INSIDE/INTERSECT) hint, then
+ * stamps the node's cull cache (appliedHint = hint, dirty = false) so a later
+ * re-classification as OUTSIDE still re-emits (appliedHint mismatch).
+ */
+function emitSubtree(
+	root: OctreeNode,
+	hint: FrustumHint,
+	visit: (group: OctreeGroupLike, hint: FrustumHint) => void,
+): void {
+	const stack = _collectStack;
+	stack.length = 0;
+	stack.push(root);
+
+	while (stack.length !== 0) {
+		const node = stack.pop();
+
+		if (node === undefined) {
+			break;
+		}
+
+		node.appliedHint = hint;
+		node.dirty = false;
+
+		if (node.depth === OCTREE_MAX_DEPTH) {
+			if (node.group !== null || node.more !== null) {
+				emitLeafGroups(node, hint, visit);
+			}
+
+			continue;
+		}
+
+		const children = node.children;
+
+		if (children === null) {
+			continue;
+		}
+
+		for (let index = 0; index < CHILD_COUNT; index++) {
+			const child = children[index];
+
+			if (child !== null && child.subtreeCount !== 0) {
+				stack.push(child);
+			}
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -721,6 +921,15 @@ export function traverseGroupOctree(
 	eyeY: number,
 	eyeZ: number,
 	visit: (group: OctreeGroupLike, hint: FrustumHint) => void,
+	/**
+	 * When true, OUTSIDE subtrees whose cull cache is still valid (appliedHint
+	 * === OUTSIDE, not dirty) are SKIPPED instead of re-emitted. This is only
+	 * safe when the BFS is not actively growing: during an in-flight BFS a
+	 * currently-culled group may become reachable later in the same frame and
+	 * must be re-emitted so it un-culls. The culler passes `!bfsInProgress`.
+	 * Topology changes are still handled per-node via the `dirty` flag.
+	 */
+	skipCulled: boolean,
 	stats?: OctreeTraverseStats | null,
 ): void {
 	if (_traversalActive) {
@@ -730,6 +939,7 @@ export function traverseGroupOctree(
 	let visitedGroups = 0;
 	let culledSubtrees = 0;
 	let insideFastPath = 0;
+	let skippedCulledGroups = 0;
 
 	const negativeMargin = -margin;
 	const stack = _traversalStack;
@@ -744,34 +954,48 @@ export function traverseGroupOctree(
 				continue;
 			}
 
-			const rootHint = classifyNode(
+			const rootResult = classifyNode(
 				root,
 				packedPlanes,
 				negativeMargin,
 				eyeX,
 				eyeY,
 				eyeZ,
+				0,
 			);
+			const rootHint = rootResult & 3;
 
 			if (rootHint === FrustumHint.OUTSIDE) {
 				culledSubtrees++;
 
-				visitedGroups += visitClassifiedSubtree(
-					root,
-					FrustumHint.OUTSIDE,
-					visit,
-				);
+				// Skip if the culled-skip is allowed (BFS not growing), this
+				// root is still OUTSIDE, was emitted as culled, and no group was
+				// created/destroyed under it since. The culler folds the skipped
+				// count into its total/culled stats.
+				if (
+					skipCulled &&
+					!root.dirty &&
+					root.appliedHint === FrustumHint.OUTSIDE
+				) {
+					skippedCulledGroups += root.subtreeCount;
+					continue;
+				}
 
+				visitedGroups += root.subtreeCount;
+				emitCulledSubtree(root, visit);
 				continue;
 			}
 
 			if (rootHint === FrustumHint.INSIDE) {
-				const emitted = visitClassifiedSubtree(root, FrustumHint.INSIDE, visit);
-
-				visitedGroups += emitted;
-				insideFastPath += emitted;
+				insideFastPath += root.subtreeCount;
+				visitedGroups += root.subtreeCount;
+				emitSubtree(root, FrustumHint.INSIDE, visit);
 				continue;
 			}
+
+			root.appliedHint = FrustumHint.INTERSECT;
+			root.dirty = false;
+			root._insideMask = rootResult >>> 2;
 
 			stack.push(root);
 
@@ -782,15 +1006,20 @@ export function traverseGroupOctree(
 					break;
 				}
 
+				// _insideMask is initialized in makeNode, so it is always a
+				// number here — no nullish fallback needed.
+				const parentMask = node._insideMask;
+
 				if (node.depth === OCTREE_MAX_DEPTH) {
-					const groups = node.groups;
-					const count = groups.length;
-
-					visitedGroups += count;
-
-					for (let index = 0; index < count; index++) {
-						visit(groups[index], FrustumHint.INTERSECT);
+					if (node.group !== null || node.more !== null) {
+						visitedGroups +=
+							(node.group !== null ? 1 : 0) +
+							(node.more !== null ? node.more.length : 0);
+						emitLeafGroups(node, FrustumHint.INTERSECT, visit);
 					}
+
+					node.appliedHint = FrustumHint.INTERSECT;
+					node.dirty = false;
 
 					continue;
 				}
@@ -808,27 +1037,49 @@ export function traverseGroupOctree(
 						continue;
 					}
 
-					const childHint = classifyNode(
+					const childResult = classifyNode(
 						child,
 						packedPlanes,
 						negativeMargin,
 						eyeX,
 						eyeY,
 						eyeZ,
+						parentMask,
 					);
+					const childHint = childResult & 3;
 
 					if (childHint === FrustumHint.INTERSECT) {
+						child._insideMask = childResult >>> 2;
+						child.appliedHint = FrustumHint.INTERSECT;
+						child.dirty = false;
 						stack.push(child);
 						continue;
 					}
 
 					if (childHint === FrustumHint.OUTSIDE) {
 						culledSubtrees++;
-					} else {
-						insideFastPath += child.subtreeCount;
+
+						// Skip if the culled-skip is allowed (BFS not growing),
+						// this child is still OUTSIDE, was emitted as culled, and
+						// nothing changed under it since.
+						if (
+							skipCulled &&
+							!child.dirty &&
+							child.appliedHint === FrustumHint.OUTSIDE
+						) {
+							skippedCulledGroups += child.subtreeCount;
+							continue;
+						}
+
+						visitedGroups += child.subtreeCount;
+						emitCulledSubtree(child, visit);
+						continue;
 					}
 
-					visitedGroups += visitClassifiedSubtree(child, childHint, visit);
+					// INSIDE
+					insideFastPath += child.subtreeCount;
+					visitedGroups += child.subtreeCount;
+					emitSubtree(child, FrustumHint.INSIDE, visit);
 				}
 			}
 		}
@@ -842,5 +1093,6 @@ export function traverseGroupOctree(
 		stats.visitedGroups = visitedGroups;
 		stats.culledSubtrees = culledSubtrees;
 		stats.insideFastPath = insideFastPath;
+		stats.skippedCulledGroups = skippedCulledGroups;
 	}
 }

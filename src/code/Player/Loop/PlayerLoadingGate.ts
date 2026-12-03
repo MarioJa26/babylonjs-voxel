@@ -4,12 +4,12 @@ import { getFinalTerrainHeight } from "../../Generation/Surface/TerrainHeightMap
 import { worldToChunkCoord } from "../../Lib/VoxelMath";
 import { updateChunksAround } from "../../World/Chunk/ChunkLoadingSystem";
 import { areChunksLoadedAround } from "../../World/Chunk/Loading/ChunkReadiness";
-import { SETTING_PARAMS } from "../../World/Settings/SETTINGS_PARAMS";
 import {
 	getSpawnPosition,
 	isSpawnPrepared,
 	setSpawnPosition,
 } from "../../World/Core/SpawnPoint";
+import { SETTING_PARAMS } from "../../World/Settings/SETTINGS_PARAMS";
 import type { Player } from "../Player";
 
 const PREFIX = "[PlayerLoadingGate]";

@@ -19,7 +19,10 @@ import {
 	LoadedChunkIndex,
 } from "./Loading/LoadedChunkIndex";
 import { connectFacesMask } from "./Meshing/ChunkFaceMasks";
-import { removeChunkFromGroup } from "./Meshing/MergedMeshManager";
+import {
+	type MergedMeshGroup,
+	removeChunkFromGroup,
+} from "./Meshing/MergedMeshManager";
 import { type ChunkCensus, getChunkCensus } from "./Runtime/ChunkCensus";
 import { computeStoredFaceConnectivity } from "./Runtime/ChunkConnectivity";
 import { queueConnectivityRecompute } from "./Runtime/ChunkConnectivityQueue";
@@ -199,6 +202,7 @@ export class Chunk {
 			c.loadedIndexSlot = -1;
 			c.unloadBatchSlot = 0;
 			c.mergedGroupKey = null;
+			c.mergedGroup = null;
 			c.faceConnectivity = 0;
 			c.connectivityDirty = true;
 			c.bfsQueryId = 0;
@@ -429,6 +433,15 @@ export class Chunk {
 	// Merged mesh group key (packed group-grid coords + lod bucket, see
 	// MergedMeshManager.makeGroupKey). null if not merged.
 	public mergedGroupKey: number | null = null;
+
+	/**
+	 * Live back-reference to the merged group this chunk's mesh is a member of.
+	 * Set next to `mergedGroupKey` in assignChunkToGroup, cleared in
+	 * removeChunkFromGroup / pool reset. Gives the occlusion culler O(1)
+	 * group-reachability lookups (see MergedMeshGroup.bfsQueryId) and keeps the
+	 * culler from having to scan a group's members per sweep.
+	 */
+	public mergedGroup: MergedMeshGroup | null = null;
 
 	// --- Face connectivity for occlusion BFS ---
 	public faceConnectivity = 0;

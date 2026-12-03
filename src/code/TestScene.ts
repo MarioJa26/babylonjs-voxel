@@ -37,10 +37,10 @@ import { applyGameSettingsToEngine, loadGameSettings } from "./UI/GameSettings";
 import { installLightDebugTool } from "./World/Chunk/LightDebugTool";
 import { updateGlobalUniforms } from "./World/Chunk/Meshing/ChunkMesher";
 import { ensureDefaultInstance } from "./World/Chunk/Simulation/WaterSimulation";
-import { SETTING_PARAMS } from "./World/Settings/SETTINGS_PARAMS";
 import { createFallbackSpawn } from "./World/Core/SpawnPoint";
 import { getServerNameFromUrl, worldSeedFor } from "./World/Core/WorldContext";
 import { WorldStorage } from "./World/Core/WorldStorage";
+import { SETTING_PARAMS } from "./World/Settings/SETTINGS_PARAMS";
 
 const ENABLE_LITE_EXPLORER = false;
 const MULTIPLAYER_ROOM_NAME = "__mp__";

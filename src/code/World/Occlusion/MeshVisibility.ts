@@ -5,21 +5,28 @@ import { type Mesh, setMeshVisible } from "@babylonjs/lite";
  *
  *   visible = baseVisible && !culled
  *
- * Default values are represented by missing properties:
- *
- *   __visBase === undefined   means true
- *   __visCulled === undefined means false
+ * Both gates are packed into a single numeric `__vis` field on the mesh. The
+ * field is created on first use and NEVER deleted — deleting a property would
+ * push the object into V8's slow dictionary mode and degrade every later
+ * property access the renderer makes on that mesh. Missing `__vis` (a mesh
+ * that has not yet been gated) reads as `0` under the bitwise coercion, which
+ * is exactly the default state (base visible, not culled).
  *
  * All effective visibility changes pass through setMeshVisible so Babylon
  * Lite can invalidate cached render bundles when necessary.
  */
+const BASE_HIDDEN = 1;
+const CULLED = 2;
+const ALL_GATES = BASE_HIDDEN | CULLED;
+
 interface GatedMesh extends Mesh {
-	__visBase?: false;
-	__visCulled?: true;
+	/** Bitfield: BASE_HIDDEN (1), CULLED (2). Lazily created, never deleted. */
+	__vis?: number;
 }
 
 function applyMeshVisibility(mesh: GatedMesh): void {
-	const shouldBeVisible = mesh.__visBase !== false && mesh.__visCulled !== true;
+	// Coerces undefined (never gated) to 0, the default "fully visible" state.
+	const shouldBeVisible = ((mesh.__vis ?? 0) & ALL_GATES) === 0;
 
 	/*
 	 * An undefined visible field has the same effective meaning as true.
@@ -44,25 +51,13 @@ export function setMeshCulled(
 	}
 
 	const gatedMesh = mesh as GatedMesh;
-	const currentlyCulled = gatedMesh.__visCulled === true;
+	const current = gatedMesh.__vis ?? 0;
+	const next = culled ? current | CULLED : current & ~CULLED;
 
-	if (currentlyCulled !== culled) {
-		/*
-		 * Store only the non-default state. Deleting the property restores
-		 * the default without retaining an explicit false value.
-		 */
-		if (culled) {
-			gatedMesh.__visCulled = true;
-		} else {
-			delete gatedMesh.__visCulled;
-		}
+	if (next !== current) {
+		gatedMesh.__vis = next;
+		applyMeshVisibility(gatedMesh);
 	}
-
-	/*
-	 * Apply even when the gate is unchanged. Another subsystem could have
-	 * changed mesh.visible directly since the previous call.
-	 */
-	applyMeshVisibility(gatedMesh);
 }
 
 /**
@@ -77,25 +72,21 @@ export function setMeshBaseVisible(
 	}
 
 	const gatedMesh = mesh as GatedMesh;
-	const currentlyBaseVisible = gatedMesh.__visBase !== false;
+	const current = gatedMesh.__vis ?? 0;
+	const next = baseVisible ? current & ~BASE_HIDDEN : current | BASE_HIDDEN;
 
-	if (currentlyBaseVisible !== baseVisible) {
-		/*
-		 * Store only false because true is the default represented by an
-		 * absent property.
-		 */
-		if (baseVisible) {
-			delete gatedMesh.__visBase;
-		} else {
-			gatedMesh.__visBase = false;
-		}
+	if (next !== current) {
+		gatedMesh.__vis = next;
+		applyMeshVisibility(gatedMesh);
 	}
-
-	applyMeshVisibility(gatedMesh);
 }
 
 export function isMeshCulled(mesh: Mesh | null | undefined): boolean {
-	return mesh != null && (mesh as GatedMesh).__visCulled === true;
+	if (mesh == null) {
+		return false;
+	}
+
+	return (((mesh as GatedMesh).__vis ?? 0) & CULLED) !== 0;
 }
 
 /**
@@ -108,5 +99,5 @@ export function carryMeshCulled(from: Mesh | null | undefined, to: Mesh): void {
 		return;
 	}
 
-	setMeshCulled(to, (from as GatedMesh).__visCulled === true);
+	setMeshCulled(to, isMeshCulled(from));
 }

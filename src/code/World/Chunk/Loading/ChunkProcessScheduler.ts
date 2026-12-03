@@ -1,7 +1,7 @@
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "@/code/Lib/FrameWorkBudget";
-import { deserializeVoxelDataShared } from "../../Storage/VoxelSerializer";
 import { type SavedChunkData, WorldStorage } from "../../Core/WorldStorage";
+import { deserializeVoxelDataShared } from "../../Storage/VoxelSerializer";
 import { Chunk } from "../Chunk";
 import {
 	ChunkLifecycle,

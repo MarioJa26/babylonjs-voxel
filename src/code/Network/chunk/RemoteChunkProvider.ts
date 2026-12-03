@@ -41,6 +41,7 @@ import {
 	reapStaleLatencyTracks,
 } from "../../World/Chunk/Loading/ChunkPipeline";
 import { priorityForChunk } from "../../World/Chunk/Loading/ChunkPriority";
+import { mpLocalCacheName } from "../../World/Core/WorldContext";
 import {
 	frameDeflated,
 	inflateInto,
@@ -56,7 +57,6 @@ import {
 	deserializeVoxelDataShared,
 	serializeVoxelData,
 } from "../../World/Storage/VoxelSerializer";
-import { mpLocalCacheName } from "../../World/Core/WorldContext";
 import type { NetClient } from "../NetClient";
 import {
 	BinaryDecoder,

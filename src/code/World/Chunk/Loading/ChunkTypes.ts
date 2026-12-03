@@ -1,4 +1,7 @@
-import type { SavedChunkData, SavedChunkEntityData } from "../../Core/WorldStorage";
+import type {
+	SavedChunkData,
+	SavedChunkEntityData,
+} from "../../Core/WorldStorage";
 import type { Chunk } from "../Chunk";
 import type { QueuedChunkRequest } from "./ChunkStreamingController";
 

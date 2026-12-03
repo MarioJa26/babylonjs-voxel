@@ -36,6 +36,10 @@ import {
 	VoxelAabbCollider,
 	voxelStepUp,
 } from "@/code/World/Collision/VoxelAabbCollider";
+import {
+	getSpawnPosition,
+	isSpawnPrepared,
+} from "@/code/World/Core/SpawnPoint";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
 import { getShapeForBlockId } from "@/code/World/Shape/BlockShapes";
 import {
@@ -43,7 +47,6 @@ import {
 	getFenceDynamicShape,
 	isFenceBlockId,
 } from "@/code/World/Shape/FenceConnect";
-import { getSpawnPosition, isSpawnPrepared } from "@/code/World/Core/SpawnPoint";
 import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
 import type { PlayerCamera } from "../Camera/PlayerCamera";
 import {

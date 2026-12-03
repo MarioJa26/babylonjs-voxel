@@ -1,7 +1,6 @@
 import { logCall } from "../../Lib/logDecorators";
 import { Chunk } from "../Chunk/Chunk";
 import { GLOBAL_VALUES } from "../Settings/GLOBAL_VALUES";
-import type { SpawnPosition } from "./SpawnPoint";
 import {
 	type ChunkReadCoord,
 	type ChunkWrite,
@@ -17,6 +16,7 @@ import {
 	serializeEntities,
 	serializeVoxelData,
 } from "../Storage/VoxelSerializer";
+import type { SpawnPosition } from "./SpawnPoint";
 import {
 	getServerNameFromUrl,
 	getWorldNameFromUrl,
