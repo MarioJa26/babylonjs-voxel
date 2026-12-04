@@ -1,11 +1,5 @@
-import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
+import { getPositionPRNG } from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import type { TreeDefinition } from "../../BiomeTypes";
-
-// ---------------------------------------------------------------------------
-// Shared constants
-// ---------------------------------------------------------------------------
-const HASH_A = 374761393;
-const HASH_B = 678446653;
 
 // ---------------------------------------------------------------------------
 // ICE_SPIKE_COLUMN — Ice Spikes biome
@@ -18,7 +12,7 @@ export const ICE_SPIKE_COLUMN: TreeDefinition = {
 	baseHeight: 10,
 	heightVariance: 15,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const h = getPRNGBySeed(worldX * HASH_A + worldZ * HASH_B, seedAsInt);
+		const h = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height = this.baseHeight + (Math.abs(h) % (this.heightVariance + 1));
 		const woodId = this.woodId;
 		const iceId = 75; // packed ice

@@ -1,4 +1,4 @@
-import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
+import { getPositionPRNG } from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIAG_X, DIAG_Z, generateBaobab } from "../../TreeDefinition";
@@ -9,10 +9,7 @@ export const CACTUS: TreeDefinition = {
 	baseHeight: 3,
 	heightVariance: 2,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const heightHash = getPRNGBySeed(
-			worldX * 374761393 + worldZ * 678446653,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
 		const woodId = this.woodId;
@@ -34,10 +31,7 @@ export const SAVANNAH_TREE: TreeDefinition = {
 		placeBlock: PlaceBlockFn,
 		seedAsInt: number,
 	): void {
-		const heightHash = getPRNGBySeed(
-			worldX * 374761393 + worldZ * 678446653,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
 		const woodId = this.woodId;
@@ -105,10 +99,7 @@ export const DEAD_TREE: TreeDefinition = {
 	baseHeight: 5,
 	heightVariance: 3,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const heightHash = getPRNGBySeed(
-			worldX * 374761393 + worldZ * 678446653,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
 		const woodId = this.woodId;
@@ -130,10 +121,7 @@ export const DEAD_TREE: TreeDefinition = {
 		// Broken branch stubs — 2–4 stubs at random heights
 		const stubCount = 2 + (Math.abs(heightHash >> 4) % 3);
 		for (let s = 0; s < stubCount; s++) {
-			const stubHash = getPRNGBySeed(
-				worldX * 9719 + worldZ * 19997 + s * 53,
-				seedAsInt,
-			);
+			const stubHash = getPositionPRNG(worldX, worldZ, seedAsInt, s + 1);
 			const stubY = worldY + 2 + (Math.abs(stubHash) % (height - 2));
 			const stubDir = Math.abs(stubHash >> 3) % 8;
 			const stubLen = 1 + (Math.abs(stubHash >> 6) % 2); // 1–2 blocks

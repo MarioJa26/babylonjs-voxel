@@ -1,5 +1,8 @@
 import { Map1 } from "@/code/Maps/Map1";
-import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
+import {
+	ensureItemRegistryLoaded,
+	getRegisteredItemById,
+} from "@/code/Player/Inventory/ItemRegistry";
 import type { PlayerInventory } from "@/code/Player/Inventory/PlayerInventory";
 import { stationKindForBlock } from "@/code/World/BlockInventory/StationManager";
 import type { StationKind } from "@/code/World/BlockInventory/StationTypes";
@@ -138,6 +141,7 @@ export class CraftMenu {
 	#inventory: PlayerInventory;
 
 	#craftingRecipeDivs: { recipe: Recipe; div: HTMLDivElement }[] = [];
+	#craftingListDiv!: HTMLDivElement;
 	#recipeSearchSlots: (number | null)[] = [...EMPTY_SEARCH_ITEM_IDS];
 	#recipeSearchSlotDivs: HTMLDivElement[] = [];
 	#recipeSearchResultsDiv!: HTMLDivElement;
@@ -152,6 +156,10 @@ export class CraftMenu {
 	 *  list) into the given container. */
 	async build(container: HTMLDivElement): Promise<void> {
 		await TextureDefinitionsReady;
+		// Tool definitions live in items.json, not the block textures. Building
+		// before the registry finishes resolves every tool name/icon to
+		// "Unknown" and misses the procedurally registered tool recipes.
+		await ensureItemRegistryLoaded();
 		ensureTextureCache();
 		this.createCraftingUI(container);
 	}
@@ -195,6 +203,7 @@ export class CraftMenu {
 
 		const list = document.createElement("div");
 		list.classList.add("crafting-list");
+		this.#craftingListDiv = list;
 
 		for (const recipe of Recipes) {
 			const recipeDiv = this.createRecipeCard(recipe);
@@ -682,6 +691,7 @@ export class CraftMenu {
 		});
 
 		const fragment = document.createDocumentFragment();
+		const player = this.#player();
 
 		for (let i = 0; i < scored.length; i++) {
 			const { entry, matched } = scored[i];
@@ -693,6 +703,12 @@ export class CraftMenu {
 
 			if (matched === entry.ingredientCount) {
 				card.classList.add("recipe-search-exact");
+			}
+
+			// Mirror the main list: results that cannot be crafted right now
+			// are greyed out instead of looking available.
+			if (!this.#canPerform(recipe, player)) {
+				card.classList.add("not-craftable");
 			}
 
 			card.onclick = () => this.craftRecipe(card, recipe);
@@ -710,7 +726,11 @@ export class CraftMenu {
 	 * has the ingredients but is standing nowhere near a crucible.
 	 */
 	updateCraftingAvailability(): void {
+		if (!this.#craftingListDiv) return;
+
 		const player = this.#player();
+		const craftable: HTMLDivElement[] = [];
+		const uncraftable: HTMLDivElement[] = [];
 
 		for (const item of this.#craftingRecipeDivs) {
 			const canCraft = this.#canPerform(item.recipe, player);
@@ -718,8 +738,29 @@ export class CraftMenu {
 			if (canCraft) {
 				item.div.classList.remove("not-craftable");
 				item.div.style.borderColor = "";
+				craftable.push(item.div);
 			} else {
 				item.div.classList.add("not-craftable");
+				uncraftable.push(item.div);
+			}
+		}
+
+		// Craftable recipes always come before uncraftable ones, preserving the
+		// original recipe order inside each group. Only re-append when the
+		// order actually changed so the list does not churn on every update.
+		const ordered = [...craftable, ...uncraftable];
+		let needsReorder = false;
+
+		for (let i = 0; i < ordered.length; i++) {
+			if (this.#craftingListDiv.children[i] !== ordered[i]) {
+				needsReorder = true;
+				break;
+			}
+		}
+
+		if (needsReorder) {
+			for (const div of ordered) {
+				this.#craftingListDiv.appendChild(div);
 			}
 		}
 	}

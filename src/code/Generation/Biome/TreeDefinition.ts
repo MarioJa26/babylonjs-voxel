@@ -1,4 +1,7 @@
-import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
+import {
+	getPositionPRNG,
+	getPRNGBySeed,
+} from "../NoiseAndParameters/Squirrel13";
 import type { PlaceBlockFn } from "../Surface/SurfaceGenerator";
 
 export const DIR_X = [1, 0, -1, 0] as const;
@@ -41,8 +44,7 @@ export function generateSlinkyTree(
 ): void {
 	woodSet.clear();
 
-	const heightHash =
-		getPRNGBySeed(worldX * 374761393 + worldZ * 678446653, seedAsInt) >>> 0;
+	const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt) >>> 0;
 	const height = baseHeight + (heightHash & heightVariance);
 
 	function placeWood(x: number, y: number, z: number): void {
@@ -56,9 +58,7 @@ export function generateSlinkyTree(
 	}
 
 	for (let root = 0; root < 5; root++) {
-		const rootHash =
-			getPRNGBySeed(worldX * 31337 + worldZ * 6971 + root * 101, seedAsInt) >>>
-			0;
+		const rootHash = getPositionPRNG(worldX, worldZ, seedAsInt, root + 1) >>> 0;
 
 		let dir = rootHash & 3;
 		const rootLength = 2 + (rootHash & 4);
@@ -98,8 +98,7 @@ export function generateSlinkyTree(
 		}
 	}
 
-	const trunkBaseHash =
-		getPRNGBySeed(worldX * 92837111 + worldZ * 689287499, seedAsInt) >>> 0;
+	const trunkBaseHash = getPositionPRNG(worldX, worldZ, seedAsInt, 16) >>> 0;
 
 	const bendDirection = trunkBaseHash & 7;
 	const bendDirX = DIAG_X[bendDirection];
@@ -193,8 +192,7 @@ export function generateSlinkyTree(
 
 	for (let lobe = 0; lobe < 3; lobe++) {
 		const lobeHash =
-			getPRNGBySeed(worldX * 9719 + worldZ * 19997 + lobe * 53, seedAsInt) >>>
-			0;
+			getPositionPRNG(worldX, worldZ, seedAsInt, 24 + lobe) >>> 0;
 
 		const lobeDir = lobeHash & 7;
 		const centerX = canopyCenterX + DIAG_X[lobeDir] * 3;
@@ -231,8 +229,7 @@ export function generateBigTopBentOak(
 ): void {
 	woodSet.clear();
 
-	const heightHash =
-		getPRNGBySeed(worldX * 374761393 + worldZ * 678446653, seedAsInt) >>> 0;
+	const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt, 32) >>> 0;
 	const height = baseHeight + (heightHash & heightVariance);
 
 	function placeWood(x: number, y: number, z: number): void {
@@ -247,8 +244,7 @@ export function generateBigTopBentOak(
 
 	for (let root = 0; root < 5; root++) {
 		const rootHash =
-			getPRNGBySeed(worldX * 31337 + worldZ * 6971 + root * 101, seedAsInt) >>>
-			0;
+			getPositionPRNG(worldX, worldZ, seedAsInt, 40 + root) >>> 0;
 		let dir = rootHash & 3;
 		const rootLength = 3 + (rootHash & 4);
 		let rootX = worldX;
@@ -282,9 +278,8 @@ export function generateBigTopBentOak(
 		}
 	}
 
-	const trunkBaseHash =
-		getPRNGBySeed(worldX * 92837111 + worldZ * 689287499, seedAsInt) >>> 0;
-	const arcHash = getPRNGBySeed(worldX * 1237 + worldZ * 7919, seedAsInt) >>> 0;
+	const trunkBaseHash = getPositionPRNG(worldX, worldZ, seedAsInt, 48) >>> 0;
+	const arcHash = getPositionPRNG(worldX, worldZ, seedAsInt, 49) >>> 0;
 
 	const bendAxisX = (arcHash & 1) === 0;
 	const bendSign = ((arcHash >> 1) & 1) === 0 ? 1 : -1;
@@ -365,8 +360,7 @@ export function generateBigTopBentOak(
 
 	for (let lobe = 0; lobe < sideLobeCount; lobe++) {
 		const lobeHash =
-			getPRNGBySeed(worldX * 9719 + worldZ * 19997 + lobe * 53, seedAsInt) >>>
-			0;
+			getPositionPRNG(worldX, worldZ, seedAsInt, 56 + lobe) >>> 0;
 
 		const lobeDir = lobeHash & 7;
 		const lobeDistance = 3 + ((lobeHash >> 3) & 1);
@@ -404,8 +398,7 @@ export function generateBaobab(
 	baseHeight: number,
 	heightVariance: number,
 ): void {
-	const heightHash =
-		getPRNGBySeed(worldX * 374761393 + worldZ * 678446653, seedAsInt) >>> 0;
+	const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt, 64) >>> 0;
 	const height = baseHeight + (heightHash & heightVariance);
 
 	function placeWood(x: number, y: number, z: number): void {
@@ -446,9 +439,7 @@ export function generateBaobab(
 	const crownY = worldY + height;
 
 	for (let b = 0; b < branchCount; b++) {
-		const branchHash =
-			getPRNGBySeed(worldX * 15731 + worldZ * 789221 + b * 1013, seedAsInt) >>>
-			0;
+		const branchHash = getPositionPRNG(worldX, worldZ, seedAsInt, 72 + b) >>> 0;
 
 		const branchDir = branchHash & 7;
 		const branchLength = 2 + ((branchHash >> 3) & 2);

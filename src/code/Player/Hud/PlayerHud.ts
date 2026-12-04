@@ -261,7 +261,7 @@ export class PlayerHud {
 
 		PlayerHud.#inventory.onInventoryChangedObservable.add(() => {
 			if (this.#inventoryOpen) {
-				this.#craftMenu.updateCraftingAvailability();
+				this.#craftMenu.refreshAvailability();
 			}
 
 			// Crafting (and drops, stack depletes) can move or replace the item

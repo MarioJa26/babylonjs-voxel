@@ -1,4 +1,4 @@
-import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
+import { getPositionPRNG } from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import {
@@ -24,10 +24,7 @@ export const OAK_TREE: TreeDefinition = {
 		placeBlock: PlaceBlockFn,
 		seedAsInt: number,
 	): void {
-		const heightHash = getPRNGBySeed(
-			worldX * 374761393 + worldZ * 678446653,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
 		const woodId = this.woodId;
@@ -87,10 +84,7 @@ export const BIRCH_TREE: TreeDefinition = {
 	baseHeight: 8,
 	heightVariance: 3,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const heightHash = getPRNGBySeed(
-			worldX * 374761393 + worldZ * 678446653,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
 		const woodId = this.woodId;
@@ -164,10 +158,7 @@ export const PLAINS_TREE: TreeDefinition = {
 	baseHeight: 6,
 	heightVariance: 2,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const heightHash = getPRNGBySeed(
-			worldX * 374761393 + worldZ * 678446653,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
 		const woodId = this.woodId;
@@ -199,7 +190,7 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 	baseHeight: 14,
 	heightVariance: 8,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const h = getPRNGBySeed(worldX * 374761393 + worldZ * 678446653, seedAsInt);
+		const h = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height = this.baseHeight + (Math.abs(h) % (this.heightVariance + 1));
 		const woodId = this.woodId;
 		const leavesId = this.leavesId;
@@ -218,10 +209,7 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 		// ── Buttress roots — droop as they extend outward ─────────────────────
 		const buttressCount = 4 + (Math.abs(h >> 2) % 2);
 		for (let b = 0; b < buttressCount; b++) {
-			const bHash = getPRNGBySeed(
-				worldX * 31337 + worldZ * 6971 + b * 101,
-				seedAsInt,
-			);
+			const bHash = getPositionPRNG(worldX, worldZ, seedAsInt, b + 1);
 			const dir = b % 4;
 			const length = 3 + (Math.abs(bHash) % 3);
 
@@ -299,10 +287,7 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 		// ── Secondary canopy lobes — solid spheres ────────────────────────────
 		const lobeCount = 3 + (Math.abs(h >> 12) % 2);
 		for (let l = 0; l < lobeCount; l++) {
-			const lHash = getPRNGBySeed(
-				worldX * 9719 + worldZ * 19997 + l * 53,
-				seedAsInt,
-			);
+			const lHash = getPositionPRNG(worldX, worldZ, seedAsInt, 32 + l);
 			const lobeDir = l % 4;
 			const lobeDist = 4 + (Math.abs(lHash >> 2) % 3);
 			const lobeCX = tx + DIR_X[lobeDir] * lobeDist;
@@ -329,10 +314,7 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 		// ── Hanging moss ──────────────────────────────────────────────────────
 		const mossCount = 8 + (Math.abs(h >> 14) % 8);
 		for (let m = 0; m < mossCount; m++) {
-			const mHash = getPRNGBySeed(
-				worldX * 7919 + worldZ * 6271 + m * 37,
-				seedAsInt,
-			);
+			const mHash = getPositionPRNG(worldX, worldZ, seedAsInt, 64 + m);
 			const mossR = canopyR - 1;
 			const mossX = tx + ((Math.abs(mHash) % (mossR * 2 + 1)) - mossR);
 			const mossZ = tz + ((Math.abs(mHash >> 4) % (mossR * 2 + 1)) - mossR);
@@ -357,7 +339,7 @@ export const CHERRY_BLOSSOM_TREE: TreeDefinition = {
 	baseHeight: 9,
 	heightVariance: 4,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const h = getPRNGBySeed(worldX * 374761393 + worldZ * 678446653, seedAsInt);
+		const h = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height = this.baseHeight + (Math.abs(h) % (this.heightVariance + 1));
 		const woodId = this.woodId;
 		const leavesId = this.leavesId;
@@ -383,10 +365,7 @@ export const CHERRY_BLOSSOM_TREE: TreeDefinition = {
 
 		const droopCount = 4 + (Math.abs(h >> 4) % 3);
 		for (let d = 0; d < droopCount; d++) {
-			const dHash = getPRNGBySeed(
-				worldX * 7919 + worldZ * 6271 + d * 47,
-				seedAsInt,
-			);
+			const dHash = getPositionPRNG(worldX, worldZ, seedAsInt, 96 + d);
 			const dir = d % 4;
 			const dx = DIR_X[dir];
 			const dz = DIR_Z[dir];
@@ -418,7 +397,7 @@ export const AUTUMN_TREE: TreeDefinition = {
 	baseHeight: 8,
 	heightVariance: 4,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const h = getPRNGBySeed(worldX * 374761393 + worldZ * 678446653, seedAsInt);
+		const h = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height = this.baseHeight + (Math.abs(h) % (this.heightVariance + 1));
 		const woodId = this.woodId;
 		const leavesId = this.leavesId;
@@ -448,10 +427,7 @@ export const AUTUMN_TREE: TreeDefinition = {
 
 		const lobeCount = 2 + (Math.abs(h >> 8) % 2);
 		for (let l = 0; l < lobeCount; l++) {
-			const lHash = getPRNGBySeed(
-				worldX * 9719 + worldZ * 19997 + l * 53,
-				seedAsInt,
-			);
+			const lHash = getPositionPRNG(worldX, worldZ, seedAsInt, 32 + l);
 			const lobeDir = l % 4;
 			const lobeDist = 3 + (Math.abs(lHash >> 2) % 2);
 			const lobeCX = worldX + DIR_X[lobeDir] * lobeDist;
@@ -484,10 +460,7 @@ export const PINE_TREE: TreeDefinition = {
 	heightVariance: 6,
 
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const h = getPRNGBySeed(
-			(worldX * 374761393 + worldZ * 678446653) | 0,
-			seedAsInt,
-		);
+		const h = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const hAbs = h < 0 ? -h : h;
 		const height = (this.baseHeight + (hAbs % (this.heightVariance + 1))) | 0;
 

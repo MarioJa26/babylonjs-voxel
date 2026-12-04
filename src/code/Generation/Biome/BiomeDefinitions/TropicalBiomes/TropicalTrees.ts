@@ -1,10 +1,7 @@
-import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
+import { getPositionPRNG } from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIAG_X, DIAG_Z, generateSlinkyTree } from "../../TreeDefinition";
-
-const POSITION_HASH_X = 374761393;
-const POSITION_HASH_Z = 678446653;
 
 // ---------------------------------------------------------------------------
 // JUNGLE_TREE
@@ -17,10 +14,7 @@ export const JUNGLE_TREE: TreeDefinition = {
 	heightVariance: 20,
 
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const heightHash = getPRNGBySeed(
-			worldX * POSITION_HASH_X + worldZ * POSITION_HASH_Z,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
@@ -103,11 +97,7 @@ export const PALM_TREE: TreeDefinition = {
 	heightVariance: 4,
 
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const hash =
-			getPRNGBySeed(
-				worldX * POSITION_HASH_X + worldZ * POSITION_HASH_Z,
-				seedAsInt,
-			) >>> 0;
+		const hash = getPositionPRNG(worldX, worldZ, seedAsInt) >>> 0;
 
 		const height = this.baseHeight + (hash % (this.heightVariance + 1));
 
@@ -164,10 +154,7 @@ export const PALM_TREE: TreeDefinition = {
 
 		for (let frond = 0; frond < frondCount; frond++) {
 			const frondHash =
-				getPRNGBySeed(
-					worldX * 15731 + worldZ * 789221 + frond * 1013,
-					seedAsInt,
-				) >>> 0;
+				getPositionPRNG(worldX, worldZ, seedAsInt, frond + 1) >>> 0;
 
 			const frondDirection = frond & 7;
 			const frondLength = 3 + (frondHash & 1);

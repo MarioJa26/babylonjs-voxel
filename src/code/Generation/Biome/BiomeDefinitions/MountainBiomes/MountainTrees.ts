@@ -1,6 +1,9 @@
 // MountainTrees.ts
 
-import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
+import {
+	getPositionPRNG,
+	getPositionPRNG3D,
+} from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 
@@ -17,7 +20,7 @@ export const CONIFER_TREE: TreeDefinition = {
 		placeBlock: PlaceBlockFn,
 		seedAsInt: number,
 	): void {
-		const h = getPRNGBySeed(worldX * 31337 + worldZ * 7919, seedAsInt);
+		const h = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height = this.baseHeight + (Math.abs(h) % this.heightVariance);
 
 		for (let y = 0; y < height; y++) {
@@ -32,8 +35,10 @@ export const CONIFER_TREE: TreeDefinition = {
 			for (let dx = -radius; dx <= radius; dx++) {
 				for (let dz = -radius; dz <= radius; dz++) {
 					if (dx === 0 && dz === 0 && y < height) continue;
-					const cornerHash = getPRNGBySeed(
-						(worldX + dx) * 127 + (worldZ + dz) * 31 + y * 17,
+					const cornerHash = getPositionPRNG3D(
+						worldX + dx,
+						worldY + y,
+						worldZ + dz,
 						seedAsInt,
 					);
 					if (
@@ -68,30 +73,23 @@ export const DEAD_TREE: TreeDefinition = {
 		placeBlock: PlaceBlockFn,
 		seedAsInt: number,
 	): void {
-		const h = getPRNGBySeed(worldX * 31337 + worldZ * 7919, seedAsInt);
+		const h = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height = this.baseHeight + (Math.abs(h) % this.heightVariance);
 
 		for (let y = 0; y < height; y++) {
 			placeBlock(worldX, worldY + y, worldZ, this.woodId, true);
 		}
 
-		const branchHash = getPRNGBySeed(worldX * 521 + worldZ * 997, seedAsInt);
+		const branchHash = getPositionPRNG(worldX, worldZ, seedAsInt, 1);
 		const branchCount = 2 + (Math.abs(branchHash) % 3);
 		for (let i = 0; i < branchCount; i++) {
-			const dirHash = getPRNGBySeed(
-				worldX * 131 + worldZ * 277 + i * 43,
-				seedAsInt,
-			);
+			const dirHash = getPositionPRNG(worldX, worldZ, seedAsInt, 2 + i);
 			const branchY =
 				Math.floor(height * 0.4) +
 				(Math.abs(dirHash) % Math.floor(height * 0.5));
 			const dir = Math.abs(dirHash) % 4;
 			const length =
-				1 +
-				(Math.abs(
-					getPRNGBySeed(worldX * 61 + worldZ * 151 + i * 73, seedAsInt),
-				) %
-					2);
+				1 + (Math.abs(getPositionPRNG(worldX, worldZ, seedAsInt, 64 + i)) % 2);
 
 			for (let l = 1; l <= length; l++) {
 				let bx = worldX;

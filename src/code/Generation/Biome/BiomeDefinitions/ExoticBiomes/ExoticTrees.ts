@@ -1,4 +1,4 @@
-import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
+import { getPositionPRNG } from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIAG_X, DIAG_Z } from "../../TreeDefinition";
 
@@ -12,10 +12,7 @@ export const PETRIFIED_TREE: TreeDefinition = {
 	baseHeight: 6,
 	heightVariance: 4,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
-		const heightHash = getPRNGBySeed(
-			worldX * 374761393 + worldZ * 678446653,
-			seedAsInt,
-		);
+		const heightHash = getPositionPRNG(worldX, worldZ, seedAsInt);
 		const height =
 			this.baseHeight + (Math.abs(heightHash) % (this.heightVariance + 1));
 		const stoneId = this.woodId;
@@ -40,10 +37,7 @@ export const PETRIFIED_TREE: TreeDefinition = {
 		// Broken crown — a few stone stub branches, no symmetry
 		const stubCount = 2 + (Math.abs(heightHash >> 4) % 3);
 		for (let s = 0; s < stubCount; s++) {
-			const stubHash = getPRNGBySeed(
-				worldX * 9719 + worldZ * 19997 + s * 53,
-				seedAsInt,
-			);
+			const stubHash = getPositionPRNG(worldX, worldZ, seedAsInt, s + 1);
 			const stubDir = Math.abs(stubHash) % 8;
 			const stubLen = 1 + (Math.abs(stubHash >> 3) % 3); // 1–3 blocks
 			const stubY = worldY + height - 1;

@@ -1,17 +1,10 @@
-import { getPRNGBySeed } from "@/code/Generation/NoiseAndParameters/Squirrel13";
+import {
+	getPositionPRNG,
+	getPositionPRNG3D,
+} from "@/code/Generation/NoiseAndParameters/Squirrel13";
 import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIR_X, DIR_Z } from "../../TreeDefinition";
-
-// ---------------------------------------------------------------------------
-// Shared constants — hoisted to module scope to avoid per-call allocation
-// V8: integer constants are Smi (small integer) — zero heap cost
-// ---------------------------------------------------------------------------
-const HASH_A = 374761393;
-const HASH_B = 678446653;
-const HASH_C = 11939;
-const HASH_D = 15485863;
-const HASH_E = 29791;
 
 // ---------------------------------------------------------------------------
 // Shared inline helpers
@@ -20,12 +13,12 @@ const HASH_E = 29791;
 
 /** Deterministic height from world position and seed. */
 function heightHash(worldX: number, worldZ: number, seedAsInt: number): number {
-	return getPRNGBySeed(worldX * HASH_A + worldZ * HASH_B, seedAsInt);
+	return getPositionPRNG(worldX, worldZ, seedAsInt);
 }
 
 /** Leaf/hole hash for a specific block position. */
 function leafHash(x: number, y: number, z: number, seedAsInt: number): number {
-	return getPRNGBySeed(x * HASH_C + z * HASH_D + y * HASH_E, seedAsInt);
+	return getPositionPRNG3D(x, y, z, seedAsInt);
 }
 
 /** Fill a flat disc of radius r centered at (cx, cy, cz). */
@@ -229,10 +222,7 @@ export const SPHERE_MUSHROOM: TreeDefinition = {
 
 		for (let i = 0; i < height; i++) {
 			if (i > 1 && i % 3 === 0 && wobbleStepsDone < maxWobble) {
-				const wHash = getPRNGBySeed(
-					worldX * 1337 + worldZ * 7331 + i,
-					seedAsInt,
-				);
+				const wHash = getPositionPRNG(worldX, worldZ, seedAsInt, i + 1);
 				if (Math.abs(wHash) % 3 === 0) {
 					// Single axis step — always face-connected
 					tx += leanDirX;
@@ -382,10 +372,7 @@ export const CRYSTAL_SPIRE: TreeDefinition = {
 		const tipId = this.leavesId;
 
 		for (let s = 0; s < spireCount; s++) {
-			const sHash = getPRNGBySeed(
-				worldX * 15731 + worldZ * 789221 + s * 1013,
-				seedAsInt,
-			);
+			const sHash = getPositionPRNG(worldX, worldZ, seedAsInt, s + 1);
 			const spireHeight =
 				this.baseHeight + (Math.abs(sHash) % (this.heightVariance + 1));
 			// Offsets are at most ±1 so always face-connected to origin spire
