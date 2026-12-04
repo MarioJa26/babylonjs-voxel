@@ -42,15 +42,12 @@ export interface ChunkMemberData {
 	waterData: MeshData | null;
 	cutoutData: MeshData | null;
 	localIndex: number; // 0-63 within the group
-	lastBuiltOpaque: MeshData | null;
-	lastBuiltWater: MeshData | null;
-	lastBuiltCutout: MeshData | null;
 	// Stable per-layer slot regions (in merged-FACE units). Offsets only move
 	// when the member's own slot class changes — never because a NEIGHBOR
-	// resized — so content-only rebuilds skip the copy entirely. Every path
-	// that moves a slot nulls the matching lastBuilt* entry, which is what
-	// makes that "offsets only move with invalidation" guarantee enforceable
-	// from a single place.
+	// resized. The merged buffer is AUTHORITATIVE: every group rebuild re-copies
+	// each member's MeshData into its slot in place (no per-member
+	// reference-equality skip), so a moved or refreshed slot is always
+	// re-written and the upload path is a single memcpy per member per rebuild.
 	slotOpaqueOffset: number;
 	slotOpaqueFaces: number;
 	slotWaterOffset: number;
@@ -91,7 +88,7 @@ export interface MergedMeshGroup {
 
 	/*
 	 * Fixed 64-slot member table indexed by localIndex (the chunk's 4-bit
-	 * position within the 4×4—4 cell × unique per chunk in a group). Replaces
+	 * position within the 4×4×4 cell — unique per chunk in a group). Replaces
 	 * the old Map<number, ChunkMemberData> + parallel membersArray: lookup is
 	 * O(1) without a hash, insert/remove touch no Map internals, and the
 	 * rebuild loops scan a fixed, densely-shaped array instead of a growing
@@ -590,9 +587,6 @@ function makeChunkMemberData(
 		memberData.waterData = waterData;
 		memberData.cutoutData = cutoutData;
 		memberData.localIndex = localIndex;
-		memberData.lastBuiltOpaque = null;
-		memberData.lastBuiltWater = null;
-		memberData.lastBuiltCutout = null;
 		memberData.slotOpaqueOffset = 0;
 		memberData.slotOpaqueFaces = 0;
 		memberData.slotWaterOffset = 0;
@@ -609,9 +603,6 @@ function makeChunkMemberData(
 		waterData,
 		cutoutData,
 		localIndex,
-		lastBuiltOpaque: null,
-		lastBuiltWater: null,
-		lastBuiltCutout: null,
 		slotOpaqueOffset: 0,
 		slotOpaqueFaces: 0,
 		slotWaterOffset: 0,
@@ -632,9 +623,6 @@ function releaseChunkMemberData(memberData: ChunkMemberData): void {
 	memberData.waterData = null;
 	memberData.cutoutData = null;
 	memberData.localIndex = 0;
-	memberData.lastBuiltOpaque = null;
-	memberData.lastBuiltWater = null;
-	memberData.lastBuiltCutout = null;
 	memberData.slotOpaqueOffset = 0;
 	memberData.slotOpaqueFaces = 0;
 	memberData.slotWaterOffset = 0;
@@ -2514,7 +2502,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 			member.slotOpaqueOffset = 0;
 			member.slotOpaqueFaces = 0;
-			member.lastBuiltOpaque = null;
 		}
 	}
 
@@ -2537,7 +2524,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 			member.slotWaterOffset = 0;
 			member.slotWaterFaces = 0;
-			member.lastBuiltWater = null;
 		}
 	}
 
@@ -2560,7 +2546,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 			member.slotCutoutOffset = 0;
 			member.slotCutoutFaces = 0;
-			member.lastBuiltCutout = null;
 		}
 	}
 
@@ -2581,7 +2566,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 				member.slotOpaqueOffset = 0;
 				member.slotOpaqueFaces = 0;
-				member.lastBuiltOpaque = null;
 			}
 		} else {
 			const wantedFaces = slotClassFor(opaqueCount, maximumFaces);
@@ -2603,7 +2587,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 				member.slotOpaqueOffset = _slotResult.offset;
 				member.slotOpaqueFaces = _slotResult.faces;
-				member.lastBuiltOpaque = null;
 			}
 		}
 
@@ -2619,7 +2602,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 				member.slotWaterOffset = 0;
 				member.slotWaterFaces = 0;
-				member.lastBuiltWater = null;
 			}
 		} else {
 			const wantedFaces = slotClassFor(waterCount, maximumFaces);
@@ -2640,7 +2622,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 				member.slotWaterOffset = _slotResult.offset;
 				member.slotWaterFaces = _slotResult.faces;
-				member.lastBuiltWater = null;
 			}
 		}
 
@@ -2656,7 +2637,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 				member.slotCutoutOffset = 0;
 				member.slotCutoutFaces = 0;
-				member.lastBuiltCutout = null;
 			}
 		} else {
 			const wantedFaces = slotClassFor(cutoutCount, maximumFaces);
@@ -2675,7 +2655,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 
 				member.slotCutoutOffset = _slotResult.offset;
 				member.slotCutoutFaces = _slotResult.faces;
-				member.lastBuiltCutout = null;
 			}
 		}
 	}
@@ -2808,8 +2787,7 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 			opaqueData &&
 			opaque &&
 			opaqueFaceCount > 0 &&
-			member.slotOpaqueFaces > 0 &&
-			member.lastBuiltOpaque !== opaque
+			member.slotOpaqueFaces > 0
 		) {
 			const byteOffset = member.slotOpaqueOffset * FACE_BYTES;
 
@@ -2848,7 +2826,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 				}
 			}
 
-			member.lastBuiltOpaque = opaque;
 			_statCopiesPerformed++;
 
 			/*
@@ -2870,13 +2847,7 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 		const water = member.waterData;
 		const waterFaceCount = _waterFaceCounts[i];
 
-		if (
-			waterData &&
-			water &&
-			waterFaceCount > 0 &&
-			member.slotWaterFaces > 0 &&
-			member.lastBuiltWater !== water
-		) {
+		if (waterData && water && waterFaceCount > 0 && member.slotWaterFaces > 0) {
 			const byteOffset = member.slotWaterOffset * FACE_BYTES;
 
 			copyFaceBytes(
@@ -2908,7 +2879,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 				}
 			}
 
-			member.lastBuiltWater = water;
 			_statCopiesPerformed++;
 
 			if (!waterCompaction) {
@@ -2927,8 +2897,7 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 			cutoutData &&
 			cutout &&
 			cutoutFaceCount > 0 &&
-			member.slotCutoutFaces > 0 &&
-			member.lastBuiltCutout !== cutout
+			member.slotCutoutFaces > 0
 		) {
 			const byteOffset = member.slotCutoutOffset * FACE_BYTES;
 
@@ -2961,7 +2930,6 @@ function rebuildGroupData(group: MergedMeshGroup): void {
 				}
 			}
 
-			member.lastBuiltCutout = cutout;
 			_statCopiesPerformed++;
 
 			if (!cutoutCompaction) {

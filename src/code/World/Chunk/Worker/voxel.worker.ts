@@ -819,8 +819,9 @@ function buildVoxelMeshFromInput(
 // byteLength exactly (no slack).
 //
 // Only dropped results are ever recycled. Applied results stay alive in the
-// main thread's LOD caches and member lastBuilt* references; recycling those
-// would be use-after-free.
+// main thread's LOD caches and the MergedMeshManager member data (the
+// opaqueData/waterData/cutoutData refs) until those members are re-meshed or
+// the group is destroyed; recycling those would be use-after-free.
 // ---------------------------------------------------------------------------
 // PERF: size-keyed pool (Map<byteLength, stack>) gives O(1) lookup instead of
 // the previous O(n) linear scan over up to 96 buffers (9 lookups per mesh).

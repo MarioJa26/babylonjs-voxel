@@ -146,6 +146,21 @@ let _traversalActive = false;
 const _pathNodes: OctreeNode[] = new Array(4);
 const _pathIndices: number[] = new Array(3);
 
+/*
+ * Node + child-array pools. Octree nodes are allocated on insert (a new
+ * chunk's descent) and freed on prune (octreeRemove) / octreeClear, so they
+ * churn with chunk streaming. Pooling both the node objects and their
+ * 8-slot child arrays cuts that allocation. Pooled nodes keep their
+ * hidden-class shape (all fields present) but their `group`/`more` refs are
+ * nulled on release so a pooled node never pins a dead group object. Capped
+ * like the other pools — steady state is ~1 node per group, so 1024 (one
+ * root's worth, ~160 KB) is generous without growing unbounded.
+ */
+const _nodePool: OctreeNode[] = [];
+const _childArrayPool: (OctreeNode | null)[][] = [];
+const MAX_POOLED_OCTREE_NODES = 1024;
+const MAX_POOLED_CHILD_ARRAYS = 1024;
+
 // ---------------------------------------------------------------------------
 // Public counters
 // ---------------------------------------------------------------------------
@@ -213,24 +228,96 @@ function makeNode(
 	size: number,
 	depth: number,
 ): OctreeNode {
-	return {
-		minX,
-		minY,
-		minZ,
-		size,
-		depth,
-		children: null,
-		group: null,
-		more: null,
-		subtreeCount: 0,
-		appliedHint: -1,
-		dirty: false,
-		_insideMask: 0,
-	};
+	// Reuse a pooled node if one is available; the fields below reset every
+	// slot so a pooled node is indistinguishable from a fresh one.
+	const node = _nodePool.pop();
+
+	if (node === undefined) {
+		return {
+			minX,
+			minY,
+			minZ,
+			size,
+			depth,
+			children: null,
+			group: null,
+			more: null,
+			subtreeCount: 0,
+			appliedHint: -1,
+			dirty: false,
+			_insideMask: 0,
+		};
+	}
+
+	node.minX = minX;
+	node.minY = minY;
+	node.minZ = minZ;
+	node.size = size;
+	node.depth = depth;
+	node.children = null;
+	node.group = null;
+	node.more = null;
+	node.subtreeCount = 0;
+	node.appliedHint = -1;
+	node.dirty = false;
+	node._insideMask = 0;
+	return node;
 }
 
 function createChildren(): (OctreeNode | null)[] {
+	// 8-slot child arrays are a fixed shape, so they pool well. Reuse one when
+	// available; the slots are already all-null (release clears them).
+	const existing = _childArrayPool.pop();
+
+	if (existing !== undefined) {
+		return existing;
+	}
+
 	return [null, null, null, null, null, null, null, null];
+}
+
+/**
+ * Returns a single node to the pool, fully cleaning it: group/more refs are
+ * nulled (so a pooled node never pins a dead group object) and any child
+ * array it owns is pooled and detached (so a pooled node never pins node
+ * objects). Callers must detach the node from its PARENT's array before
+ * calling this — that array still holds sibling nodes and is the parent's
+ * to pool, not this node's.
+ *
+ * In practice (octreeRemove's prune loop) a node only reaches release with
+ * subtreeCount === 0 and thus children === null (the cascade nulls a
+ * parent's array as it climbs), so the children branch here is a safety net
+ * used only by releaseTree, which clears the parent's array first.
+ */
+function releaseNode(node: OctreeNode): void {
+	node.group = null;
+	node.more = null;
+
+	const children = node.children;
+
+	if (children !== null) {
+		releaseChildArray(children);
+		node.children = null;
+	}
+
+	if (_nodePool.length < MAX_POOLED_OCTREE_NODES) {
+		_nodePool.push(node);
+	}
+}
+
+/**
+ * Pools a child array: every slot is nulled so a pooled array never pins a
+ * node object, and the next consumer sees an all-null (fresh) array without
+ * re-clearing. Pooled at most once per array — callers guarantee that.
+ */
+function releaseChildArray(children: (OctreeNode | null)[]): void {
+	for (let index = 0; index < CHILD_COUNT; index++) {
+		children[index] = null;
+	}
+
+	if (_childArrayPool.length < MAX_POOLED_CHILD_ARRAYS) {
+		_childArrayPool.push(children);
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -283,11 +370,10 @@ function classifyAabbAgainstPlanes(
 	negativeMargin: number,
 	insideMask: number,
 ): number {
-	let fullyInside = true;
 	let newInsideMask = insideMask;
 
 	for (let plane = 0; plane < 6; plane++) {
-		const offset = plane * 4;
+		const offset = plane << 2;
 		const nx = packed[offset];
 		const ny = packed[offset + 1];
 		const nz = packed[offset + 2];
@@ -301,24 +387,28 @@ function classifyAabbAgainstPlanes(
 			return packClassify(FrustumHint.OUTSIDE, 0);
 		}
 
-		if (fullyInside && (insideMask & (1 << plane)) === 0) {
-			const negativeX = nx >= 0 ? minX : maxX;
-			const negativeY = ny >= 0 ? minY : maxY;
-			const negativeZ = nz >= 0 ? minZ : maxZ;
+		const planeBit = 1 << plane;
 
-			if (
-				nx * negativeX + ny * negativeY + nz * negativeZ + d <
-				negativeMargin
-			) {
-				fullyInside = false;
-			} else {
-				newInsideMask |= 1 << plane;
-			}
+		// Die Parent-AABB war bereits vollständig innerhalb dieser Ebene.
+		// Für Kind-AABBs gilt dies ebenfalls.
+		if ((insideMask & planeBit) !== 0) {
+			continue;
+		}
+
+		const negativeX = nx >= 0 ? minX : maxX;
+		const negativeY = ny >= 0 ? minY : maxY;
+		const negativeZ = nz >= 0 ? minZ : maxZ;
+
+		if (
+			nx * negativeX + ny * negativeY + nz * negativeZ + d >=
+			negativeMargin
+		) {
+			newInsideMask |= planeBit;
 		}
 	}
 
 	return packClassify(
-		fullyInside ? FrustumHint.INSIDE : FrustumHint.INTERSECT,
+		newInsideMask === 0b111111 ? FrustumHint.INSIDE : FrustumHint.INTERSECT,
 		newInsideMask,
 	);
 }
@@ -709,6 +799,13 @@ export function octreeRemove(group: OctreeGroupLike): void {
 	/*
 	 * Prune from the leaf toward the root. The child index is retained from the
 	 * initial descent, avoiding repeated coordinate classification.
+	 *
+	 * Pooling invariant: a node is only released (returned to the pool) AFTER
+	 * it has been detached from its still-live parent (children[idx] = null).
+	 * We never release a node whose parent array is still active in the tree,
+	 * so a live node can never reference a pooled (reused) node. A parent's
+	 * child array is pooled only when the parent itself is about to be pruned
+	 * (no remaining children); otherwise the array stays with the live parent.
 	 */
 	for (let pathIndex = pathLength - 1; pathIndex >= 1; pathIndex--) {
 		const child = _pathNodes[pathIndex];
@@ -724,26 +821,34 @@ export function octreeRemove(group: OctreeGroupLike): void {
 			break;
 		}
 
-		children[_pathIndices[pathIndex - 1]] = null;
+		const childIdx = _pathIndices[pathIndex - 1];
 
-		let hasChildren = false;
+		// Detach first, so the parent no longer points at the node we release.
+		children[childIdx] = null;
+		releaseNode(child);
+
+		// If the parent has no other children, it is pruned too: pool its
+		// child array and let the loop continue up to free the parent.
+		let hasRemaining = false;
 
 		for (let childIndex = 0; childIndex < CHILD_COUNT; childIndex++) {
-			if (children[childIndex] !== null) {
-				hasChildren = true;
+			if (childIndex !== childIdx && children[childIndex] !== null) {
+				hasRemaining = true;
 				break;
 			}
 		}
 
-		if (hasChildren) {
+		if (hasRemaining) {
 			break;
 		}
 
+		releaseChildArray(children);
 		parent.children = null;
 	}
 
 	if (root.subtreeCount === 0) {
 		_roots.delete(rootKey);
+		releaseNode(root);
 	}
 }
 
@@ -751,7 +856,37 @@ export function octreeRemove(group: OctreeGroupLike): void {
 // Lifecycle and validation
 // ---------------------------------------------------------------------------
 
+/**
+ * Recursively releases a node and its whole subtree to the pools. Bounded
+ * recursion: the tree depth is OCTREE_MAX_DEPTH (3), so at most 4 frames.
+ */
+function releaseTree(node: OctreeNode): void {
+	const children = node.children;
+
+	if (children !== null) {
+		// Detach the node from this array first so releaseNode(child) does not
+		// re-pool the same array the loop is about to pool.
+		for (let childIndex = 0; childIndex < CHILD_COUNT; childIndex++) {
+			const child = children[childIndex];
+
+			if (child !== null) {
+				children[childIndex] = null;
+				releaseTree(child);
+			}
+		}
+
+		releaseChildArray(children);
+		node.children = null;
+	}
+
+	releaseNode(node);
+}
+
 export function octreeClear(): void {
+	for (const root of _roots.values()) {
+		releaseTree(root);
+	}
+
 	_roots.clear();
 	_groupCount = 0;
 

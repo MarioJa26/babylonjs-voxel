@@ -1624,8 +1624,9 @@ export class ChunkWorkerPool {
 	/**
 	 * Transfer a dropped mesh result's output buffers back to the sending
 	 * worker's voxel worker for reuse. ONLY safe for results that were never
-	 * applied: applied results stay referenced by the chunk LOD caches and
-	 * MergedMeshManager lastBuilt* pointers until their group rebuilds.
+	 * applied: applied results stay referenced by the chunk LOD caches and the
+	 * MergedMeshManager member data (opaqueData/waterData/cutoutData) until
+	 * those members are re-meshed or the group is destroyed.
 	 */
 	private recycleMeshBuffers(workerIndex: number, data: FullMeshMessage): void {
 		const scratch = this._recycleScratch;
