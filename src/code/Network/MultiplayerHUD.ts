@@ -58,6 +58,9 @@ export class MultiplayerHUD {
 			handleCommands: false,
 			echoLocalMessages: false,
 			showNames: true,
+			// Prefix each line with a [HH:MM:SS] clock time (stamped when the
+			// line is added, i.e. when it is received or locally echoed).
+			showTimestamps: true,
 			onSend: (msg) => this.onSendChat(msg),
 			onToggle: (open) => this.onToggleChat(open),
 		});

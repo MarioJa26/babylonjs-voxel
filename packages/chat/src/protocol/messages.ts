@@ -19,8 +19,14 @@ export type ChatMessageType = "player" | "system" | "command";
 
 /** The shape a UI consumes for a single displayed line. */
 export interface ChatDisplayMessage {
-	/** Sender display name. Shown as a "name:" prefix when `showName` is set. */
+	/** Sender display name. Shown as a "name:" prefix when `showNames` is set. */
 	name?: string;
 	text: string;
 	type?: ChatMessageType;
+	/**
+	 * Optional epoch-milliseconds timestamp for the line. When present and
+	 * `showTimestamps` is enabled, it is rendered as a leading `[HH:MM:SS]`
+	 * prefix. Omit it to suppress the timestamp for an individual message.
+	 */
+	timestamp?: number;
 }

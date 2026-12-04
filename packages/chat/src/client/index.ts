@@ -12,5 +12,5 @@ export {
 	CommandRegistry,
 	parseCommand,
 } from "../shared/CommandRegistry";
-export { Chat, type ChatOptions } from "./Chat";
+export { Chat, type ChatOptions, formatChatTimestamp } from "./Chat";
 export { ChatHistory } from "./ChatHistory";

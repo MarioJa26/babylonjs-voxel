@@ -54,6 +54,8 @@ export class Chat {
 			handleCommands: true,
 			echoLocalMessages: true,
 			ownName: "You",
+			// Prefix each line with a [HH:MM:SS] clock time.
+			showTimestamps: true,
 		});
 
 		this.#registerCommands();

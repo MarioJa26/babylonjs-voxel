@@ -1,22 +1,7 @@
 /**
  * Chat — a reusable, transport-agnostic chat widget.
- *
- * It renders a fading message list plus a single-line input, owns input
- * history (arrow-key navigation), and dispatches `!command`s through a
- * pluggable registry. It knows nothing about the game: how messages are
- * delivered and what commands do is supplied by the host via options and the
- * `registerCommand` API.
- *
- * Two usage modes are supported by configuration:
- *
- *   - Singleplayer / local authority (`handleCommands` + `echoLocalMessages`
- *     both true, the defaults): the widget parses commands itself and displays
- *     the messages you type.
- *   - Multiplayer / remote authority (`handleCommands` and
- *     `echoLocalMessages` false): the widget is a thin transport — it forwards
- *     raw text (including `!commands`) through `onSend` and only displays what
- *     the host feeds it via `addMessage` / `addSystem` (e.g. server echoes).
  */
+
 import "./chat.css";
 import type { ChatDisplayMessage } from "../protocol/messages";
 import {
@@ -27,51 +12,51 @@ import {
 import { ChatHistory } from "./ChatHistory";
 
 export interface ChatOptions {
-	/** Parent the widget is appended into. Defaults to `document.body`. */
 	root?: HTMLElement;
-
-	/**
-	 * Called with the raw submitted text (player messages in remote mode, or
-	 * non-command text). In local mode this is typically a no-op hook.
-	 */
 	onSend?: (message: string) => void;
-
-	/** Fired when the input is shown (chat opened). */
 	onOpen?: () => void;
-	/** Fired when the input is hidden (chat closed). */
 	onClose?: () => void;
-	/** Fired on every open/close with the new state. */
 	onToggle?: (open: boolean) => void;
-
-	/**
-	 * When true (default) the widget parses `!`/`/`-prefixed submissions and
-	 * routes them to the command registry. When false the raw text (commands
-	 * included) is passed to `onSend` for a remote host to interpret.
-	 */
 	handleCommands?: boolean;
-
-	/**
-	 * When true (default) a submitted player message is displayed locally. Set
-	 * false in remote mode so the host's echo (via `addMessage`) is the single
-	 * source of truth and the line is not shown twice.
-	 */
 	echoLocalMessages?: boolean;
-
-	/** When true, messages are prefixed with a bold `name:` (multiplayer). */
 	showNames?: boolean;
-	/** Display name used for locally echoed messages (singleplayer). */
 	ownName?: string;
-
 	maxMessages?: number;
 	maxVisible?: number;
 	playerFadeMs?: number;
 	systemFadeMs?: number;
 	placeholder?: string;
 	maxLength?: number;
+	/**
+	 * When true, each displayed line is prefixed with a timestamp. Off by
+	 * default so the widget stays quiet for hosts that don't want them. When a
+	 * host enables this, lines are stamped with `Date.now()` at the moment they
+	 * are added (received) unless a message carries its own explicit timestamp.
+	 */
+	showTimestamps?: boolean;
+	/**
+	 * Formats a timestamp (epoch ms) into the text shown before a line. The
+	 * widget wraps the result in `[ ... ]` automatically. Defaults to a 24-hour
+	 * `HH:MM:SS` clock; override for locales / 12-hour formats.
+	 */
+	timestampFormat?: (timestamp: number) => string;
+}
+
+/** Default timestamp text: 24-hour `HH:MM:SS`. */
+export function formatChatTimestamp(timestamp: number): string {
+	const d = new Date(timestamp);
+	const pad = (n: number): string => String(n).padStart(2, "0");
+	return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 }
 
 interface ResolvedOptions extends Omit<Required<ChatOptions>, "root"> {
 	root: HTMLElement;
+}
+
+interface CompletionRun {
+	candidates: string[];
+	index: number;
+	suffix: string;
 }
 
 const DEFAULTS: Omit<ResolvedOptions, "root"> = {
@@ -85,11 +70,19 @@ const DEFAULTS: Omit<ResolvedOptions, "root"> = {
 	ownName: "",
 	maxMessages: 100,
 	maxVisible: 30,
-	playerFadeMs: 10000,
-	systemFadeMs: 4000,
+	playerFadeMs: 10_000,
+	systemFadeMs: 4_000,
 	placeholder: "Type a message...",
 	maxLength: 256,
+	showTimestamps: false,
+	timestampFormat: formatChatTimestamp,
 };
+
+const MESSAGE_CLASS = "b102chat-message";
+const FADE_CLASS = "b102chat-message--fade";
+const SYSTEM_CLASS = "b102chat-message--system";
+const HIDDEN_CLASS = "hidden";
+const FADE_TRANSITION_MS = 1_000;
 
 export class Chat {
 	readonly root: HTMLElement;
@@ -97,23 +90,20 @@ export class Chat {
 	readonly input: HTMLInputElement;
 
 	readonly #registry = new CommandRegistry();
-	#history = new ChatHistory();
+	readonly #history = new ChatHistory();
+	readonly #completionNames = new Set<string>();
+
+	/*
+	 * Each rendered element owns at most one fade-delay timer and one removal
+	 * timer. WeakMaps do not retain detached elements.
+	 */
+	readonly #fadeTimers = new WeakMap<HTMLElement, number>();
+	readonly #removeTimers = new WeakMap<HTMLElement, number>();
+
 	#options: ResolvedOptions;
 	#isOpen = false;
 	#buffer: ChatDisplayMessage[] = [];
-	/**
-	 * Names offered for Tab-completion without a local handler. Used by hosts in
-	 * transport mode (multiplayer) where commands are forwarded to the server
-	 * rather than dispatched locally — the names are still worth completing.
-	 */
-	#completionNames = new Set<string>();
-	/**
-	 * The in-progress Tab-completion run. Holds the candidate list from the first
-	 * Tab so that repeated Tab presses cycle through ALL matches of the original
-	 * prefix, instead of re-narrowing (which would lock onto the first result).
-	 * Reset whenever the user edits the input.
-	 */
-	#completionRun: { candidates: string[]; index: number } | null = null;
+	#completionRun: CompletionRun | null = null;
 	#disposed = false;
 
 	constructor(options: ChatOptions = {}) {
@@ -132,18 +122,14 @@ export class Chat {
 
 		this.input = document.createElement("input");
 		this.input.type = "text";
-		this.input.className = "b102chat-input hidden";
+		this.input.className = `b102chat-input ${HIDDEN_CLASS}`;
 		this.input.placeholder = this.#options.placeholder;
 		this.input.maxLength = this.#options.maxLength;
 		this.input.addEventListener("keydown", this.#onKeydown);
-		// Any edit to the input invalidates the in-progress completion run so a
-		// newly typed prefix restarts the candidate list from scratch.
-		this.input.addEventListener("input", () => {
-			this.#completionRun = null;
-		});
-		this.input.addEventListener("blur", () => this.close());
-		this.root.appendChild(this.input);
+		this.input.addEventListener("input", this.#onInput);
+		this.input.addEventListener("blur", this.#onBlur);
 
+		this.root.appendChild(this.input);
 		this.#options.root.appendChild(this.root);
 	}
 
@@ -165,51 +151,74 @@ export class Chat {
 		return this.#registry.has(name);
 	}
 
-	/**
-	 * Offer a name for Tab-completion without a local handler.
-	 *
-	 * Useful in transport mode (multiplayer), where the command set is really
-	 * the server's — the client forwards the text, so there is no local handler
-	 * to register, but the name is still worth completing for the player.
-	 */
 	addCompletionName(name: string): void {
-		this.#completionNames.add(name.toLowerCase());
+		const normalized = name.trim().toLowerCase();
+		if (normalized) {
+			this.#completionNames.add(normalized);
+		}
 	}
 
-	/** All command names that can currently be Tab-completed. */
 	completionNames(): string[] {
-		const names = new Set(this.#registry.names());
-		for (const n of this.#completionNames) names.add(n);
-		return [...names];
+		const names = new Set<string>();
+
+		for (const name of this.#registry.names()) {
+			names.add(name.toLowerCase());
+		}
+
+		for (const name of this.#completionNames) {
+			names.add(name);
+		}
+
+		return Array.from(names);
 	}
 
-	/**
-	 * Dispatch a raw command string (without the leading `!`/`/`).
-	 * Returns `true` if a registered command handled it.
-	 */
 	dispatchCommand(raw: string): boolean {
-		return this.#registry.dispatch(raw, (text) => this.addSystem(text));
+		return this.#registry.dispatch(raw, this.#emitSystem);
 	}
 
 	// ── Messages ────────────────────────────────────────────────────────────
 
 	/**
-	 * Append a message. When `name` is provided and `showNames` is enabled it
-	 * is rendered as a bold `name:` prefix; otherwise only the text shows.
+	 * Append a message.
+	 *
+	 * @param timestamp optional epoch-ms time to stamp the line with. When
+	 *   omitted, the widget stamps it with `Date.now()` at add time (only used
+	 *   when `showTimestamps` is enabled). Stamping happens here — not at render
+	 *   time — so a line keeps the time it was received even if its history is
+	 *   re-rendered when the chat is opened.
 	 */
 	addMessage(
 		text: string,
 		type: ChatDisplayMessage["type"] = "player",
 		name?: string,
+		timestamp?: number,
 	): void {
-		const msg: ChatDisplayMessage = { text, type, name };
-		this.#buffer.push(msg);
-		if (this.#buffer.length > this.#options.maxMessages) {
-			this.#buffer.shift();
+		if (this.#disposed) return;
+
+		const message: ChatDisplayMessage = {
+			text,
+			type,
+			name,
+			timestamp:
+				timestamp ?? (this.#options.showTimestamps ? Date.now() : undefined),
+		};
+		this.#buffer.push(message);
+
+		const overflow = this.#buffer.length - this.#options.maxMessages;
+		if (overflow > 0) {
+			this.#buffer.splice(0, overflow);
 		}
 
-		const el = this.#renderMessage(msg);
-		this.#scheduleFade(el, type);
+		const element = this.#renderMessage(message);
+
+		/*
+		 * Messages remain visible while the input is open. Closing the chat
+		 * starts a fresh fade period for all currently displayed messages.
+		 */
+		if (!this.#isOpen) {
+			this.#scheduleFade(element, type);
+		}
+
 		this.#trimVisible();
 	}
 
@@ -229,126 +238,216 @@ export class Chat {
 
 	open(): void {
 		if (this.#isOpen || this.#disposed) return;
+
 		this.#isOpen = true;
+		this.#completionRun = null;
+
 		this.#options.onOpen();
 		this.#options.onToggle(true);
+
+		/*
+		 * Clear timers before rebuilding. Otherwise detached elements remain
+		 * referenced until their old timeout callbacks execute.
+		 */
+		this.#clearRenderedMessages();
 		this.#renderHistory();
-		this.input.classList.remove("hidden");
+
+		this.input.classList.remove(HIDDEN_CLASS);
 		this.input.value = "";
 		this.#history.reset();
 		this.input.focus();
 	}
 
 	close(): void {
-		if (!this.#isOpen) return;
+		if (!this.#isOpen || this.#disposed) return;
+
 		this.#isOpen = false;
+		this.#completionRun = null;
+
+		this.input.classList.add(HIDDEN_CLASS);
+
+		/*
+		 * Blur after changing state. The blur handler calls close(), but the
+		 * state guard makes that call a no-op.
+		 */
+		this.input.blur();
+
 		this.#options.onClose();
 		this.#options.onToggle(false);
-		this.input.classList.add("hidden");
-		this.input.blur();
-		// Re-apply fade timers so history rendered while typing fades out on
-		// the same schedule as live messages.
-		for (const el of Array.from(this.messagesEl.children) as HTMLElement[]) {
-			const type = el.classList.contains("b102chat-message--system")
-				? "system"
-				: "player";
-			this.#scheduleFade(el, type);
+
+		for (const child of this.messagesEl.children) {
+			const element = child as HTMLElement;
+			const type: ChatDisplayMessage["type"] =
+				element.dataset.chatType === "system"
+					? "system"
+					: element.dataset.chatType === "command"
+						? "command"
+						: "player";
+
+			this.#scheduleFade(element, type);
 		}
 	}
 
 	toggle(): void {
-		if (this.#isOpen) this.close();
-		else this.open();
+		if (this.#isOpen) {
+			this.close();
+		} else {
+			this.open();
+		}
 	}
 
 	// ── Teardown ────────────────────────────────────────────────────────────
 
 	dispose(): void {
 		if (this.#disposed) return;
+
 		this.#disposed = true;
+		this.#isOpen = false;
+		this.#completionRun = null;
+
 		this.input.removeEventListener("keydown", this.#onKeydown);
+		this.input.removeEventListener("input", this.#onInput);
+		this.input.removeEventListener("blur", this.#onBlur);
+
+		/*
+		 * Cancel timers before removing the tree. This prevents callbacks from
+		 * retaining and mutating detached DOM elements.
+		 */
+		this.#clearRenderedMessages();
 		this.root.remove();
+		this.#buffer.length = 0;
+		this.#completionNames.clear();
 	}
 
-	// ── Internals ───────────────────────────────────────────────────────────
+	// ── Event handlers ──────────────────────────────────────────────────────
 
-	readonly #onKeydown = (e: KeyboardEvent): void => {
-		e.stopPropagation();
-		if (e.key === "Enter") {
-			this.#submit();
-		} else if (e.key === "Escape") {
-			this.close();
-		} else if (e.key === "Tab") {
-			this.#tabComplete(e);
-		} else if (e.key === "ArrowUp") {
-			e.preventDefault();
-			const prev = this.#history.previous();
-			if (prev !== null) this.input.value = prev;
-		} else if (e.key === "ArrowDown") {
-			e.preventDefault();
-			const next = this.#history.next();
-			this.input.value = next ?? "";
+	readonly #emitSystem = (text: string): void => {
+		this.addSystem(text);
+	};
+
+	readonly #onInput = (): void => {
+		this.#completionRun = null;
+	};
+
+	readonly #onBlur = (): void => {
+		this.close();
+	};
+
+	readonly #onKeydown = (event: KeyboardEvent): void => {
+		event.stopPropagation();
+
+		switch (event.key) {
+			case "Enter":
+				event.preventDefault();
+				this.#submit();
+				break;
+
+			case "Escape":
+				event.preventDefault();
+				this.close();
+				break;
+
+			case "Tab":
+				this.#tabComplete(event);
+				break;
+
+			case "ArrowUp": {
+				event.preventDefault();
+				this.#completionRun = null;
+
+				const previous = this.#history.previous();
+				if (previous !== null) {
+					this.input.value = previous;
+					this.#moveCaretToEnd();
+				}
+				break;
+			}
+
+			case "ArrowDown": {
+				event.preventDefault();
+				this.#completionRun = null;
+
+				this.input.value = this.#history.next() ?? "";
+				this.#moveCaretToEnd();
+				break;
+			}
 		}
 	};
 
-	/**
-	 * Tab completes the current `!`/`/` command prefix against the registered
-	 * commands. On the first Tab it fills in the shortest match (or the full
-	 * match if unambiguous) and remembers the candidate list; further Tabs
-	 * cycle through every match of that original prefix. Editing the input
-	 * starts a fresh run.
-	 */
-	#tabComplete(e: KeyboardEvent): void {
+	// ── Completion ──────────────────────────────────────────────────────────
+
+	#tabComplete(event: KeyboardEvent): void {
 		const value = this.input.value;
-		const prefix = value[0];
-		// Only complete when actually typing a command.
-		if (prefix !== "!" && prefix !== "/") return;
+		const commandPrefix = value.charAt(0);
 
-		// The token after the prefix, up to the first space (or end of input).
-		const rest = value.slice(1);
-		const space = rest.search(/\s/);
-		const currentToken = (space === -1 ? rest : rest.slice(0, space)).toLowerCase();
-
-		e.preventDefault(); // never move focus out of the input
-
-		// If a run is in progress, make sure the prefix hasn't changed; if it has,
-		// the `input` event already reset the run, so this is just a guard.
-		if (!this.#completionRun) {
-			const candidates = this.#completionMatches(currentToken);
-			if (candidates.length === 0) return;
-			this.#completionRun = { candidates, index: -1 };
+		if (commandPrefix !== "!" && commandPrefix !== "/") {
+			return;
 		}
 
-		const { candidates } = this.#completionRun;
-		// Advance (or with Shift, go back) to the next candidate, wrapping
-		// around the ends.
-		const step = e.shiftKey ? -1 : 1;
-		this.#completionRun.index =
-			((this.#completionRun.index + step) % candidates.length +
-				candidates.length) %
-			candidates.length;
-		const chosen = candidates[this.#completionRun.index];
+		event.preventDefault();
 
-		// Rebuild the input: prefix + completed token + anything after it
-		// (e.g. a trailing space or already-typed arguments).
-		const afterToken = space === -1 ? "" : value.slice(1 + space);
-		this.input.value = `${prefix}${chosen}${afterToken}`;
+		if (!this.#completionRun) {
+			const rest = value.slice(1);
+			const whitespaceIndex = rest.search(/\s/);
+			const token = whitespaceIndex < 0 ? rest : rest.slice(0, whitespaceIndex);
+			const candidates = this.#completionMatches(token.toLowerCase());
 
-		// Keep the cursor at the end of the completed token (right before any
-		// trailing text), so the player can keep typing arguments.
+			if (candidates.length === 0) {
+				return;
+			}
+
+			this.#completionRun = {
+				candidates,
+				index: event.shiftKey ? 0 : -1,
+				suffix: whitespaceIndex < 0 ? "" : rest.slice(whitespaceIndex),
+			};
+		}
+
+		const run = this.#completionRun;
+		const count = run.candidates.length;
+		const step = event.shiftKey ? -1 : 1;
+
+		run.index = (run.index + step + count) % count;
+
+		const chosen = run.candidates[run.index];
+		this.input.value = commandPrefix + chosen + run.suffix;
+
 		const caret = 1 + chosen.length;
 		this.input.setSelectionRange(caret, caret);
 	}
 
-	/** Command names that start with `token` (empty token → all names). */
 	#completionMatches(token: string): string[] {
-		const all = this.completionNames();
-		if (token === "") return all;
-		return all.filter((name) => name.startsWith(token)).sort();
+		const matches: string[] = [];
+		const seen = new Set<string>();
+
+		for (const name of this.#registry.names()) {
+			const normalized = name.toLowerCase();
+
+			if (
+				!seen.has(normalized) &&
+				(token === "" || normalized.startsWith(token))
+			) {
+				seen.add(normalized);
+				matches.push(normalized);
+			}
+		}
+
+		for (const name of this.#completionNames) {
+			if (!seen.has(name) && (token === "" || name.startsWith(token))) {
+				seen.add(name);
+				matches.push(name);
+			}
+		}
+
+		matches.sort();
+		return matches;
 	}
+
+	// ── Submission ──────────────────────────────────────────────────────────
 
 	#submit(): void {
 		const text = this.input.value.trim();
+
 		if (!text) {
 			this.close();
 			return;
@@ -356,10 +455,16 @@ export class Chat {
 
 		this.#history.add(text);
 		this.input.value = "";
+		this.#completionRun = null;
 
-		if (this.#options.handleCommands && (text[0] === "!" || text[0] === "/")) {
+		const isCommand =
+			text.charCodeAt(0) === 33 || // !
+			text.charCodeAt(0) === 47; // /
+
+		if (this.#options.handleCommands && isCommand) {
 			const raw = text.slice(1).trim();
-			if (!this.#registry.dispatch(raw, (t) => this.addSystem(t))) {
+
+			if (!this.#registry.dispatch(raw, this.#emitSystem)) {
 				const { name } = parseCommand(raw);
 				this.addSystem(`Unknown command: ${name}`);
 			}
@@ -367,57 +472,164 @@ export class Chat {
 			if (this.#options.echoLocalMessages) {
 				this.addMessage(text, "player", this.#options.ownName || undefined);
 			}
+
 			this.#options.onSend(text);
 		}
 
 		this.close();
 	}
 
-	#renderMessage(msg: ChatDisplayMessage): HTMLElement {
-		const el = document.createElement("div");
-		el.classList.add("b102chat-message", `b102chat-message--${msg.type}`);
+	// ── Rendering ───────────────────────────────────────────────────────────
 
-		if (this.#options.showNames && msg.name) {
-			const nameEl = document.createElement("span");
-			nameEl.className = "b102chat-name";
-			nameEl.textContent = `${msg.name}:`;
-			el.appendChild(nameEl);
-			el.appendChild(document.createTextNode(" "));
+	/**
+	 * Build the DOM content for a single line: an optional `[HH:MM:SS]`
+	 * timestamp prefix (when enabled and present), an optional bold `name:`
+	 * prefix (when enabled and present), then the text. Shared by both the
+	 * live-render and history-render paths.
+	 */
+	#buildMessageContent(message: ChatDisplayMessage): Node[] {
+		const nodes: Node[] = [];
+
+		if (this.#options.showTimestamps && message.timestamp !== undefined) {
+			const timeElement = document.createElement("span");
+			timeElement.className = "b102chat-time";
+			timeElement.textContent = `[${this.#options.timestampFormat(message.timestamp)}]`;
+			nodes.push(timeElement, document.createTextNode(" "));
 		}
-		el.appendChild(document.createTextNode(msg.text));
 
-		this.messagesEl.appendChild(el);
-		return el;
+		if (this.#options.showNames && message.name) {
+			const nameElement = document.createElement("span");
+			nameElement.className = "b102chat-name";
+			nameElement.textContent = `${message.name}:`;
+			nodes.push(nameElement, document.createTextNode(" "));
+		}
+
+		nodes.push(document.createTextNode(message.text));
+		return nodes;
 	}
 
-	#scheduleFade(el: HTMLElement, type?: ChatDisplayMessage["type"]): void {
-		if (this.#disposed) return;
+	#renderMessage(message: ChatDisplayMessage): HTMLElement {
+		const element = document.createElement("div");
+		element.className = `${MESSAGE_CLASS} ${MESSAGE_CLASS}--${message.type}`;
+		element.dataset.chatType = message.type;
+		element.append(...this.#buildMessageContent(message));
+
+		this.messagesEl.appendChild(element);
+		return element;
+	}
+
+	#renderHistory(): void {
+		const start = Math.max(0, this.#buffer.length - this.#options.maxVisible);
+
+		/*
+		 * Build off-DOM and append once to reduce style recalculation and
+		 * layout work when opening a chat with many buffered messages.
+		 */
+		const fragment = document.createDocumentFragment();
+
+		for (let index = start; index < this.#buffer.length; index++) {
+			const message = this.#buffer[index];
+			const element = document.createElement("div");
+
+			element.className = `${MESSAGE_CLASS} ${MESSAGE_CLASS}--${message.type}`;
+			element.dataset.chatType = message.type;
+			element.append(...this.#buildMessageContent(message));
+
+			fragment.appendChild(element);
+		}
+
+		this.messagesEl.appendChild(fragment);
+		this.#scrollToBottom();
+	}
+
+	#trimVisible(): void {
+		const limit = this.#isOpen
+			? this.#options.maxVisible
+			: this.#options.maxMessages;
+
+		while (this.messagesEl.childElementCount > limit) {
+			const first = this.messagesEl.firstElementChild as HTMLElement | null;
+			if (!first) break;
+
+			this.#cancelFade(first);
+			first.remove();
+		}
+
+		this.#scrollToBottom();
+	}
+
+	#scrollToBottom(): void {
+		this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+	}
+
+	#moveCaretToEnd(): void {
+		const end = this.input.value.length;
+		this.input.setSelectionRange(end, end);
+	}
+
+	// ── Fade lifecycle ──────────────────────────────────────────────────────
+
+	#scheduleFade(
+		element: HTMLElement,
+		type: ChatDisplayMessage["type"] = "player",
+	): void {
+		if (this.#disposed || !element.isConnected) return;
+
+		this.#cancelFade(element);
+		element.classList.remove(FADE_CLASS);
+
 		const delay =
 			type === "system"
 				? this.#options.systemFadeMs
 				: this.#options.playerFadeMs;
-		window.setTimeout(() => {
-			el.classList.add("b102chat-message--fade");
-			window.setTimeout(() => {
-				if (el.parentNode) el.parentNode.removeChild(el);
-			}, 1000);
-		}, delay);
+
+		const fadeTimer = window.setTimeout(
+			() => {
+				this.#fadeTimers.delete(element);
+
+				if (this.#disposed || this.#isOpen || !element.isConnected) {
+					return;
+				}
+
+				element.classList.add(FADE_CLASS);
+
+				const removeTimer = window.setTimeout(() => {
+					this.#removeTimers.delete(element);
+
+					if (!this.#isOpen) {
+						element.remove();
+					}
+				}, FADE_TRANSITION_MS);
+
+				this.#removeTimers.set(element, removeTimer);
+			},
+			Math.max(0, delay),
+		);
+
+		this.#fadeTimers.set(element, fadeTimer);
 	}
 
-	#trimVisible(): void {
-		while (this.messagesEl.children.length > this.#options.maxMessages) {
-			this.messagesEl.removeChild(this.messagesEl.firstChild!);
+	#cancelFade(element: HTMLElement): void {
+		const fadeTimer = this.#fadeTimers.get(element);
+		if (fadeTimer !== undefined) {
+			window.clearTimeout(fadeTimer);
+			this.#fadeTimers.delete(element);
 		}
-		this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+
+		const removeTimer = this.#removeTimers.get(element);
+		if (removeTimer !== undefined) {
+			window.clearTimeout(removeTimer);
+			this.#removeTimers.delete(element);
+		}
+
+		element.classList.remove(FADE_CLASS);
 	}
 
-	#renderHistory(): void {
-		// Re-render the recent buffer so it is visible while typing.
-		this.messagesEl.innerHTML = "";
-		const start = Math.max(0, this.#buffer.length - this.#options.maxVisible);
-		for (let i = start; i < this.#buffer.length; i++) {
-			this.#renderMessage(this.#buffer[i]);
+	#clearRenderedMessages(): void {
+		for (const child of this.messagesEl.children) {
+			this.#cancelFade(child as HTMLElement);
 		}
-		this.messagesEl.scrollTop = this.messagesEl.scrollHeight;
+
+		this.messagesEl.replaceChildren();
 	}
 }

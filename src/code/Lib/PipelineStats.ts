@@ -132,6 +132,19 @@ export function notePipelineWork(update: Partial<FramePipelineStats>): void {
 		s.chunksAbandoned += update.chunksAbandoned;
 }
 
+/**
+ * Per-frame hot-path overload for the remote-player counters.
+ *
+ * `notePipelineWork` itself allocates nothing, but its `Partial` parameter
+ * forces every caller to build a throwaway object literal. Remote players are
+ * re-rendered every frame, so the dedicated setter keeps that call site
+ * allocation-free.
+ */
+export function noteRemotePlayers(rendered: number, culled: number): void {
+	stats.remotePlayersRendered += rendered;
+	stats.remotePlayersCulled += culled;
+}
+
 /** Snapshot. Callers must not mutate the returned object. */
 export function getPipelineStats(): Readonly<FramePipelineStats> {
 	return stats;

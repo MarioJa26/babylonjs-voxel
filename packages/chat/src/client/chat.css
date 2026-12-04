@@ -26,6 +26,7 @@
 	--b102chat-accent: var(--hud-accent, #7cc4ff);
 	--b102chat-warn: var(--hud-warn, #ffd166);
 	--b102chat-name: var(--hud-mana, #9d7bff);
+	--b102chat-time: var(--hud-text-muted, #888);
 	--b102chat-bg-inset: var(--hud-bg-inset, rgba(0, 0, 0, 0.45));
 	--b102chat-frame-dim: var(--hud-frame-dim, rgba(255, 255, 255, 0.12));
 	--b102chat-border-width: var(--hud-border-width, 1px);
@@ -106,6 +107,12 @@
 .b102chat-name {
 	font-weight: 600;
 	color: var(--b102chat-name);
+}
+
+.b102chat-time {
+	color: var(--b102chat-time, var(--hud-text-muted, #888));
+	opacity: 0.8;
+	font-variant-numeric: tabular-nums;
 }
 
 .b102chat-message--fade {

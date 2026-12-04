@@ -32,7 +32,7 @@ import {
 	updateDynamicTexture,
 } from "@babylonjs/lite";
 import { frameClock } from "@/code/Lib/FrameClock";
-import { notePipelineWork } from "@/code/Lib/PipelineStats";
+import { noteRemotePlayers } from "@/code/Lib/PipelineStats";
 import { classifyVisibility, VisibilityTier } from "@/code/Lib/VisibilityTiers";
 import {
 	makeSprintEmitterState,
@@ -1257,10 +1257,7 @@ export class RemotePlayerRenderer {
 			if (!list[index].isCulled) rendered++;
 		}
 
-		notePipelineWork({
-			remotePlayersRendered: rendered,
-			remotePlayersCulled: list.length - rendered,
-		});
+		noteRemotePlayers(rendered, list.length - rendered);
 	}
 
 	dispose(): void {
