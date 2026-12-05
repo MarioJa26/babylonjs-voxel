@@ -34,7 +34,6 @@
 		"@types/level-js": "^4.0.5",
 		"@webgpu/types": "^0.1.74",
 		"alea": "^1.0.1",
-		"babylon-lite-explorer": "^0.7.1",
 		"idb": "^8.0.4",
 		"level": "^10.0.0"
 	},

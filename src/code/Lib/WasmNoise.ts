@@ -16,11 +16,6 @@ import { createWasmNoiseBackend } from "./WasmKernels";
  */
 export const KERNELS_WASM_URL = "/wasm/kernels.wasm";
 
-/**
- * Default filesystem path for the server (Node.js). Relative to cwd.
- */
-export const KERNELS_WASM_PATH = "src/code/wasm/kernels.wasm";
-
 let wasmNoisePromise: Promise<boolean> | null = null;
 
 /** ?noWasm=1 in the URL forces the JS backend for parity debugging. */
@@ -36,9 +31,10 @@ function isWasmNoiseDisabled(): boolean {
  * Installs the WASM noise backend from already-loaded bytes.
  *
  * Keeping installation in one helper ensures browser and Node.js loaders use
- * identical backend initialization behavior.
+ * identical backend initialization behavior. Exported so the Node-only
+ * filesystem loader (WasmNoiseNode.ts) can reuse it.
  */
-function installWasmNoise(bytes: Uint8Array): void {
+export function installWasmNoise(bytes: Uint8Array): void {
 	setNoiseBackend(createWasmNoiseBackend(bytes));
 }
 
@@ -84,80 +80,7 @@ async function loadWasmNoise(url: string): Promise<boolean> {
 /**
  * Node.js filesystem loader for the server.
  *
- * Loads kernels.wasm from disk and installs it as the active noise backend.
- * Resolves true on success and false on failure. Never rejects.
- *
- * Searches these locations:
- *   1. The explicit path, when absolute
- *   2. Resolved against process.cwd()
- *   3. Resolved against process.cwd()/..
- *   4. Resolved against process.cwd()/../..
+ * Lives in WasmNoiseNode.ts so the browser bundle never references
+ * node:fs/promises or node:path. The server (tsx/Node) imports that module
+ * directly; the browser never does.
  */
-export function loadWasmNoiseFromFile(
-	filePath: string = KERNELS_WASM_PATH,
-): Promise<boolean> {
-	if (wasmNoisePromise === null) {
-		wasmNoisePromise = loadWasmNoiseFile(filePath);
-	}
-	return wasmNoisePromise;
-}
-
-async function loadWasmNoiseFile(filePath: string): Promise<boolean> {
-	try {
-		const [{ readFile }, { resolve, isAbsolute }] = await Promise.all([
-			import("node:fs/promises"),
-			import("node:path"),
-		]);
-
-		const cwd = process.cwd();
-		const candidates = isAbsolute(filePath)
-			? [filePath]
-			: [
-					resolve(cwd, filePath),
-					resolve(cwd, "..", filePath),
-					resolve(cwd, "..", "..", filePath),
-				];
-
-		for (const absolutePath of candidates) {
-			try {
-				// Buffer extends Uint8Array, so no additional byte copy is
-				// needed before passing it to the WASM backend factory.
-				const bytes = await readFile(absolutePath);
-
-				installWasmNoise(bytes);
-
-				console.log(
-					`[wasm-noise] loaded from ${absolutePath} (${bytes.byteLength} bytes)`,
-				);
-				return true;
-			} catch (error) {
-				if (!isFileNotFoundError(error)) {
-					console.warn(`[wasm-noise] read failed for ${absolutePath}:`, error);
-				}
-			}
-		}
-
-		console.warn(
-			"[wasm-noise] file not found in any candidate path - keeping JS noise backend",
-		);
-		console.warn("  tried:", candidates.join(", "));
-		return false;
-	} catch (error) {
-		// Covers failures from dynamic imports, process.cwd(), path
-		// resolution, and other Node environment initialization.
-		console.warn(
-			"[wasm-noise] filesystem loader failed - keeping JS noise backend:",
-			error,
-		);
-		return false;
-	}
-}
-
-function isFileNotFoundError(error: unknown): boolean {
-	return (
-		typeof error === "object" &&
-		error !== null &&
-		"code" in error &&
-		(error as NodeJS.ErrnoException).code === "ENOENT"
-	);
-}

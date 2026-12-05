@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const ATLAS = path.join(ROOT, "public/texture/diffuse_atlas.png");
-const SRC = path.join(ROOT, "public/texture/dirt/Grass006_1K/Grass006_diff_1K.png");
+const SRC = path.join(ROOT, "dev-assets/texture/dirt/Grass006_1K/Grass006_diff_1K.png");
 
 // --- minimal PNG decode/encode (RGBA, filter 0) ---
 function readPng(filepath) {

@@ -641,7 +641,7 @@ function averageOf(tile) {
 	return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
 }
 
-/** Resolve a blocks.json `path` (e.g. "/texture/brick/brick_wall_10_1k") to a file. */
+/** Resolve a blocks.json `path` (e.g. "/dev-assets/texture/brick/brick_wall_10_1k") to a file. */
 /**
  * Find a block that already owns this texture path, so its tile can be reused
  * as the base.

@@ -42,7 +42,6 @@ import { getServerNameFromUrl, worldSeedFor } from "./World/Core/WorldContext";
 import { WorldStorage } from "./World/Core/WorldStorage";
 import { SETTING_PARAMS } from "./World/Settings/SETTINGS_PARAMS";
 
-const ENABLE_LITE_EXPLORER = false;
 const MULTIPLAYER_ROOM_NAME = "__mp__";
 const MSAA_SAMPLE_COUNT = 4;
 const MIN_DEVICE_PIXEL_RATIO = 0.5;
@@ -176,10 +175,6 @@ export class TestScene {
 		}
 
 		await initBlockBreakParticles(scene);
-
-		if (ENABLE_LITE_EXPLORER && !this.#disposed) {
-			await this.showLiteExplorer(engine, scene);
-		}
 	}
 
 	/**
@@ -457,37 +452,6 @@ export class TestScene {
 			underWaterEffect.updateFromCamera();
 			updateGlobalUniforms(frameCounter);
 		});
-	}
-
-	private async showLiteExplorer(
-		engine: EngineContext,
-		scene: SceneContext,
-	): Promise<void> {
-		/*
-		 * The modules are independent, so load them concurrently.
-		 */
-		const [explorerModule, lite] = await Promise.all([
-			import("babylon-lite-explorer"),
-			import("@babylonjs/lite"),
-		]);
-
-		if (this.#disposed) {
-			return;
-		}
-
-		explorerModule.showLiteExplorer(
-			{
-				engine,
-				scene,
-				canvas: this.canvas,
-				lite,
-			},
-			{
-				mode: "overlay",
-				layout: "single",
-				theme: "dark",
-			},
-		);
 	}
 
 	public dispose(): void {

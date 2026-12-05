@@ -32,7 +32,6 @@ import {
 } from "@/code/World/BlockInventory/BlockInventoryManager";
 import { StationUi } from "@/code/World/BlockInventory/StationUi";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { MaterialFactory } from "@/code/World/Texture/MaterialFactory";
 import { TextureDefinitions } from "@/code/World/Texture/TextureDefinitions";
 import MapFog from "../../Maps/MapFog";
 import { WorldEnvironment } from "../../Maps/WorldEnvironment";
@@ -47,6 +46,7 @@ import { PLAYER_LIGHT_SAMPLE_Y_OFFSET } from "../Model/PlayerModel";
 import type { Player } from "../Player";
 import { Gamemodes } from "../State/PlayerStats";
 import { ArmorPanel } from "./ArmorPanel";
+import { applyBlockIcon } from "./BlockIcon";
 import { Chat } from "./Chat";
 import { Crosshair } from "./Crosshair/Crosshair";
 import { PlayerPreview } from "./PlayerPreview";
@@ -1488,7 +1488,7 @@ export class PlayerHud {
 			btn.classList.add("mason-source-btn");
 
 			const icon = document.createElement("img");
-			icon.src = MaterialFactory.getTexturePathFromFolder(def.path) ?? "";
+			void applyBlockIcon(icon, def.id);
 			icon.classList.add("mason-icon");
 
 			const label = document.createElement("div");

@@ -1,4 +1,5 @@
 import { Map1 } from "@/code/Maps/Map1";
+import { applyBlockIcon, applyIconValue } from "@/code/Player/Hud/BlockIcon";
 import {
 	ensureItemRegistryLoaded,
 	getRegisteredItemById,
@@ -7,7 +8,6 @@ import type { PlayerInventory } from "@/code/Player/Inventory/PlayerInventory";
 import { stationKindForBlock } from "@/code/World/BlockInventory/StationManager";
 import type { StationKind } from "@/code/World/BlockInventory/StationTypes";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { MaterialFactory } from "@/code/World/Texture/MaterialFactory";
 import {
 	type TextureDefinition,
 	TextureDefinitions,
@@ -18,7 +18,6 @@ import { type Recipe, Recipes } from "../CraftingManager";
 
 type CachedTextureInfo = {
 	def: TextureDefinition;
-	iconSource: string | null;
 };
 
 const EMPTY_SEARCH_ITEM_IDS: (number | null)[] = [null, null, null];
@@ -34,10 +33,7 @@ function ensureTextureCache(): Map<number, CachedTextureInfo> {
 	const next = new Map<number, CachedTextureInfo>();
 
 	for (const def of TextureDefinitions) {
-		next.set(def.id, {
-			def,
-			iconSource: MaterialFactory.getTexturePathFromFolder(def.path) ?? null,
-		});
+		next.set(def.id, { def });
 	}
 
 	textureInfoById = next;
@@ -46,15 +42,27 @@ function ensureTextureCache(): Map<number, CachedTextureInfo> {
 	return textureInfoById;
 }
 
-// Resolves an icon source for a given item id. Prefers block textures from
-// TextureDefinitions; falls back to the item registry, e.g. tools that have
-// no block counterpart and only an `icon` placeholder.
-function resolveIconSource(itemId: number): string | null {
+// Resolves an icon source for a given item id. Blocks render from the baked
+// atlas via applyBlockIcon (their `def.path` source PNGs are pruned from
+// dist). Items without a block counterpart (tools, gear) fall back to the
+// item registry's own icon path.
+function resolveIconSource(itemId: number): string | null | true {
 	const textureInfo = ensureTextureCache().get(itemId);
-	if (textureInfo) return textureInfo.iconSource;
+	if (textureInfo) return true; // `true` = use the atlas tile for this block
 
 	const itemDef = getRegisteredItemById(itemId);
 	return itemDef?.icon ?? null;
+}
+
+// Routes an item/block id to its icon: blocks pull their tile from the baked
+// atlas; non-block items use the registry icon path.
+function applyIconTo(img: HTMLImageElement, itemId: number): void {
+	const source = resolveIconSource(itemId);
+	if (source === true) {
+		void applyBlockIcon(img, itemId);
+	} else {
+		void applyIconValue(img, source);
+	}
 }
 
 function resolveDisplayName(itemId: number): string {
@@ -301,7 +309,7 @@ export class CraftMenu {
 			slot.classList.add("crafting-slot");
 
 			const ingIcon = document.createElement("img");
-			ingIcon.src = resolveIconSource(ing.itemId) ?? "";
+			applyIconTo(ingIcon, ing.itemId);
 			ingIcon.classList.add("crafting-icon");
 			ingIcon.alt = ingName;
 
@@ -324,7 +332,7 @@ export class CraftMenu {
 		outputSlot.classList.add("crafting-slot", "crafting-slot-output");
 
 		const icon = document.createElement("img");
-		icon.src = resolveIconSource(recipe.resultId) ?? "";
+		applyIconTo(icon, recipe.resultId);
 		icon.classList.add("crafting-icon");
 		icon.alt = resultName;
 
@@ -498,7 +506,7 @@ export class CraftMenu {
 
 		const name = resolveDisplayName(itemId);
 		const img = document.createElement("img");
-		img.src = resolveIconSource(itemId) ?? "";
+		applyIconTo(img, itemId);
 		img.classList.add("crafting-icon");
 		img.alt = name;
 		slotDiv.appendChild(img);
@@ -567,7 +575,7 @@ export class CraftMenu {
 				item.draggable = false;
 
 				const img = document.createElement("img");
-				img.src = textureInfo.iconSource ?? "";
+				applyIconTo(img, def.id);
 				img.classList.add("crafting-icon");
 				img.alt = def.name;
 				img.draggable = false;

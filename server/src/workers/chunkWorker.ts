@@ -8,7 +8,9 @@
 
 import { parentPort } from "node:worker_threads";
 import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
-import { loadWasmNoiseFromFile } from "@/code/Lib/WasmNoise";
+// Node-only loader (node:fs/promises + node:path). Must stay out of the
+// browser bundle, so it lives in WasmNoiseNode.ts rather than WasmNoise.ts.
+import { loadWasmNoiseFromFile } from "@/code/Lib/WasmNoiseNode";
 import { compressBlocks } from "../world/ChunkCompression.ts";
 import { PendingTaskKindType } from "./workerProtocol.ts";
 

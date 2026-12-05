@@ -37,7 +37,7 @@ import {
 	validateInflatedLength,
 	writeUint32LE,
 } from "./BlobFormat";
-import { type Codec, DEFLATE_LEVEL, toExactBytes } from "./Codec";
+import { type Codec, DEFLATE_LEVEL } from "./Codec";
 
 export { BLOB_MARKER_DEFLATE, BLOB_MARKER_RAW } from "./BlobFormat";
 
@@ -396,56 +396,18 @@ let nodeCodecPromise: Promise<Codec | null> | undefined;
 /**
  * Node has no `Worker` global, so the batch runs in-process on node:zlib.
  *
- * It uses the same zlib container, so the Node and browser paths read each
- * other's bytes. The import is lazy: browsers never execute it, and a bundle
- * that externalizes the builtin resolves to a stub whose exports fail the
- * capability probe below.
+ * The codec implementation lives in BlobCompressionNode.ts (which imports
+ * node:zlib and must stay out of the browser graph). It uses the same zlib
+ * container, so the Node and browser paths read each other's bytes. The
+ * import is lazy: browsers never execute it, and in a bundle where node:zlib
+ * is externalized the stub's exports fail the capability probe in that
+ * module, which resolves null and falls through to the inline stream path.
  */
 function getNodeCodec(): Promise<Codec | null> {
-	nodeCodecPromise ??= (async (): Promise<Codec | null> => {
-		try {
-			const zlib = await import("node:zlib");
-
-			if (
-				typeof zlib.inflateSync !== "function" ||
-				typeof zlib.deflateSync !== "function"
-			) {
-				return null;
-			}
-
-			return {
-				inflate(bytes: Uint8Array, outLen: number): Uint8Array {
-					validateInflatedLength(outLen);
-
-					/*
-					 * maxOutputLength bounds the decode to the size the frame
-					 * declared, so a corrupt or hostile frame cannot allocate
-					 * past it: too large throws, too small is caught by the
-					 * exact-length check. zlib verifies the Adler-32 trailer
-					 * itself.
-					 */
-					const buffer = zlib.inflateSync(toPlainBytes(bytes), {
-						maxOutputLength: Math.max(outLen, 1),
-					});
-					const out = toExactBytes(
-						new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength),
-					);
-
-					validateDecodedSize(out.byteLength, outLen);
-
-					return out;
-				},
-
-				deflate(bytes: Uint8Array, level: number): Uint8Array {
-					return toExactBytes(
-						new Uint8Array(zlib.deflateSync(toPlainBytes(bytes), { level })),
-					);
-				},
-			};
-		} catch {
-			return null;
-		}
-	})();
+	nodeCodecPromise ??= import("./BlobCompressionNode").then(
+		(module) => module.createNodeZlibCodec(),
+		() => null,
+	);
 
 	return nodeCodecPromise;
 }

@@ -437,20 +437,11 @@ export class LevelDbChunkStore implements ChunkStorage {
 	}
 
 	private async openNode(): Promise<void> {
-		const { Level } = await import("level");
-		const { existsSync, mkdirSync } = await import("node:fs");
-		const { resolve } = await import("node:path");
-
-		const absPath = resolve(process.cwd(), this.dbPath);
-		if (!existsSync(absPath)) mkdirSync(absPath, { recursive: true });
-
-		const db = new Level(absPath, {
-			valueEncoding: "buffer",
-			keyEncoding: "utf8",
-		});
-
-		this.db = db;
-		await db.open();
+		// Node-only opener (level + node:fs + node:path) lives in a separate
+		// module so the browser bundle never references the `level` package.
+		// Only reached when !this.isBrowser.
+		const { openLevelDb } = await import("./LevelDbChunkStoreNode");
+		this.db = await openLevelDb(this.dbPath);
 	}
 
 	close(): Promise<void> {

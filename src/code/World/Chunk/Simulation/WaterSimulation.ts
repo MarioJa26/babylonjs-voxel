@@ -9,6 +9,7 @@ import {
 	WATER_LIQUID,
 } from "../../Liquid/LiquidRegistry";
 import { BlockType } from "../../Texture/BlockType";
+import { BlockTickScheduler } from "./BlockTickScheduler";
 
 export interface WaterBlockAccess {
 	getBlock(x: number, y: number, z: number): number;
@@ -1123,15 +1124,34 @@ export class WaterSimulation {
 let defaultInstance: WaterSimulation | null = null;
 let initPromise: Promise<WaterSimulation> | null = null;
 
+/**
+ * Lazily create the default instance.
+ *
+ * ChunkLoadingSystem MUST be imported dynamically, not statically: CLS
+ * already statically imports WaterSimulation (for the schedule* exports), so
+ * a static import back would create a module-evaluation cycle
+ * (WaterSimulation <-> ChunkLoadingSystem). In the browser the cycle only
+ * reorders evaluation, but the Node server enters this graph from
+ * WaterSimulation (VoxelRoom) and the cycle makes ChunkWorkerPool's top-level
+ * addChunkDisposeHook() run while Chunk.ts's _chunkDisposeHooks const is still
+ * in its temporal dead zone -> ReferenceError at startup. The dynamic import
+ * breaks the static cycle; by the time it resolves, CLS has fully evaluated
+ * (it is only awaited here, never at module init).
+ *
+ * Note for the bundler: this import is "ineffective" (CLS is already in the
+ * static module graph), which is expected and intentional — it exists purely
+ * to keep the static import graph acyclic. The resulting
+ * INEFFECTIVE_DYNAMIC_IMPORT notice is suppressed in vite.config.ts.
+ *
+ * BlockTickScheduler, by contrast, is a leaf module (no imports of its own),
+ * so it is imported statically — no cycle risk.
+ */
 async function createDefaultInstance(): Promise<WaterSimulation> {
 	if (defaultInstance) {
 		return defaultInstance;
 	}
 
-	const [chunkLoading, schedulerModule] = await Promise.all([
-		import("../ChunkLoadingSystem"),
-		import("./BlockTickScheduler"),
-	]);
+	const chunkLoading = await import("../ChunkLoadingSystem");
 
 	const simulation = new WaterSimulation(
 		{
@@ -1140,7 +1160,7 @@ async function createDefaultInstance(): Promise<WaterSimulation> {
 			getBlockAndStateInto: chunkLoading.getBlockAndStateByWorldCoordsInto,
 			setBlock: chunkLoading.setBlock,
 		},
-		schedulerModule.BlockTickScheduler.getInstance(),
+		BlockTickScheduler.getInstance(),
 	);
 
 	defaultInstance = simulation;

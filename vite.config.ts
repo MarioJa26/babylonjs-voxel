@@ -54,7 +54,38 @@ export default defineConfig({
 		// PERF: keep the ~400-file Babylon shard + colyseus out of the
 		// entry chunk. Menu route loads a small entry; the game chunk
 		// (via main.ts dynamic import) pulls these vendors on demand.
-		rollupOptions: {
+		// Vite 8 is rolldown-based; use the native rolldownOptions API.
+		rolldownOptions: {
+			// Node-only entry points. The browser only ever reaches them through
+			// dynamic imports that are guarded at runtime (LevelDbChunkStore
+			// openNode, BlobCompression getNodeCodec), so externalizing them to
+			// stubs is safe: the capability probes in those modules fail cleanly
+			// on the stub and fall back to the browser path. Explicit externals
+			// also silence the "externalized for browser compatibility" warnings
+			// and keep `level`'s dependency graph (abstract-level, events, ...)
+			// out of the module graph entirely.
+			external: [/^node:/, "level"],
+
+			// WaterSimulation.ts imports ChunkLoadingSystem dynamically on
+			// purpose: CLS statically imports WaterSimulation back, so a
+			// static import would close a module-evaluation cycle that
+			// crashes the Node server at startup (TDZ hit in ChunkWorkerPool).
+			// The dynamic import cannot move CLS into its own chunk (many
+			// other modules import it statically), so rolldown flags it as
+			// ineffective. Suppress that one, expected warning; all others
+			// still print.
+			onLog(level, log, defaultHandler) {
+				if (
+					level === "warn" &&
+					typeof log === "object" &&
+					log.code === "INEFFECTIVE_DYNAMIC_IMPORT" &&
+					log.id?.includes("ChunkLoadingSystem.ts") &&
+					log.ids?.some((id) => id.includes("WaterSimulation.ts"))
+				) {
+					return;
+				}
+				defaultHandler(level, log);
+			},
 			output: {
 				manualChunks: (id: string) => {
 					if (id.includes("node_modules/@babylonjs/lite")) {

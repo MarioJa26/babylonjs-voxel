@@ -4,8 +4,13 @@ import { createTexture2DArray, uploadImageToArrayLayer } from "@babylonjs/lite";
 const DIFFUSE_URL = "/texture/diffuse_atlas.png";
 const NORMAL_URL = "/texture/normal_atlas.png";
 
-const TILE_SIZE = 25;
-const ATLAS_SIZE = 16;
+/**
+ * Pixel size of one atlas tile. Exported for the HTML icon path
+ * (BlockIcon.ts), which copies a single tile out of the baked atlas.
+ */
+export const TILE_SIZE = 25;
+/** Tiles per row/column of the atlas. */
+export const ATLAS_SIZE = 16;
 
 function mipLevelCount(w: number, h: number): number {
 	return Math.floor(Math.log2(Math.max(w, h))) + 1;
