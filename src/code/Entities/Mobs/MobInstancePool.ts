@@ -14,12 +14,17 @@ import {
 import { MetadataContainer } from "@/code/Entities/MetadataContainer";
 import { Color3 } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
+import {
+	computeSunLightState,
+	type SunLightState,
+} from "@/code/World/Shader/SunLightState";
 
 import type { AquaticMob } from "./AquaticMob";
 import type { FlyingMob } from "./FlyingMob";
 import type { HostileMob } from "./HostileMob";
 import type { Mob } from "./Mob";
 import {
+	applyMobSunLight,
 	buildMobModelGeometry,
 	createInstancedMobAtlasMaterial,
 	type MobPartSpec,
@@ -512,6 +517,14 @@ export class MobInstancePool {
 	}
 
 	/**
+	 * Push the world's sun direction and intensity to this pool's material.
+	 * Called once per sun change for every live pool.
+	 */
+	applySunLight(sun: SunLightState): void {
+		applyMobSunLight(this.#material, sun);
+	}
+
+	/**
 	 * Publish dirty CPU ranges to the thin-instance GPU uploader.
 	 */
 	sync(): void {
@@ -735,6 +748,40 @@ export class MobInstancePool {
 const livePools = new Set<MobInstancePool>();
 const poolByMesh = new Map<Mesh, MobInstancePool>();
 
+const sunStateScratch: SunLightState = { x: 0, y: 1, z: 0, intensity: 1 };
+
+let lastSunX = Number.NaN;
+let lastSunY = Number.NaN;
+let lastSunZ = Number.NaN;
+let lastSunIntensity = Number.NaN;
+
+/**
+ * Pushes the current sun to every live pool exactly once per change. The sun
+ * state is quantized (see SunLightState), so unchanged frames skip every
+ * uniform write.
+ */
+function updateMobSunLight(): void {
+	const sun = computeSunLightState(sunStateScratch);
+
+	if (
+		sun.x === lastSunX &&
+		sun.y === lastSunY &&
+		sun.z === lastSunZ &&
+		sun.intensity === lastSunIntensity
+	) {
+		return;
+	}
+
+	lastSunX = sun.x;
+	lastSunY = sun.y;
+	lastSunZ = sun.z;
+	lastSunIntensity = sun.intensity;
+
+	for (const livePool of livePools) {
+		livePool.applySunLight(sun);
+	}
+}
+
 let syncObservedScene: SceneContext | null = null;
 
 function registerPool(pool: MobInstancePool): void {
@@ -752,6 +799,8 @@ function registerPool(pool: MobInstancePool): void {
 	syncObservedScene = Map1.mainScene;
 
 	onBeforeRender(Map1.mainScene, () => {
+		updateMobSunLight();
+
 		for (const livePool of livePools) {
 			livePool.sync();
 		}

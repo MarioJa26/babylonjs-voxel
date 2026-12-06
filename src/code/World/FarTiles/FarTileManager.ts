@@ -2147,6 +2147,22 @@ class FarTileManagerImpl {
 			return;
 		}
 
+		/*
+		 * alloc() may have re-created an arena's GPU buffer (growth) and
+		 * retired the old one. Rebind the affected material NOW: deferring to
+		 * frame() leaves the material pointing at the retired buffer, which the
+		 * GPU retirement queue can destroy before the next frame. An in-flight
+		 * material-group build would then fail with "ShaderMaterial storage
+		 * ... is invalid" (#592), surfaced as an uncaught startup error.
+		 */
+		if (opaqueArena.bufferRebound) {
+			this.rebindTerrainMaterial(levelIndex);
+		}
+
+		if (this.waterArena.bufferRebound) {
+			this.rebindWaterMaterial();
+		}
+
 		const tileWorldScale = level.tileSizeChunks * 32;
 
 		/*
@@ -2471,6 +2487,41 @@ class FarTileManagerImpl {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Rebind a level's far-tile material to its (possibly re-created) arena
+	 * buffer. Called immediately after an arena growth so the material never
+	 * points at a retired buffer while a material-group build may be in flight.
+	 */
+	private rebindTerrainMaterial(levelIndex: number): void {
+		const material = this.terrainMaterials[levelIndex];
+		const arena = this.terrainArenas[levelIndex];
+
+		if (!material || !arena?.buffer || !this.originsBuffer) {
+			return;
+		}
+
+		bindFarTileBuffers(
+			material,
+			arena.buffer,
+			this.originsBuffer,
+			this.frustumPlanesBuffer,
+		);
+	}
+
+	/** Water counterpart of {@link rebindTerrainMaterial}. */
+	private rebindWaterMaterial(): void {
+		if (!this.waterMaterial || !this.waterArena.buffer || !this.originsBuffer) {
+			return;
+		}
+
+		bindFarTileBuffers(
+			this.waterMaterial,
+			this.waterArena.buffer,
+			this.originsBuffer,
+			this.frustumPlanesBuffer,
+		);
 	}
 
 	private ensureLevelMesh(levelIndex: number): void {

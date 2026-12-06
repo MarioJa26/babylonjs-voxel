@@ -7,6 +7,10 @@ import {
 } from "@babylonjs/lite";
 import type { Color3 } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
+import {
+	computeSunLightState,
+	type SunLightState,
+} from "@/code/World/Shader/SunLightState";
 import { MOB_SKIN_SIZE, type MobUvSet } from "./MobSkin";
 
 const MOB_VERTEX_WGSL = /* wgsl */ `
@@ -160,9 +164,22 @@ fn mainFragment(in : FSIn) -> @location(0) vec4<f32> {
     discard;
   }
 
+  let normal = normalize(in.vNormal);
+  let lightDirection = normalize(shaderUniforms.lightDirection);
+
+  // Same face shading the world mesher and player rig apply: the top face
+  // catches the most light, the sides are dimmed and the underside is
+  // darkest.
+  let topBottom = select(0.58, 1.0, normal.y > 0.0);
+  let faceShade = select(0.78, topBottom, abs(normal.y) > 0.5);
+
+  let diffuseTerm = max(0.0, dot(normal, lightDirection));
+  let directLight = 1.0 + diffuseTerm * shaderUniforms.sunLightIntensity * 0.5;
+
   // vTint already encodes base wool/scales color * voxel light (sky+block
-  // + day/night sun factor) via MobLighting. No hemisphere fake light.
-  return vec4<f32>(tex.rgb * in.vTint, 1.0);
+  // + day/night sun factor) via MobLighting. faceShade/directLight add the
+  // directional sun shading on top, matching the player rig.
+  return vec4<f32>(tex.rgb * in.vTint * faceShade * directLight, 1.0);
 }
 `;
 }
@@ -241,6 +258,31 @@ export function getMobColorMaterial(
 	return material;
 }
 
+/*
+ * Reused scratch for the shared sun-light computation. setShaderUniform is
+ * expected to copy values synchronously, matching the lite API contract.
+ */
+const sunStateScratch: SunLightState = { x: 0, y: 1, z: 0, intensity: 1 };
+const sunDirectionScratch = [0, 1, 0];
+
+/**
+ * Pushes the world's sun direction and intensity to a mob material.
+ *
+ * Mobs stand in the same light as the terrain and the player rig, so they
+ * must be lit by the same quantized sun state (see SunLightState).
+ */
+export function applyMobSunLight(
+	material: ShaderMaterial,
+	sun: SunLightState,
+): void {
+	sunDirectionScratch[0] = sun.x;
+	sunDirectionScratch[1] = sun.y;
+	sunDirectionScratch[2] = sun.z;
+
+	setShaderUniform(material, "lightDirection", sunDirectionScratch);
+	setShaderUniform(material, "sunLightIntensity", sun.intensity);
+}
+
 /**
  * ShaderMaterial for a thin-instanced mob mesh textured from the shared block
  * atlas. Each vertex picks its atlas tile via `color.a` (layer = BlockType id),
@@ -285,6 +327,8 @@ export function createInstancedMobAtlasMaterial(
 			{ name: "uShoulderPivotY", type: "f32" },
 			{ name: "uAttackRaise", type: "f32" },
 			{ name: "uWalkAmp", type: "f32" },
+			{ name: "lightDirection", type: "vec3<f32>" },
+			{ name: "sunLightIntensity", type: "f32" },
 			...(instanceColors
 				? []
 				: [{ name: "tintColor", type: "vec3<f32>" } as const]),
@@ -298,6 +342,13 @@ export function createInstancedMobAtlasMaterial(
 	setShaderUniform(material, "uShoulderPivotY", shoulderPivotY ?? hipPivotY);
 	setShaderUniform(material, "uAttackRaise", attackRaise ?? 0);
 	setShaderUniform(material, "uWalkAmp", walkAmp);
+
+	/*
+	 * Seed the sun uniforms. The shader normalizes the light direction, so an
+	 * unset (0, 0, 0) vector would produce NaN and the material would render
+	 * black until the first per-frame update.
+	 */
+	applyMobSunLight(material, computeSunLightState(sunStateScratch));
 
 	if (!instanceColors) {
 		setShaderUniform(material, "tintColor", [tint.r, tint.g, tint.b]);
