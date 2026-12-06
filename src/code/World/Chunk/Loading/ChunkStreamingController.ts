@@ -395,6 +395,8 @@ function buriedChunkCulled(
 
 export class ChunkStreamingController {
 	private static readonly DESIRED_STATE_REVISION_RETENTION = 8;
+	/** Slots walked per amortized desired-state prune (see pruneDesiredStates). */
+	private static readonly DESIRED_PRUNE_SLICE = 1 << 13;
 	/** Full-band refresh scan runs every Nth player-chunk-move (near window
 	 *  scans every move — see enqueueLoadedChunksForRefresh). */
 	private static readonly OUTER_SCAN_INTERVAL = 4;
@@ -462,9 +464,13 @@ export class ChunkStreamingController {
 	private _desiredCount = 0;
 	private readonly _desiredMax = 1 << 24;
 	private _desiredFallback = new Map<number, number>();
+	/** Amortized sweep cursor into `_desired` (see pruneDesiredStates). */
+	private _desiredPruneCursor = 0;
 
 	private loadQueueRequestMap = new Map<number, QueuedChunkRequest>();
 	private readonly _freeRequests: QueuedChunkRequest[] = [];
+	/** A move reprioritized the load queue since the last sort (see ensureLoadQueueSorted). */
+	private _loadQueueSortDirty = true;
 
 	/**
 	 * Numeric ids of chunks whose request the scheduler has dequeued and is
@@ -850,8 +856,56 @@ export class ChunkStreamingController {
 		this._desired[numericId] = packed + 1;
 	}
 
-	private pruneDesiredStates(_currentRevision: number): void {
-		/* lazy prune via getDesiredState */
+	/**
+	 * Amortized prune of the desired-state table.
+	 *
+	 * `numericId` is a monotonic session counter that is never reused, so
+	 * without this the `_desired` array only ever doubles (up to 64 MB) and
+	 * `_desiredFallback` only ever grows. getDesiredState already treats
+	 * entries older than the retention window as absent, so dropping them
+	 * here is behavior-preserving.
+	 *
+	 * A bounded slice is swept per call (the caller runs this every
+	 * DESIRED_STATE_REVISION_RETENTION revisions) so the cost stays a few
+	 * thousand reads instead of a 16M-entry pass.
+	 */
+	private pruneDesiredStates(currentRevision: number): void {
+		const staleBefore =
+			currentRevision -
+			2 * ChunkStreamingController.DESIRED_STATE_REVISION_RETENTION;
+
+		const desired = this._desired;
+		const start = this._desiredPruneCursor;
+		const end = Math.min(
+			desired.length,
+			start + ChunkStreamingController.DESIRED_PRUNE_SLICE,
+		);
+
+		for (let i = start; i < end; i++) {
+			const value = desired[i];
+			// Array slots store packed + 1 (0 is the empty sentinel).
+			if (value === 0 || unpackRevision(value - 1) >= staleBefore) continue;
+			desired[i] = 0;
+			this._desiredCount--;
+		}
+
+		if (end < desired.length) {
+			this._desiredPruneCursor = end;
+			return;
+		}
+
+		this._desiredPruneCursor = 0;
+
+		// Fallback entries (ids beyond the array cap) store the packed value
+		// directly. They are rare, so a full sweep whenever the main cursor
+		// wraps is still cheap.
+		if (this._desiredFallback.size === 0) return;
+
+		for (const [id, value] of this._desiredFallback) {
+			if (unpackRevision(value) >= staleBefore) continue;
+			this._desiredFallback.delete(id);
+			this._desiredCount--;
+		}
 	}
 
 	private nextRuleGeneration(): number {
@@ -1447,21 +1501,19 @@ export class ChunkStreamingController {
 				includeOuterBands,
 			);
 
-			this.sortLoadQueue();
+			// Defer the sort to the next batch pull: moves reprioritize the
+			// queue far more often than the scheduler consumes it.
+			this._loadQueueSortDirty = true;
 
-			const unloadScratch = _unloadScratch;
-			unloadScratch.length = 0;
+			// PERF: on a full scan queryScratch already holds the full-radius
+			// collect above (same radii), so the unload pass reuses it instead
+			// of walking the spatial hash a second time. queueUnloading only
+			// reads the array.
+			const unloadScratch = fullScan ? queryScratch : _unloadScratch;
 
-			if (fullScan) {
-				Chunk.loadedChunkIndex.queryCollect(
-					chunkX,
-					chunkY,
-					chunkZ,
-					unloadScanRadius,
-					unloadScanVertical,
-					unloadScratch,
-				);
-			} else {
+			if (!fullScan) {
+				unloadScratch.length = 0;
+
 				const dx = canUseDelta ? chunkX - prevChunkX! : 0;
 				const dy = canUseDelta ? chunkY - prevChunkY! : 0;
 				const dz = canUseDelta ? chunkZ - prevChunkZ! : 0;
@@ -2911,6 +2963,17 @@ export class ChunkStreamingController {
 			return;
 		}
 		this._freeRequests.push(request);
+	}
+
+	/**
+	 * Sort the load queue if a move reprioritized it since the last sort.
+	 * The process scheduler calls this right before pulling a batch, so a
+	 * burst of moves between batches costs one sort instead of one per move.
+	 */
+	public ensureLoadQueueSorted(): void {
+		if (!this._loadQueueSortDirty) return;
+		this._loadQueueSortDirty = false;
+		this.sortLoadQueue();
 	}
 
 	private sortLoadQueue(): void {

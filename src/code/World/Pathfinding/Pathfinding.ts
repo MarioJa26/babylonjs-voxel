@@ -543,8 +543,9 @@ export function findPathInto(
 
 		return false;
 	} finally {
+		// The next search fills closedTable at entry, so clearing it here would
+		// only repeat 128 KB of writes per search.
 		heapSize = 0;
-		closedTable.fill(0);
 		_nodeCursor = 0;
 		if (!success) {
 			outPath.length = 0;

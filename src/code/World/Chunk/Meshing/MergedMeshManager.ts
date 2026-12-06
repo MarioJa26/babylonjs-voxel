@@ -181,6 +181,11 @@ export interface MergedMeshGroup {
 	 * rebuild. Never true for a group that is not in dirtyGroups.
 	 */
 	inFlushRing: boolean;
+	/**
+	 * Index into `_flushRings` while `inFlushRing`, else -1. Lets removal find
+	 * the group's ring directly instead of scanning every ring.
+	 */
+	flushRing: number;
 
 	opaqueMeshRef: any | null;
 	waterMeshRef: any | null;
@@ -360,6 +365,7 @@ function rebuildFlushRings(): void {
 
 		for (let i = 0; i < ring.length; i++) {
 			ring[i]!.inFlushRing = false;
+			ring[i]!.flushRing = -1;
 			ring[i] = null as unknown as MergedMeshGroup;
 		}
 
@@ -367,18 +373,22 @@ function rebuildFlushRings(): void {
 	}
 
 	for (const group of dirtyGroups) {
-		const ring = _flushRings[flushRingFor(group)]!;
+		const ringIndex = flushRingFor(group);
 
-		ring.push(group);
+		_flushRings[ringIndex]!.push(group);
 		group.inFlushRing = true;
+		group.flushRing = ringIndex;
 	}
 }
 
 function insertIntoFlushRings(group: MergedMeshGroup): void {
 	if (group.inFlushRing) return;
 
-	_flushRings[flushRingFor(group)]!.push(group);
+	const ringIndex = flushRingFor(group);
+
+	_flushRings[ringIndex]!.push(group);
 	group.inFlushRing = true;
+	group.flushRing = ringIndex;
 }
 
 /**
@@ -387,25 +397,28 @@ function insertIntoFlushRings(group: MergedMeshGroup): void {
  * truth.
  */
 function removeFromFlushRings(group: MergedMeshGroup): boolean {
-	if (!group.inFlushRing) return false;
+	const ringIndex = group.flushRing;
 
-	for (let r = 0; r < MAX_FLUSH_RINGS; r++) {
-		const ring = _flushRings[r]!;
-		const length = ring.length;
+	group.inFlushRing = false;
+	group.flushRing = -1;
 
-		for (let i = 0; i < length; i++) {
-			if (ring[i] === group) {
-				const last = ring[length - 1]!;
-				ring[i] = last;
-				last.inFlushRing = true;
-				ring.length = length - 1;
-				group.inFlushRing = false;
-				return true;
-			}
+	if (ringIndex < 0) return false;
+
+	const ring = _flushRings[ringIndex]!;
+	const length = ring.length;
+
+	for (let i = 0; i < length; i++) {
+		if (ring[i] === group) {
+			const last = ring[length - 1]!;
+			ring[i] = last;
+			last.inFlushRing = true;
+			ring.length = length - 1;
+			return true;
 		}
 	}
 
-	group.inFlushRing = false;
+	// Ring and marker disagreed: report a miss so the caller falls back to
+	// the authoritative Set (reconcileFlushRings rebuilds the rings).
 	return false;
 }
 
@@ -872,6 +885,13 @@ function copyFaceBytes(
 	byteCount: number,
 	destinationByteOffset: number,
 ): void {
+	// Whole-source copies are the common case (validated face counts exactly
+	// fill faceData); skip the throwaway subarray view then.
+	if (byteCount === source.length) {
+		destination.set(source, destinationByteOffset);
+		return;
+	}
+
 	destination.set(source.subarray(0, byteCount), destinationByteOffset);
 }
 
@@ -1368,6 +1388,7 @@ export function assignChunkToGroup(
 			cutoutWordView: null,
 			cutoutWordViewSrc: null,
 			inFlushRing: false,
+			flushRing: -1,
 			opaqueMeshRef: null,
 			waterMeshRef: null,
 			cutoutMeshRef: null,
@@ -1855,6 +1876,7 @@ export function flushDirtyMergedGroups(
 		// already marked inFlushRing, so it stays correctly flagged.
 		dirtyGroups.delete(group);
 		group.inFlushRing = false;
+		group.flushRing = -1;
 		{
 			const last = ring[ring.length - 1]!;
 

@@ -34,6 +34,8 @@ const PROCESS_STAGE_NAMES: readonly string[] = [
 export interface ChunkProcessSchedulerAdapter {
 	getLoadQueue(): QueuedChunkRequest[];
 	getUnloadQueueSet(): Set<Chunk>;
+	/** Apply any deferred load-queue reprioritization before taking a batch. */
+	ensureLoadQueueSorted?(): void;
 
 	getLoadBatchSize(): number;
 	getUnloadBatchSize(): number;
@@ -613,6 +615,8 @@ export class ChunkProcessScheduler {
 					}
 
 					case ProcessStage.PrepareLoadBatch: {
+						this.adapter.ensureLoadQueueSorted?.();
+
 						const loadQueue = this.adapter.getLoadQueue();
 						const batchSize = this.adapter.getLoadBatchSize();
 						const takeCount = Math.min(batchSize, loadQueue.length);

@@ -2894,6 +2894,14 @@ export class ChunkWorkerPool {
 		for (let lod = 0; lod < 16; lod++) {
 			const key = packInflightKey(chunk.numericId, lod);
 
+			// Tombstone before dropping the key: invalidateKey resolves the
+			// queued slot by key, so no full-queue scan is needed.
+			this.lodPrecomputes.invalidateKey(key, (item) => ({
+				chunk: null,
+				lod: item.lod,
+			}));
+			this.relights.invalidateKey(key, () => null);
+
 			this.lodPrecomputes.deleteKey(key);
 			this.relights.deleteKey(key);
 		}
@@ -2913,17 +2921,6 @@ export class ChunkWorkerPool {
 				this.remeshFlight.clear(chunk, ctx.lod);
 			}
 		}
-
-		this.lodPrecomputes.invalidate(
-			(item) => item.chunk === chunk,
-			(item) => ({ chunk: null, lod: item.lod }),
-		);
-
-		this.relights.invalidate(
-			(item) => item === chunk,
-			() => null,
-			true,
-		);
 	}
 
 	public static async teardownForHmr(): Promise<void> {

@@ -222,6 +222,8 @@ Chunk.onBlockModified = (chunk) => {
 const processScheduler: ChunkProcessScheduler = new ChunkProcessScheduler({
 	getLoadQueue: (): QueuedChunkRequest[] => loadQueue,
 	getUnloadQueueSet: (): Set<Chunk> => unloadQueueSet,
+	ensureLoadQueueSorted: (): void =>
+		streamingController.ensureLoadQueueSorted(),
 
 	getLoadBatchSize: (): number => getLoadBatchSize(),
 	getUnloadBatchSize: (): number => getUnloadBatchSize(),

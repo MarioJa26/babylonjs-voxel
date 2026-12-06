@@ -731,6 +731,9 @@ function processSkyQueue(
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const sourceFiltersFullSun = filtersFullSunlight(sourceBlockId);
 		const sourceNeighbors = view.neighborViews;
+		// Same source voxel for all six directions: resolve its closed-face
+		// mask once instead of once per direction inside isTransparent.
+		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
 			let directionIndex = 0, base = 0;
@@ -837,7 +840,7 @@ function processSkyQueue(
 					continue;
 				}
 			} else {
-				if (!isTransparent(sourcePacked, axis, direction)) {
+				if ((sourceClosedMask & getFaceBit(axis, direction)) !== 0) {
 					continue;
 				}
 
@@ -1389,6 +1392,8 @@ function updateLightFromNeighborsAt(
 		: getBlockLight(view, selfIdx);
 	const targetBlockId2 = unpackBlockId(targetBlockPacked);
 	const targetFiltersFullSun = filtersFullSunlight(targetBlockId2);
+	// The target voxel is fixed for every direction: resolve its mask once.
+	const targetClosedMask = getClosedFaceMaskForPacked(targetBlockPacked);
 
 	let lastRefreshed: ChunkView = view;
 	Q_A.clear();
@@ -1462,7 +1467,7 @@ function updateLightFromNeighborsAt(
 			: sourceEmits || isTransparent(sourceBlockPacked, axis, dir);
 
 		if (!sourceAllows) continue;
-		if (!isTransparent(targetBlockPacked, axis, -dir)) continue;
+		if ((targetClosedMask & getFaceBit(axis, -dir)) !== 0) continue;
 
 		const level = isSkyLight
 			? getSkyLight(sourceView, sidx)

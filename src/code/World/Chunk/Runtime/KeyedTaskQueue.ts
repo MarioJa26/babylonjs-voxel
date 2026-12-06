@@ -6,6 +6,13 @@ export class KeyedTaskQueue<T> {
 	private items: Array<T | undefined> = [];
 	private readIdx = 0;
 	private keys = new Set<number>();
+	/*
+	 * key -> slot in `items`, and the key stored at each slot. Kept in sync by
+	 * enqueue/takeNext/deleteKey/compaction so a queued entry can be
+	 * tombstoned by key in O(1) instead of scanning the whole unread queue.
+	 */
+	private slots = new Map<number, number>();
+	private slotKeys: number[] = [];
 
 	/**
 	 * @param strictCompaction Matches the original per-queue thresholds:
@@ -27,6 +34,7 @@ export class KeyedTaskQueue<T> {
 
 	deleteKey(key: number): void {
 		this.keys.delete(key);
+		this.slots.delete(key);
 	}
 
 	/** Push unless the key is already queued. Returns true when pushed. */
@@ -38,6 +46,8 @@ export class KeyedTaskQueue<T> {
 		}
 
 		keys.add(key);
+		this.slots.set(key, this.items.length);
+		this.slotKeys.push(key);
 		this.items.push(item);
 
 		return true;
@@ -57,6 +67,11 @@ export class KeyedTaskQueue<T> {
 		}
 
 		const item = items[index];
+		const key = this.slotKeys[index];
+
+		if (key !== undefined) {
+			this.slots.delete(key);
+		}
 
 		/*
 		 * Release potentially large task/chunk object graphs immediately,
@@ -69,36 +84,26 @@ export class KeyedTaskQueue<T> {
 	}
 
 	/**
-	 * Tombstone unread entries matching `predicate` by replacing each slot
-	 * with `replace(item)`.
-	 *
-	 * Keys are not modified because disposal paths explicitly remove them.
+	 * Tombstone the unread entry queued under `key`, if any, by replacing it
+	 * with `replace(item)`. O(1): the key -> slot index is maintained on
+	 * enqueue/consume/compaction. Returns true when a slot was replaced.
 	 */
-	invalidate(
-		predicate: (item: T) => boolean,
-		replace: (item: T) => T,
-		firstOnly = false,
-	): void {
-		const items = this.items;
-		const length = items.length;
+	invalidateKey(key: number, replace: (item: T) => T): boolean {
+		const slot = this.slots.get(key);
 
-		for (let i = this.readIdx; i < length; i++) {
-			const item = items[i];
-
-			/*
-			 * Undefined appears only in consumed slots, which are before
-			 * readIdx, but retain the guard for defensive safety.
-			 */
-			if (item === undefined || !predicate(item)) {
-				continue;
-			}
-
-			items[i] = replace(item);
-
-			if (firstOnly) {
-				return;
-			}
+		if (slot === undefined || slot < this.readIdx) {
+			return false;
 		}
+
+		const item = this.items[slot];
+
+		if (item === undefined) {
+			return false;
+		}
+
+		this.items[slot] = replace(item);
+
+		return true;
 	}
 
 	/** Drop the consumed prefix once it reaches the configured threshold. */
@@ -125,6 +130,21 @@ export class KeyedTaskQueue<T> {
 
 		items.copyWithin(0, readIdx, length);
 		items.length = remaining;
+
+		// Shift the parallel key array the same way and rebuild the index for
+		// the surviving slots (the old slots are all consumed by definition).
+		const slotKeys = this.slotKeys;
+		slotKeys.copyWithin(0, readIdx, length);
+		slotKeys.length = remaining;
+		this.slots.clear();
+		for (let i = 0; i < remaining; i++) {
+			const key = slotKeys[i];
+
+			if (key !== undefined) {
+				this.slots.set(key, i);
+			}
+		}
+
 		this.readIdx = 0;
 	}
 
@@ -132,5 +152,7 @@ export class KeyedTaskQueue<T> {
 		this.items.length = 0;
 		this.readIdx = 0;
 		this.keys.clear();
+		this.slots.clear();
+		this.slotKeys.length = 0;
 	}
 }

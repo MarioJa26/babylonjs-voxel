@@ -80,6 +80,17 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 	#lastPunchMs = 0;
 	static readonly PUNCH_REPEAT_MS = 350;
 
+	/** Reused melee ray; never escapes the frame that fills it. */
+	#meleeRay: MeleeRay = {
+		startX: 0,
+		startY: 0,
+		startZ: 0,
+		dirX: 0,
+		dirY: 0,
+		dirZ: 0,
+		reach: 0,
+	};
+
 	static readonly #HOTBAR_KEY_MAP = new Map<string, number>([
 		["1", 0],
 		["!", 0],
@@ -276,26 +287,24 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 
 	#getMeleeRay(): MeleeRay {
 		const cam = this.#player.playerCamera.playerCamera;
+		const ray = this.#meleeRay;
 		const startX = cam.position.x;
 		const startY = cam.position.y;
 		const startZ = cam.position.z;
-		let dirX = cam.target.x - startX;
-		let dirY = cam.target.y - startY;
-		let dirZ = cam.target.z - startZ;
+		const dirX = cam.target.x - startX;
+		const dirY = cam.target.y - startY;
+		const dirZ = cam.target.z - startZ;
 		const length = Math.sqrt(dirX * dirX + dirY * dirY + dirZ * dirZ) || 1;
-		dirX /= length;
-		dirY /= length;
-		dirZ /= length;
 
-		return {
-			startX,
-			startY,
-			startZ,
-			dirX,
-			dirY,
-			dirZ,
-			reach: getMeleeRange(this.selectedItem?.getToolLookupId()),
-		};
+		ray.startX = startX;
+		ray.startY = startY;
+		ray.startZ = startZ;
+		ray.dirX = dirX / length;
+		ray.dirY = dirY / length;
+		ray.dirZ = dirZ / length;
+		ray.reach = getMeleeRange(this.selectedItem?.getToolLookupId());
+
+		return ray;
 	}
 
 	#findLocalMeleeHit(ray: MeleeRay): LocalMeleeHit | null {
@@ -381,7 +390,7 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		};
 	}
 
-	#resolveMeleeTarget(): MeleeHit | null {
+	#resolveMeleeTarget(rayHit?: BlockRaycastHit | null): MeleeHit | null {
 		const ray = this.#getMeleeRay();
 		const localHit = this.#findLocalMeleeHit(ray);
 		const remoteHit = this.#findRemoteMeleeHit(ray);
@@ -394,14 +403,17 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 
 		if (!target) return null;
-		const blockHit = pickTarget(this.#player);
+		// The caller already holds this frame's pick result (same ray, and
+		// cached while the camera is still); only re-run the voxel DDA when
+		// none was supplied.
+		const blockHit = rayHit === undefined ? pickTarget(this.#player) : rayHit;
 		if (blockHit && blockHit.t <= target.distance) return null;
 		return target;
 	}
 
 	public update(hit?: BlockRaycastHit | null): void {
 		if (this.#miningHeld && this.#blockBreaking.isActive) {
-			const target = this.#resolveMeleeTarget();
+			const target = this.#resolveMeleeTarget(hit);
 			if (target) this.#applyMeleeHit(target);
 		}
 		this.#blockBreaking.update(hit);
