@@ -175,6 +175,18 @@ function undergroundVerticalRange(lodRuleSet: ChunkLodRuleSet): number {
 	);
 }
 
+/**
+ * Range needed when scanning underground columns. Ocean-floor chunks use the
+ * surface window (they are exposed below open water), but the scan does not
+ * know the column's floor until it visits each Y. Include that wider window so
+ * `undergroundDesired()` gets a chance to keep those chunks.
+ */
+function undergroundScanVerticalRange(lodRuleSet: ChunkLodRuleSet): number {
+	const undergroundRange = undergroundVerticalRange(lodRuleSet);
+	const surfaceRange = lodRuleSet.verticalRadiusFor(0);
+	return undergroundRange > surfaceRange ? undergroundRange : surfaceRange;
+}
+
 export type QueuedChunkRequest = {
 	chunk: Chunk;
 	desiredLod: number;
@@ -1457,7 +1469,9 @@ export class ChunkStreamingController {
 				const R0 = operationalRadius + buf;
 				const V0 = operationalVerticalRadius + buf;
 				const R1 = lodRuleSet.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
-				const V1 = undergroundVerticalRange(lodRuleSet);
+				// The scan must include the surface window because an ocean-floor
+				// chunk is recognized only after its column/Y coordinate is tested.
+				const V1 = undergroundScanVerticalRange(lodRuleSet);
 				unloadScratch.length = 0;
 				this.collectTrailing(
 					chunkX,
@@ -2194,7 +2208,7 @@ export class ChunkStreamingController {
 		rules: ChunkLodRuleSet,
 	): void {
 		const r = rules.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
-		const vr = undergroundVerticalRange(rules);
+		const vr = undergroundScanVerticalRange(rules);
 		const endY = Math.min(-1, cy + vr);
 		if (endY < SETTING_PARAMS.MIN_CHUNK_Y) return;
 		const startY = Math.max(SETTING_PARAMS.MIN_CHUNK_Y, cy - vr);
@@ -2225,7 +2239,7 @@ export class ChunkStreamingController {
 		rules: ChunkLodRuleSet,
 	): void {
 		const r = rules.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
-		const vr = undergroundVerticalRange(rules);
+		const vr = undergroundScanVerticalRange(rules);
 		const endY = Math.min(-1, cy + vr);
 		if (endY < SETTING_PARAMS.MIN_CHUNK_Y) return;
 		const startY = Math.max(SETTING_PARAMS.MIN_CHUNK_Y, cy - vr);
@@ -2626,7 +2640,14 @@ export class ChunkStreamingController {
 				// vertical range. Over long vertical travel, those chunks could
 				// therefore remain resident indefinitely.
 				const outsideHorizontalBand = hDist > undergroundHorizontalRadius;
-				const outsideVerticalBand = absY > undergroundVerticalRadius;
+				const verticalRadius = isOceanFloorBandChunk(
+					chunk.chunkX,
+					chunk.chunkY,
+					chunk.chunkZ,
+				)
+					? Math.max(undergroundVerticalRadius, lodRuleSet.verticalRadiusFor(0))
+					: undergroundVerticalRadius;
+				const outsideVerticalBand = absY > verticalRadius;
 
 				// Inline the burial predicate so isInCave() is not called for
 				// every chunk in this hot loop.
