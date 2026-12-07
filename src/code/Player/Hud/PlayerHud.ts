@@ -2113,8 +2113,8 @@ export class PlayerHud {
 	}
 
 	public updateStats(): void {
+		// player.stats is a non-nullable getter (Player.ts).
 		const stats = this.#player.stats;
-		if (!stats) return;
 
 		const states = this.#statBarStates;
 

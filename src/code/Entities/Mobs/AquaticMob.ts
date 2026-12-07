@@ -400,7 +400,8 @@ export abstract class AquaticMob extends BaseMob {
 				if (!belowCollidable && grounded) {
 					grounded = false;
 				}
-				if (!belowCollidable && !grounded && Math.abs(velocity.y) < 0.01) {
+				// !belowCollidable already forced grounded=false just above.
+				if (!belowCollidable && Math.abs(velocity.y) < 0.01) {
 					velocity.y = -0.5;
 				}
 			}
@@ -533,12 +534,8 @@ export abstract class AquaticMob extends BaseMob {
 
 			resolveBlockAtWorldCoordsInto(targetX, targetY + 1, targetZ, _waterHead);
 
-			if (
-				!_waterHead.unloaded &&
-				_waterHead.blockId !== BlockType.Water &&
-				_waterHead.blockId !== BlockType.Air &&
-				isCollidableBlock(_waterHead.blockId)
-			) {
+			// isCollidableBlock already rejects pass-through ids (water, air).
+			if (!_waterHead.unloaded && isCollidableBlock(_waterHead.blockId)) {
 				continue;
 			}
 

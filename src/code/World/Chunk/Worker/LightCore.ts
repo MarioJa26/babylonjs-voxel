@@ -507,10 +507,8 @@ export function updateChunkBuffers(
 		light_array?: Uint8Array;
 	},
 ): void {
-	const view =
-		headerSlot >= 0 && headerSlot < MAX_HEADER_SLOTS
-			? registry.bySlot[headerSlot]
-			: undefined;
+	// Out-of-range slots read back undefined; the caller's falsy check covers them.
+	const view = registry.bySlot[headerSlot];
 	if (!view) return;
 	if (updates.block_array !== undefined) view.block_array = updates.block_array;
 	if (updates.palette !== undefined) view.palette = updates.palette;
@@ -688,15 +686,13 @@ function processSkyQueue(
 
 		/*
 		 * Queue entries originate from registered ChunkViews, but a chunk can
-		 * be unregistered before a deferred queue is fully consumed.
+		 * be unregistered before a deferred queue is fully consumed. An
+		 * out-of-range slot reads back undefined, so one falsy check covers
+		 * both that and the null hole.
 		 */
-		if (headerSlot < 0 || headerSlot >= MAX_HEADER_SLOTS) {
-			continue;
-		}
-
 		const view = bySlot[headerSlot];
 
-		if (view === null) {
+		if (!view) {
 			continue;
 		}
 
@@ -908,10 +904,8 @@ function processBlockQueue(
 		const y = (coord >> 5) & 0x1f;
 		const z = (coord >> 10) & 0x1f;
 
-		const view =
-			headerSlot >= 0 && headerSlot < MAX_HEADER_SLOTS
-				? registry.bySlot[headerSlot]
-				: undefined;
+		// Out-of-range slots read back undefined; the check below covers them.
+		const view = registry.bySlot[headerSlot];
 		if (!view) continue;
 		if (view !== lastRefreshedView) {
 			lastRefreshedView = view;
@@ -930,6 +924,8 @@ function processBlockQueue(
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const sourceEmits =
 			sourceBlockId < 256 && _lightEmissionLUT[sourceBlockId] > 0;
+		// Same source voxel for all six directions: resolve once.
+		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
 			let i = 0, base = 0;
@@ -985,7 +981,8 @@ function processBlockQueue(
 			const tSlot = targetView.headerSlot;
 			const targetPacked = getViewBlockPackedAt(targetView, tidx);
 
-			if (!sourceEmits && !isTransparent(sourcePacked, axis, dir)) continue;
+			if (!sourceEmits && (sourceClosedMask & getFaceBit(axis, dir)) !== 0)
+				continue;
 			if (!isTransparent(targetPacked, axis, -dir)) continue;
 
 			const tLight = targetView.light_array;
@@ -1028,10 +1025,8 @@ function processRemoveSkyQueue(
 		const cy = (coord >> 5) & 0x1f;
 		const cz = (coord >> 10) & 0x1f;
 
-		const view =
-			headerSlot >= 0 && headerSlot < MAX_HEADER_SLOTS
-				? registry.bySlot[headerSlot]
-				: undefined;
+		// Out-of-range slots read back undefined; the check below covers them.
+		const view = registry.bySlot[headerSlot];
 		if (!view) continue;
 		if (view !== lastRefreshedView) {
 			lastRefreshedView = view;
@@ -1047,6 +1042,8 @@ function processRemoveSkyQueue(
 		isFirstDequeue = false;
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const srcFiltersFullSun = filtersFullSunlight(sourceBlockId);
+		// Same source voxel for all six directions: resolve once.
+		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
 			let i = 0, base = 0;
@@ -1099,7 +1096,7 @@ function processRemoveSkyQueue(
 				}
 			}
 
-			if (!isTransparent(sourcePacked, axis, dir)) continue;
+			if ((sourceClosedMask & getFaceBit(axis, dir)) !== 0) continue;
 
 			const isWaterLateralBlock = isDown !== 1 && srcFiltersFullSun;
 			const tIdx = tx + (ty << 5) + (tz << 10);
@@ -1161,10 +1158,8 @@ function processRemoveBlockQueue(
 		const cy = (coord >> 5) & 0x1f;
 		const cz = (coord >> 10) & 0x1f;
 
-		const view =
-			headerSlot >= 0 && headerSlot < MAX_HEADER_SLOTS
-				? registry.bySlot[headerSlot]
-				: undefined;
+		// Out-of-range slots read back undefined; the check below covers them.
+		const view = registry.bySlot[headerSlot];
 		if (!view) continue;
 		if (view !== lastRefreshedView) {
 			lastRefreshedView = view;
@@ -1181,6 +1176,8 @@ function processRemoveBlockQueue(
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const sourceEmits =
 			sourceBlockId < 256 && _lightEmissionLUT[sourceBlockId] > 0;
+		// Same source voxel for all six directions: resolve once.
+		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
 			let i = 0, base = 0;
@@ -1232,7 +1229,8 @@ function processRemoveBlockQueue(
 				}
 			}
 
-			if (!sourceEmits && !isTransparent(sourcePacked, axis, dir)) continue;
+			if (!sourceEmits && (sourceClosedMask & getFaceBit(axis, dir)) !== 0)
+				continue;
 
 			const tIdx = tx + (ty << 5) + (tz << 10);
 			const targetPacked = getViewBlockPackedAt(targetView, tIdx);
@@ -1272,10 +1270,8 @@ export function lightMutate(
 	oldPacked: number,
 	_newPacked: number,
 ): DirtySlotSet {
-	const view =
-		headerSlot >= 0 && headerSlot < MAX_HEADER_SLOTS
-			? registry.bySlot[headerSlot]
-			: undefined;
+	// Out-of-range slots read back undefined; the caller's falsy check covers them.
+	const view = registry.bySlot[headerSlot];
 	if (!view) return _emptyDirtySlots;
 	refreshLayout(registry, view);
 	if (!view.isLoaded) return _emptyDirtySlots;
@@ -1921,10 +1917,8 @@ export function lightBlockReconcile(
 ): DirtySlotSet {
 	_dirtySlotsScratch.clear();
 	const dirtySlots = _dirtySlotsScratch;
-	const view =
-		headerSlot >= 0 && headerSlot < MAX_HEADER_SLOTS
-			? registry.bySlot[headerSlot]
-			: undefined;
+	// Out-of-range slots read back undefined; the caller's falsy check covers them.
+	const view = registry.bySlot[headerSlot];
 	if (!view) return dirtySlots;
 	refreshLayout(registry, view);
 	if (!view.isLoaded) return dirtySlots;
@@ -2008,10 +2002,8 @@ export function propagateDeferred(
 ): DirtySlotSet {
 	_dirtySlotsScratch.clear();
 	const dirtySlots = _dirtySlotsScratch;
-	const view =
-		headerSlot >= 0 && headerSlot < MAX_HEADER_SLOTS
-			? registry.bySlot[headerSlot]
-			: undefined;
+	// Out-of-range slots read back undefined; the caller's falsy check covers them.
+	const view = registry.bySlot[headerSlot];
 	if (!view) return dirtySlots;
 	refreshLayout(registry, view);
 	if (!view.isLoaded) return dirtySlots;

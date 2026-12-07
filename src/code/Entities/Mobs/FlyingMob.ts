@@ -140,12 +140,9 @@ export abstract class FlyingMob extends BaseMob {
 			);
 
 			// Same streaming gate as walkers/swimmers: never tick on
-			// missing voxel data or far LOD.
-			if (
-				!chunk?.isLoaded ||
-				!chunk?.hasVoxelData ||
-				(chunk?.lodLevel ?? 2) > 1
-			) {
+			// missing voxel data or far LOD. The first test already proves
+			// chunk is present, so the rest read it directly.
+			if (!chunk?.isLoaded || !chunk.hasVoxelData || chunk.lodLevel > 1) {
 				continue;
 			}
 

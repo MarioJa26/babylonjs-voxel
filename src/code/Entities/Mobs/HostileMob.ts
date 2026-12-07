@@ -477,7 +477,7 @@ export abstract class HostileMob extends BaseMob {
 			this.prevZ = pos.z;
 		}
 
-		if (!inWater && !hasCentralSupport) {
+		if (!hasCentralSupport) {
 			if (velocity.y > -2) velocity.y -= 2 * dt;
 			if (Math.abs(velocity.y) < 0.1) {
 				const nudge = this.tmpFallNudge;

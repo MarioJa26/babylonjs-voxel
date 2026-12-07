@@ -614,7 +614,8 @@ export abstract class NeutralMob extends BaseMob {
 		 * This now reuses a per-mob scratch vector instead of allocating a new
 		 * vec3Zero object every unsupported simulation tick.
 		 */
-		if (!inWater && !hasCentralSupport) {
+		// hasCentralSupport already includes inWater (see above).
+		if (!hasCentralSupport) {
 			if (velocity.y > -2) {
 				velocity.y -= 2 * dt;
 			}

@@ -402,8 +402,8 @@ function intersectRayAabb(
 		}
 	}
 
-	if (t0 < tMin || t0 > tMax) return null;
-
+	// t0 starts at tMin and only rises, t1 starts at tMax and only falls, and
+	// each axis returns on t0 > t1, so t0 is already within [tMin, tMax] here.
 	_sharedFaceHit.t = t0;
 	_sharedFaceHit.nx =
 		hitNx !== 0 || hitNy !== 0 || hitNz !== 0 ? hitNx : fallbackNx;

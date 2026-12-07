@@ -62,7 +62,9 @@ FILTERS_SUNLIGHT_LUT[WATER_BLOCK_ID] = 1;
 }
 
 export function filtersFullSunlight(blockId: number): boolean {
-	return FILTERS_SUNLIGHT_LUT[Math.floor(blockId)] === 1;
+	// Block ids are integers by construction (unpackBlockId masks 10 bits);
+	// typed-array indexing already truncates and reads undefined out of range.
+	return FILTERS_SUNLIGHT_LUT[blockId] === 1;
 }
 
 export const BLOCK_PACK_MASK =

@@ -66,10 +66,8 @@ function rowBase(slot: number): number {
 }
 
 function packMeta(flags: number, uniformBlockId: number): number {
-	return (
-		(flags & META_FLAGS_MASK) |
-		((uniformBlockId & META_UNIFORM_MASK) << META_UNIFORM_SHIFT)
-	);
+	// flags only ever holds the four LIGHT_HEADER_FLAG_* bits (below 0xff).
+	return flags | ((uniformBlockId & META_UNIFORM_MASK) << META_UNIFORM_SHIFT);
 }
 
 function chunkIdLow32(chunkId: bigint): number {

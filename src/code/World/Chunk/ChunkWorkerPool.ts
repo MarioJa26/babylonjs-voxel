@@ -2906,21 +2906,9 @@ export class ChunkWorkerPool {
 			this.relights.deleteKey(key);
 		}
 
+		// Drops every in-flight LOD for the chunk, so no per-context clear is
+		// needed afterwards (clearAll deletes the whole entry).
 		this.remeshFlight.clearAll(chunk);
-
-		for (let i = 0; i < this.workerTaskContext.length; i++) {
-			const ctx = this.workerTaskContext[i];
-
-			if (
-				ctx !== null &&
-				ctx.chunk === chunk &&
-				(ctx.taskType === TaskType.Remesh ||
-					ctx.taskType === TaskType.LodPrecompute ||
-					ctx.taskType === TaskType.Relight)
-			) {
-				this.remeshFlight.clear(chunk, ctx.lod);
-			}
-		}
 	}
 
 	public static async teardownForHmr(): Promise<void> {

@@ -338,13 +338,9 @@ export class WorldGenerator {
 		chunkSizeSq: number,
 	): void {
 		/*
-		 * Only world Y below zero is processed. A chunk starting at or above
-		 * Y=16 cannot contain affected underground blocks.
+		 * Only world Y below zero is processed: maxLocalYExclusive is 0 for
+		 * any chunk starting at or above Y=0.
 		 */
-		if (chunkWorldY >= 16) {
-			return;
-		}
-
 		const maxLocalYExclusive =
 			chunkWorldY < 0 ? Math.min(chunkSize, -chunkWorldY) : 0;
 
