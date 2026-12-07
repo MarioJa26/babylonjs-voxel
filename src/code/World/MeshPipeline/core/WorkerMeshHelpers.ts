@@ -761,16 +761,30 @@ export class MeshBuildSession implements MeshContext {
 	): void {
 		const blocks = this.block;
 		const opaque = this.opaque;
-		const custom = this.needsCustom;
 		const cellFlags = this.cellFlags;
 		const aoOcc = this.aoOcc;
 		const customList = this.customList;
 		const cache = this.blockClassification;
 		const flagsByPacked = this.blockFlagsByPacked;
 
+		/*
+		 * Only non-air cells are written below, so clear the reused grids
+		 * first. The native fills are much cheaper than per-air-cell JS
+		 * stores, and most of a typical chunk's padded volume is air.
+		 *
+		 * needsCustom is not cleared because nothing reads the array: the
+		 * custom-shape emitter consumes customList/needsCustomCount only.
+		 */
+		opaque.fill(0, 0, psVol);
+		cellFlags.fill(0, 0, psVol);
+		aoOcc.fill(0, 0, psVol);
+
 		let customCount = 0;
 		for (let index = 0; index < psVol; index++) {
 			const packed = blocks[index];
+
+			if (packed === 0) continue;
+
 			let encoded = cache[packed];
 
 			if (encoded === 0) {
@@ -782,7 +796,6 @@ export class MeshBuildSession implements MeshContext {
 			const customBit = computeCustom ? classification >>> 1 : 0;
 
 			opaque[index] = classification & 1;
-			custom[index] = customBit;
 			cellFlags[index] = flags;
 			aoOcc[index] =
 				(flags & FLAG_SOLID) !== 0 && (flags & FLAG_PARTIAL) === 0 ? 1 : 0;
