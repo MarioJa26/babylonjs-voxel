@@ -56,17 +56,20 @@ const _dirtyScratch = new DirtySlotSet();
 
 // Pending LightMutate requests that arrived before the target chunk was
 // registered.  Replayed in handleRegisterChunk once the chunk view exists.
-const pendingMutations = new Map<bigint, LightMutateRequest[]>();
+// PERF: Store both single and batch requests to avoid unrolling large batches
+// into individual objects when falling back to the pending queue.
+const pendingMutations = new Map<
+	bigint,
+	(LightMutateRequest | LightMutateBatchRequest)[]
+>();
 const MAX_PENDING_PER_CHUNK = 100;
 
 // Pending deferred-light seed queues that arrived before the target chunk
 // was registered (the main thread may post LightPropagateDeferred before
 // LightRegisterChunk finishes).  Replayed in handleRegisterChunk once the
 // chunk view exists, so the BFS refinement is never silently dropped.
-const pendingDeferredSeeds = new Map<
-	bigint,
-	{ queue: Uint16Array; length: number }
->();
+// PERF: Store the request directly to avoid allocating intermediate wrapper objects.
+const pendingDeferredSeeds = new Map<bigint, LightPropagateDeferredRequest>();
 const MAX_PENDING_SEEDS = 256;
 
 /**
@@ -82,6 +85,7 @@ function viewForBuffer(
 		? new Uint16Array(sab, 0, length)
 		: new Uint8Array(sab, 0, length);
 }
+
 function getLoadedView(
 	registry: ChunkViewRegistry,
 	headerSlot: number,
@@ -189,7 +193,12 @@ function registerChunkFields(fields: LightRegisterChunkFields): void {
 	if (queue) {
 		pendingMutations.delete(fields.chunkId);
 		for (let i = 0; i < queue.length; i++) {
-			handleMutate(queue[i]);
+			const req = queue[i];
+			if (req.type === WorkerTaskType.LightMutateBatch) {
+				handleMutateBatch(req);
+			} else {
+				handleMutate(req);
+			}
 		}
 	}
 
@@ -198,13 +207,14 @@ function registerChunkFields(fields: LightRegisterChunkFields): void {
 	dirty.clear();
 
 	const seedState = pendingDeferredSeeds.get(fields.chunkId);
-	if (seedState && seedState.length > 0) {
+	if (seedState && seedState.seedLength > 0) {
 		pendingDeferredSeeds.delete(fields.chunkId);
-		propagateDeferred(registry, fields.headerSlot, seedState).forEach(
-			(slot) => {
-				dirty.add(slot);
-			},
-		);
+		propagateDeferred(registry, fields.headerSlot, {
+			queue: seedState.seedQueue,
+			length: seedState.seedLength,
+		}).forEach((slot) => {
+			dirty.add(slot);
+		});
 	}
 
 	// Reconcile block light after registration (cheap: border faces only).
@@ -334,22 +344,10 @@ export function handleMutateBatch(req: LightMutateBatchRequest): void {
 			pendingMutations.set(req.chunkId, queue);
 		}
 
-		for (
-			let i = 0;
-			i + 4 < muts.length && queue.length < MAX_PENDING_PER_CHUNK;
-			i += 5
-		) {
-			queue.push({
-				type: WorkerTaskType.LightMutate,
-				chunkId: req.chunkId,
-				headerSlot: req.headerSlot,
-				x: muts[i],
-				y: muts[i + 1],
-				z: muts[i + 2],
-				oldPacked: muts[i + 3],
-				newPacked: muts[i + 4],
-				seq: req.seq,
-			});
+		// PERF: Push the entire batch request instead of unrolling into individual
+		// mutation objects. This eliminates significant allocation overhead.
+		if (queue.length < MAX_PENDING_PER_CHUNK) {
+			queue.push(req);
 		}
 
 		return;
@@ -366,13 +364,16 @@ export function handleMutateBatch(req: LightMutateBatchRequest): void {
 			muts[i + 3],
 			muts[i + 4],
 		);
-		for (const slot of dirty) {
+
+		// PERF: use forEach instead of for..of to avoid iterator allocation
+		dirty.forEach((slot) => {
 			_dirtyScratch.add(slot);
-		}
+		});
 	}
 
 	postDirty(req.seq, _dirtyScratch, registry);
 }
+
 function handleAddEmission(req: LightAddEmissionRequest): void {
 	const registry = state.registry;
 	if (!registry) return;
@@ -412,10 +413,8 @@ function handlePropagateDeferred(req: LightPropagateDeferredRequest): void {
 
 	if (!view) {
 		if (pendingDeferredSeeds.size < MAX_PENDING_SEEDS) {
-			pendingDeferredSeeds.set(req.chunkId, {
-				queue: req.seedQueue,
-				length: req.seedLength,
-			});
+			// PERF: Store request directly instead of building { queue, length } object
+			pendingDeferredSeeds.set(req.chunkId, req);
 		}
 		return;
 	}

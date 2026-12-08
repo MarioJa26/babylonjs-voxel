@@ -93,7 +93,9 @@ function createEmptyTransferables(): Transferable[] {
  *
  * SharedArrayBuffers are cloneable but not transferable, so they return early.
  * Duplicate ArrayBuffers are skipped because including the same buffer more
- * than once in a postMessage transfer list can throw DataCloneError.
+ * than once in a postMessage transfer list can throw DataCloneError. Views
+ * that are slices of one backing buffer (for example two layers carved out of
+ * a single allocation) hit exactly that case.
  *
  * `ArrayBufferView["buffer"]` is `ArrayBufferLike`, i.e. exactly
  * `ArrayBuffer | SharedArrayBuffer`. Once SharedArrayBuffer is excluded there
@@ -160,7 +162,7 @@ export function handleGenerateTerrain(
 
 	// Maximum possible entries:
 	// packed blocks, light data, palette, and light-seed queue.
-	const transferables = new Array<Transferable>(4);
+	const transferables: Transferable[] = [];
 	let count = 0;
 
 	count = appendUniqueTransferable(transferables, count, packedBlocks);
@@ -177,8 +179,6 @@ export function handleGenerateTerrain(
 
 		count = appendUniqueTransferable(transferables, count, lightSeedQueue);
 	}
-
-	transferables.length = count;
 
 	return {
 		payload,
@@ -231,7 +231,7 @@ export function handleGenerateDistantTerrain(
 			centerChunkX: distantTerrainOutput.centerChunkX,
 			centerChunkZ: distantTerrainOutput.centerChunkZ,
 		},
-		transferables: [],
+		transferables: createEmptyTransferables(),
 	};
 }
 
@@ -250,22 +250,23 @@ export function handleGenerateFarTile(request: GenerateFarTileRequest): {
 	const opaqueFaces = generated.opaqueFaces;
 	const waterFaces = generated.waterFaces;
 
-	const transferables = new Array<Transferable>(2);
+	// Deduplicated: if both face lists are views over one backing buffer, a
+	// plain append would list that buffer twice and postMessage would throw
+	// DataCloneError.
+	const transferables: Transferable[] = [];
 	let transferableCount = 0;
 
-	transferableCount = appendTransferable(
+	transferableCount = appendUniqueTransferable(
 		transferables,
 		transferableCount,
 		opaqueFaces,
 	);
 
-	transferableCount = appendTransferable(
+	transferableCount = appendUniqueTransferable(
 		transferables,
 		transferableCount,
 		waterFaces,
 	);
-
-	transferables.length = transferableCount;
 
 	return {
 		payload: {
@@ -280,31 +281,4 @@ export function handleGenerateFarTile(request: GenerateFarTileRequest): {
 		},
 		transferables,
 	};
-}
-
-/**
- * Appends an ArrayBuffer-backed view without using Array.push().
- *
- * The returned index allows callers to fill a pre-sized transfer list without
- * allocating callback functions or temporary entries.
- */
-function appendTransferable(
-	transferables: Transferable[],
-	index: number,
-	view: ArrayBufferView | null | undefined,
-): number {
-	if (view == null) return index;
-
-	const buffer = view.buffer;
-
-	/*
-	 * SharedArrayBuffer is cloneable between compatible contexts but is not
-	 * transferable and must not be included in the transfer list.
-	 */
-	if (buffer instanceof SharedArrayBuffer) {
-		return index;
-	}
-
-	transferables[index] = buffer;
-	return index + 1;
 }
