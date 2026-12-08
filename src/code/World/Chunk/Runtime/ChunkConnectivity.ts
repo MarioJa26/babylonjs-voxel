@@ -41,11 +41,7 @@ function premarkOpaque(
 	}
 }
 
-function computeConnectivity(
-	visited: Uint8Array,
-	stack: Int32Array,
-	faceCounts: Uint16Array,
-): number {
+function computeConnectivity(visited: Uint8Array, stack: Int32Array): number {
 	let connectivity = 0;
 
 	for (let z = 0; z < SIZE; z++) {
@@ -59,7 +55,12 @@ function computeConnectivity(
 				let stackSize = 1;
 				stack[0] = index;
 				visited[index] = 1;
-				faceCounts.fill(0);
+				let negX = 0;
+				let posX = 0;
+				let negY = 0;
+				let posY = 0;
+				let negZ = 0;
+				let posZ = 0;
 
 				while (stackSize > 0) {
 					const current = stack[--stackSize];
@@ -78,12 +79,12 @@ function computeConnectivity(
 						cx = remainder - cy * SIZE;
 					}
 
-					if (cx === 0) faceCounts[1]++;
-					if (cx === MAX) faceCounts[0]++;
-					if (cy === 0) faceCounts[3]++;
-					if (cy === MAX) faceCounts[2]++;
-					if (cz === 0) faceCounts[5]++;
-					if (cz === MAX) faceCounts[4]++;
+					if (cx === 0) negX++;
+					if (cx === MAX) posX++;
+					if (cy === 0) negY++;
+					if (cy === MAX) posY++;
+					if (cz === 0) negZ++;
+					if (cz === MAX) posZ++;
 
 					if (cx > 0) {
 						const next = current - 1;
@@ -130,12 +131,12 @@ function computeConnectivity(
 				}
 
 				let openFaces = 0;
-				if (faceCounts[0] >= FACE_CONNECT_THRESHOLD) openFaces |= 1;
-				if (faceCounts[1] >= FACE_CONNECT_THRESHOLD) openFaces |= 2;
-				if (faceCounts[2] >= FACE_CONNECT_THRESHOLD) openFaces |= 4;
-				if (faceCounts[3] >= FACE_CONNECT_THRESHOLD) openFaces |= 8;
-				if (faceCounts[4] >= FACE_CONNECT_THRESHOLD) openFaces |= 16;
-				if (faceCounts[5] >= FACE_CONNECT_THRESHOLD) openFaces |= 32;
+				if (posX >= FACE_CONNECT_THRESHOLD) openFaces |= 1;
+				if (negX >= FACE_CONNECT_THRESHOLD) openFaces |= 2;
+				if (posY >= FACE_CONNECT_THRESHOLD) openFaces |= 4;
+				if (negY >= FACE_CONNECT_THRESHOLD) openFaces |= 8;
+				if (posZ >= FACE_CONNECT_THRESHOLD) openFaces |= 16;
+				if (negZ >= FACE_CONNECT_THRESHOLD) openFaces |= 32;
 
 				if (openFaces !== 0) {
 					connectivity |= connectFacesMask(openFaces);
@@ -148,13 +149,16 @@ function computeConnectivity(
 	return connectivity;
 }
 
+// PERF: reused across calls instead of allocating ~160 KB per chunk. The
+// computation is synchronous and never reentrant, so module scratch is safe.
+const _visitedScratch = new Uint8Array(SIZE3);
+const _stackScratch = new Int32Array(SIZE3);
+
 export function computeStoredFaceConnectivity(
 	blocks: Uint8Array | Uint16Array,
 	paletteOpacity: Uint8Array | null,
 ): number {
-	const visited = new Uint8Array(SIZE3);
-	const stack = new Int32Array(SIZE3);
-	const faceCounts = new Uint16Array(6);
+	const visited = _visitedScratch;
 	premarkOpaque(blocks, paletteOpacity, visited);
-	return computeConnectivity(visited, stack, faceCounts);
+	return computeConnectivity(visited, _stackScratch);
 }
