@@ -165,6 +165,11 @@ export function ensureCrosshairOptionStyles(): void {
 			background: rgba(0, 0, 0, 0.25);
 			box-sizing: border-box;
 		}
+		.crosshair-collapsible-plain {
+			max-width: 100%;
+			border: none;
+			background: none;
+		}
 		.crosshair-collapsible-header {
 			width: 100%;
 			display: flex;
@@ -222,6 +227,9 @@ export function ensureCrosshairOptionStyles(): void {
 		.crosshair-grid {
 			display: grid;
 			grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+			/* Content-sized rows: the grid is height-capped and scrolls, and
+			   auto rows would otherwise be squeezed to fit, overlapping icons. */
+			grid-auto-rows: max-content;
 			gap: 4px;
 			max-height: 240px;
 			overflow-y: auto;
@@ -352,33 +360,51 @@ export interface CrosshairGrid {
 	setSelected: (id: string, scroll?: boolean) => void;
 }
 
+export interface CrosshairCollapsibleOptions {
+	/** Start with the body expanded. */
+	readonly open?: boolean;
+	/** Hide the toggle header entirely (when the section lives in its own tab). */
+	readonly header?: boolean;
+}
+
 /**
- * Build the collapsible section shell (header + arrow + hidden body) used
- * by the pause menu and main menu crosshair option panels.
+ * Build the collapsible section shell (header + arrow + body) used by the
+ * pause menu and main menu crosshair option panels. Passing `header: false`
+ * yields a plain, always-visible body for tabbed layouts.
  */
-export function createCrosshairCollapsible(): {
+export function createCrosshairCollapsible(
+	options: CrosshairCollapsibleOptions = {},
+): {
 	section: HTMLDivElement;
 	body: HTMLDivElement;
 } {
 	const section = document.createElement("div");
 	section.className = "crosshair-collapsible";
 
+	const body = document.createElement("div");
+	body.className = "crosshair-collapsible-body";
+
+	if (options.header === false) {
+		section.classList.add("crosshair-collapsible-plain");
+		body.style.display = "flex";
+		section.appendChild(body);
+		return { section, body };
+	}
+
 	const header = document.createElement("button");
 	header.type = "button";
 	header.className = "crosshair-collapsible-header";
-	header.setAttribute("aria-expanded", "false");
+	header.setAttribute("aria-expanded", String(options.open === true));
 
 	const headerText = document.createElement("span");
 	headerText.textContent = "Crosshair";
 
 	const arrow = document.createElement("span");
-	arrow.textContent = "▸";
+	arrow.textContent = options.open ? "▾" : "▸";
 	arrow.setAttribute("aria-hidden", "true");
 	header.append(headerText, arrow);
 
-	const body = document.createElement("div");
-	body.className = "crosshair-collapsible-body";
-	body.style.display = "none";
+	body.style.display = options.open ? "flex" : "none";
 
 	header.addEventListener("click", () => {
 		const open = body.style.display === "none";

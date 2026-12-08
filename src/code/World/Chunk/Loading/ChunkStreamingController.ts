@@ -16,7 +16,10 @@ import { isInCave } from "@/code/Lib/GameRuntimeState";
 import { recordUpdateChunksMs } from "@/code/Lib/StreamingMetrics";
 import { CHUNK_SHIFT } from "@/code/Lib/VoxelMath";
 import { FarTileManager } from "../../FarTiles/FarTileManager";
-import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
+import {
+	LOD_OFFSET_KEYS,
+	SETTING_PARAMS,
+} from "../../Settings/SETTINGS_PARAMS";
 import { Chunk } from "../Chunk";
 import { ChunkWorkerPool } from "../ChunkWorkerPool";
 import { packCoords } from "../DataStructures/ChunkCoords";
@@ -787,6 +790,7 @@ export class ChunkStreamingController {
 	private _lastBandCave = false;
 	private _lastRenderDistance = 0;
 	private _lastVerticalRadius = 0;
+	private _lastLodOffsetSignature = "";
 
 	public constructor(
 		private readonly adapter: ChunkStreamingControllerAdapter,
@@ -920,10 +924,19 @@ export class ChunkStreamingController {
 		renderDistance: number,
 		verticalRadius: number,
 	): ChunkLodRuleSet {
+		// LOD band offsets are plain SETTING_PARAMS values, so a change must
+		// invalidate the cached rule set just like a render-distance change.
+		const lodOffsetSignature = LOD_OFFSET_KEYS.map(
+			(key) => SETTING_PARAMS[key],
+		).join(",");
+
 		const needsRebuild =
 			this._lastCaveState !== caveState ||
 			this._lastRenderDistance !== renderDistance ||
-			this._lastVerticalRadius !== verticalRadius;
+			this._lastVerticalRadius !== verticalRadius ||
+			this._lastLodOffsetSignature !== lodOffsetSignature;
+
+		this._lastLodOffsetSignature = lodOffsetSignature;
 
 		if (caveState) {
 			if (this._cachedCaveLodRuleSet === null || needsRebuild) {

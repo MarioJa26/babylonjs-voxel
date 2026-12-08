@@ -1,0 +1,164 @@
+/* ─── Tabbed settings shell (main-menu Options + pause Settings) ───────────
+ *
+ * Built by SettingsTabs.ts: a game-style tab strip for the settings
+ * categories with one scrollable panel below it. Consumes the HUD design
+ * tokens from theme.css and falls back to literal values on the main menu,
+ * where only theme.css is loaded.
+ */
+
+.settings-tabs {
+	display: flex;
+	flex: 1 1 auto;
+	flex-direction: column;
+	width: 100%;
+	max-width: 100%;
+	min-height: 0;
+}
+
+.settings-tab-bar {
+	display: flex;
+	align-items: flex-end;
+	gap: 4px;
+
+	width: 100%;
+	padding: 0 4px;
+	box-sizing: border-box;
+	overflow-x: auto;
+
+	border-bottom: 2px solid var(--hud-frame-dim, rgba(96, 96, 64, 0.55));
+	scrollbar-width: none;
+}
+
+.settings-tab-bar::-webkit-scrollbar {
+	display: none;
+}
+
+.settings-tab {
+	flex: 1 1 0;
+	min-width: 0;
+	margin: 0;
+	padding: 8px 10px 7px;
+
+	border: 2px solid transparent;
+	border-bottom: none;
+	border-radius: var(--hud-radius-sm, 4px) var(--hud-radius-sm, 4px) 0 0;
+
+	background: transparent;
+	color: var(--hud-text-muted, #9fb2bf);
+	font: 600 0.95em var(--ui-font-family, "Segoe UI", sans-serif);
+	letter-spacing: 0.4px;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+
+	cursor: pointer;
+	user-select: none;
+	transition:
+		background-color 0.15s,
+		color 0.15s,
+		border-color 0.15s;
+}
+
+.settings-tab:hover {
+	background: rgba(255, 255, 255, 0.05);
+	color: var(--hud-text, #eef4f8);
+}
+
+.settings-tab.active {
+	margin-bottom: -2px;
+	padding-bottom: 9px;
+
+	border-color: var(--hud-frame, rgba(96, 96, 64, 0.9));
+	border-bottom-color: var(--hud-bg-inset, rgba(0, 0, 0, 0.5));
+
+	background: var(--hud-bg-inset, rgba(0, 0, 0, 0.5));
+	color: var(--hud-text, #eef4f8);
+	box-shadow: inset 0 2px 0 var(--hud-accent, #00bbff);
+}
+
+.settings-tab:focus-visible {
+	outline: none;
+	box-shadow: var(--hud-focus-ring, 0 0 0 2px rgba(0, 187, 255, 0.14));
+}
+
+.settings-tabs-body {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+
+	width: 100%;
+	padding: 10px 4px 4px;
+	box-sizing: border-box;
+
+	scrollbar-width: thin;
+	scrollbar-color: var(--hud-frame-bright, #8a8a5a) transparent;
+}
+
+.settings-tabs-body::-webkit-scrollbar {
+	width: 8px;
+}
+
+.settings-tabs-body::-webkit-scrollbar-thumb {
+	border-radius: var(--hud-radius-md, 8px);
+	background: var(--hud-frame-bright, #8a8a5a);
+}
+
+.settings-tab-panel {
+	display: none;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 10px;
+
+	width: 100%;
+	box-sizing: border-box;
+}
+
+.settings-tab-panel.active {
+	display: flex;
+}
+
+.settings-footer {
+	display: flex;
+	flex: 0 0 auto;
+	justify-content: center;
+
+	width: 100%;
+	margin-top: 12px;
+}
+
+/* ─── Pause-menu overrides ───────────────────────────────────────────────
+ *
+ * hud.css themes every button inside #pauseMenuContainer (min-width: 220px,
+ * large padding, 2px border) at ID specificity, which would blow the tab
+ * strip up to full-size buttons. Re-scope the tabs above it.
+ */
+
+#pauseMenuContainer .settings-tab {
+	min-width: 0;
+	padding: 8px 10px 7px;
+
+	border: 2px solid transparent;
+	border-bottom: none;
+	border-radius: var(--hud-radius-sm, 4px) var(--hud-radius-sm, 4px) 0 0;
+
+	background: transparent;
+	color: var(--hud-text-muted, #9fb2bf);
+	font-size: 1em;
+}
+
+#pauseMenuContainer .settings-tab:hover {
+	border-color: transparent;
+	background: rgba(255, 255, 255, 0.06);
+	color: var(--hud-text, #eef4f8);
+}
+
+#pauseMenuContainer .settings-tab.active {
+	margin-bottom: -2px;
+	padding-bottom: 9px;
+
+	border-color: var(--hud-frame, rgba(96, 96, 64, 0.9));
+	border-bottom-color: var(--hud-bg-inset, rgba(0, 0, 0, 0.5));
+
+	background: var(--hud-bg-inset, rgba(0, 0, 0, 0.5));
+	color: var(--hud-text, #eef4f8);
+}

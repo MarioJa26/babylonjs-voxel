@@ -161,3 +161,28 @@ export const SETTING_PARAMS = {
 	// frames are still long — that would mean the ceiling is not the bottleneck.
 	FRAME_STREAMING_TIME_BUDGET_MS: 4.0,
 };
+
+/**
+ * LOD-band offsets exposed in the settings UI. They are persisted through
+ * GameSettings and can be changed at runtime (the chunk LOD rule set rebuilds
+ * when the values change).
+ */
+export const LOD_OFFSET_KEYS = [
+	"LOD_0_OFFSET",
+	"LOD_1_OFFSET",
+	"LOD_2_OFFSET",
+	"LOD_3_OFFSET",
+	"LOD_4_OFFSET",
+	"LOD_5_OFFSET",
+	"LOD_VERTICAL_0_OFFSET",
+	"LOD_VERTICAL_1_OFFSET",
+	"LOD_VERTICAL_2_OFFSET",
+	"LOD_VERTICAL_3_OFFSET",
+	"LOD_VERTICAL_4_OFFSET",
+	"LOD_VERTICAL_5_OFFSET",
+	"LOD_PRECOMPUTE_HORIZONTAL_OFFSET",
+	"LOD_PRECOMPUTE_VERTICAL_OFFSET",
+	"CAVE_VERTICAL_RENDER_DISTANCE",
+] as const;
+
+export type LodOffsetKey = (typeof LOD_OFFSET_KEYS)[number];

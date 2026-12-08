@@ -34,6 +34,7 @@ import {
 } from "../World/Core/WorldContext";
 import { loadGameSettings, saveGameSettings } from "./GameSettings";
 import "./MainMenu.css";
+import { createSettingsTabs } from "./SettingsTabs";
 import worldNames from "./worldNames.json";
 
 const OPFS_ROOT = "b102";
@@ -530,22 +531,31 @@ export class MainMenu {
 			(v) => `${v}%`,
 		);
 
-		for (const opt of [
-			this.optFov,
-			this.optSens,
-			this.optBrightness,
-			this.optRenderDist,
-			this.optVertDist,
-			this.optRenderScale,
-			this.optMsaa,
-			this.optVolume,
-			this.optMuted,
-			this.optHeldItemBob,
-		]) {
-			screen.appendChild(opt.row);
-		}
+		const tabs = createSettingsTabs([
+			{ id: "player", label: "Player" },
+			{ id: "graphics", label: "Graphics" },
+			{ id: "audio", label: "Audio" },
+			{ id: "crosshair", label: "Crosshair" },
+		]);
+		screen.appendChild(tabs.element);
 
-		screen.appendChild(
+		tabs
+			.panel("player")
+			.append(this.optFov.row, this.optSens.row, this.optHeldItemBob.row);
+
+		tabs
+			.panel("graphics")
+			.append(
+				this.optBrightness.row,
+				this.optRenderDist.row,
+				this.optVertDist.row,
+				this.optRenderScale.row,
+				this.optMsaa.row,
+			);
+
+		tabs.panel("audio").append(this.optVolume.row, this.optMuted.row);
+
+		tabs.panel("crosshair").appendChild(
 			this.createCrosshairSection(settings.crosshairId, {
 				size: settings.crosshairSize,
 				color: settings.crosshairColor,
@@ -608,7 +618,7 @@ export class MainMenu {
 		this.crosshairId = normalizeCrosshairId(initialId);
 		this.crosshairColor = normalizeCrosshairColor(initial.color);
 
-		const { section, body } = createCrosshairCollapsible();
+		const { section, body } = createCrosshairCollapsible({ header: false });
 
 		this.crosshairPreview = createCrosshairPreview({
 			id: this.crosshairId,

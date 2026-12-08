@@ -485,6 +485,23 @@
 }
 
 /* =========================================================
+   Tabbed Options screen
+   ========================================================= */
+
+#optionsScreen .settings-tabs {
+	width: 100%;
+	max-width: var(--menu-content-width);
+}
+
+#optionsScreen .settings-tabs-body {
+	max-height: min(48vh, 420px);
+}
+
+#optionsScreen .settings-tab-panel {
+	padding: 0 2px;
+}
+
+/* =========================================================
    Server ping state
    ========================================================= */
 

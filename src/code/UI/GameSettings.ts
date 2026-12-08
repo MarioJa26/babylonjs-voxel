@@ -4,7 +4,11 @@ import {
 	normalizeCrosshairId,
 	normalizeCrosshairSize,
 } from "@/code/Player/Hud/Crosshair/CrosshairOptions";
-import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
+import {
+	LOD_OFFSET_KEYS,
+	type LodOffsetKey,
+	SETTING_PARAMS,
+} from "@/code/World/Settings/SETTINGS_PARAMS";
 
 /**
  * Locally persisted game options (localStorage). The main-menu Options screen
@@ -38,6 +42,12 @@ export interface GameSettings {
 	heldItemBobAmplitude: number;
 	/** Overall brightness multiplier, 0.25 (very dark) .. 2.0 (very bright). */
 	brightness: number;
+	/** LOD-band offsets (chunks) keyed by SETTING_PARAMS name. */
+	lodOffsets: Partial<Record<LodOffsetKey, number>>;
+	/** Distant-terrain impostor radius in chunks (applies on next load). */
+	distantRenderDistance: number;
+	/** Far-tile horizon in chunks; 0 disables the far-tile system. */
+	farTileDistance: number;
 }
 
 const STORAGE_KEY = "b102.settings.v1";
@@ -58,11 +68,29 @@ const DEFAULTS: GameSettings = {
 	hitmarkerEnabled: DEFAULT_CROSSHAIR_OPTIONS.hitmarkerEnabled,
 	heldItemBobAmplitude: 1,
 	brightness: SETTING_PARAMS.BRIGHTNESS,
+	lodOffsets: {},
+	distantRenderDistance: SETTING_PARAMS.DISTANT_RENDER_DISTANCE,
+	farTileDistance: SETTING_PARAMS.FAR_TILE_DISTANCE,
 };
 
 function clamp(v: number, min: number, fallback: number, max: number): number {
 	if (!Number.isFinite(v)) return fallback;
 	return Math.min(max, Math.max(min, v));
+}
+
+/** Validate persisted LOD offsets against the known keys and a sane range. */
+function loadLodOffsets(
+	raw: Partial<Record<LodOffsetKey, number>> | undefined,
+): Partial<Record<LodOffsetKey, number>> {
+	const offsets: Partial<Record<LodOffsetKey, number>> = {};
+	if (!raw || typeof raw !== "object") return offsets;
+	for (const key of LOD_OFFSET_KEYS) {
+		const value = raw[key];
+		if (typeof value === "number" && Number.isFinite(value)) {
+			offsets[key] = clamp(value, 0, SETTING_PARAMS[key], 64);
+		}
+	}
+	return offsets;
 }
 
 export function loadGameSettings(): GameSettings {
@@ -137,6 +165,19 @@ export function loadGameSettings(): GameSettings {
 				defaults.brightness,
 				2,
 			),
+			lodOffsets: loadLodOffsets(parsed.lodOffsets),
+			distantRenderDistance: clamp(
+				parsed.distantRenderDistance ?? defaults.distantRenderDistance,
+				32,
+				defaults.distantRenderDistance,
+				256,
+			),
+			farTileDistance: clamp(
+				parsed.farTileDistance ?? defaults.farTileDistance,
+				0,
+				defaults.farTileDistance,
+				512,
+			),
 		};
 	} catch {
 		return defaults;
@@ -159,5 +200,13 @@ export function applyGameSettingsToEngine(
 	SETTING_PARAMS.RENDER_SCALE = settings.renderScale;
 	SETTING_PARAMS.ENABLE_MSAA = settings.msaaEnabled;
 	SETTING_PARAMS.BRIGHTNESS = settings.brightness;
+	SETTING_PARAMS.DISTANT_RENDER_DISTANCE = Math.round(
+		settings.distantRenderDistance,
+	);
+	SETTING_PARAMS.FAR_TILE_DISTANCE = Math.round(settings.farTileDistance);
+	for (const key of LOD_OFFSET_KEYS) {
+		const value = settings.lodOffsets[key];
+		if (value !== undefined) SETTING_PARAMS[key] = value;
+	}
 	return settings;
 }

@@ -15,6 +15,12 @@
 	box-sizing: border-box;
 }
 
+.crosshair-collapsible-plain {
+	max-width: 100%;
+	border: none;
+	background: none;
+}
+
 .crosshair-collapsible-header {
 	width: 100%;
 	display: flex;
@@ -81,6 +87,9 @@
 .crosshair-grid {
 	display: grid;
 	grid-template-columns: repeat(auto-fill, minmax(36px, 1fr));
+	/* Content-sized rows: the grid is height-capped and scrolls, and auto
+	   rows would otherwise be squeezed to fit, making thumbnails overlap. */
+	grid-auto-rows: max-content;
 	gap: 4px;
 	max-height: 240px;
 	overflow-y: auto;

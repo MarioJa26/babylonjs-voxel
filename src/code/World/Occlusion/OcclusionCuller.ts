@@ -48,16 +48,23 @@ export interface OcclusionStats {
 const NEAR_CHUNKS = 1;
 const MAX_BFS_STEPS = 32;
 
-const MAX_RENDER_RADIUS =
-	SETTING_PARAMS.RENDER_DISTANCE +
-	Math.max(
-		SETTING_PARAMS.LOD_1_OFFSET,
-		SETTING_PARAMS.LOD_2_OFFSET,
-		SETTING_PARAMS.LOD_3_OFFSET,
-		SETTING_PARAMS.LOD_4_OFFSET,
-		SETTING_PARAMS.LOD_5_OFFSET,
-	) +
-	2;
+/**
+ * Widest configured LOD band, read live: the settings menu can change the LOD
+ * offsets while a world is running, so this must not be cached at module load.
+ */
+function maxRenderRadius(): number {
+	return (
+		SETTING_PARAMS.RENDER_DISTANCE +
+		Math.max(
+			SETTING_PARAMS.LOD_1_OFFSET,
+			SETTING_PARAMS.LOD_2_OFFSET,
+			SETTING_PARAMS.LOD_3_OFFSET,
+			SETTING_PARAMS.LOD_4_OFFSET,
+			SETTING_PARAMS.LOD_5_OFFSET,
+		) +
+		2
+	);
+}
 
 const SEA_LEVEL = GenerationParams.SEA_LEVEL;
 const FRUSTUM_MARGIN = 32;
@@ -811,7 +818,7 @@ export class OcclusionCuller {
 		_sweep.bfsGateActive = bfsGateActive;
 		_sweep.bfsInProgress = bfsInProgress;
 		_sweep.cameraUnderground = cameraUnderground;
-		_sweep.maxRenderRadius = MAX_RENDER_RADIUS;
+		_sweep.maxRenderRadius = maxRenderRadius();
 		_sweep.camCX = camCX;
 		_sweep.camCY = camCY;
 		_sweep.camCZ = camCZ;
@@ -893,7 +900,7 @@ export class OcclusionCuller {
 		const camCX = this._lastCamCX;
 		const camCY = this._lastCamCY;
 		const camCZ = this._lastCamCZ;
-		const radius = MAX_RENDER_RADIUS;
+		const radius = maxRenderRadius();
 
 		if (
 			!chunkWithinBfsRange(
@@ -1217,7 +1224,7 @@ export class OcclusionCuller {
 		const camCX = this._lastCamCX;
 		const camCY = this._lastCamCY;
 		const camCZ = this._lastCamCZ;
-		const radius = MAX_RENDER_RADIUS;
+		const radius = maxRenderRadius();
 
 		let queueHead = this._bfsQHead;
 		let queueTail = this._bfsQTail;

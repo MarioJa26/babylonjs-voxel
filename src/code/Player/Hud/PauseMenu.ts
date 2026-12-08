@@ -1,3 +1,4 @@
+import { resizeEngine } from "@babylonjs/lite";
 import {
 	getMasterVolume,
 	isMuted,
@@ -15,7 +16,11 @@ import {
 	loadGameSettings,
 	saveGameSettings,
 } from "@/code/UI/GameSettings";
-import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
+import { createSettingsTabs } from "@/code/UI/SettingsTabs";
+import {
+	type LodOffsetKey,
+	SETTING_PARAMS,
+} from "@/code/World/Settings/SETTINGS_PARAMS";
 import {
 	flushChunkBoundEntities,
 	updateChunksAround,
@@ -36,12 +41,6 @@ import {
 	normalizeCrosshairSize,
 } from "./Crosshair/CrosshairOptions";
 
-type NumericSettingKey = {
-	[K in keyof typeof SETTING_PARAMS]: (typeof SETTING_PARAMS)[K] extends number
-		? K
-		: never;
-}[keyof typeof SETTING_PARAMS];
-
 interface SliderOptions {
 	readonly label: string;
 	readonly min: number;
@@ -50,6 +49,11 @@ interface SliderOptions {
 	readonly format: (value: number) => string;
 	readonly onInput: (value: number) => void;
 	readonly step?: number;
+	/**
+	 * Apply onInput when the drag ends instead of on every input event.
+	 * Used by settings that rebuild chunk rings / far-tile ladders.
+	 */
+	readonly commitOnly?: boolean;
 }
 
 interface ToggleOptions {
@@ -59,50 +63,70 @@ interface ToggleOptions {
 }
 
 const LOD_SLIDERS: ReadonlyArray<{
-	readonly key: NumericSettingKey;
+	readonly key: LodOffsetKey;
 	readonly label: string;
 	readonly min: number;
 	readonly max: number;
 }> = [
-	{ key: "LOD_0_OFFSET", label: "LOD 0 Offset", min: 0, max: 10 },
-	{ key: "LOD_1_OFFSET", label: "LOD 1 Offset", min: 0, max: 10 },
-	{ key: "LOD_2_OFFSET", label: "LOD 2 Offset", min: 0, max: 10 },
-	{ key: "LOD_3_OFFSET", label: "LOD 3 Offset", min: 0, max: 10 },
+	{ key: "LOD_0_OFFSET", label: "LOD 0 Offset", min: 0, max: 24 },
+	{ key: "LOD_1_OFFSET", label: "LOD 1 Offset", min: 0, max: 24 },
+	{ key: "LOD_2_OFFSET", label: "LOD 2 Offset", min: 0, max: 24 },
+	{ key: "LOD_3_OFFSET", label: "LOD 3 Offset", min: 0, max: 24 },
+	{ key: "LOD_4_OFFSET", label: "LOD 4 Offset", min: 0, max: 24 },
+	{ key: "LOD_5_OFFSET", label: "LOD 5 Offset", min: 0, max: 24 },
 	{
 		key: "LOD_VERTICAL_0_OFFSET",
 		label: "LOD V0 Offset",
 		min: 0,
-		max: 10,
+		max: 16,
 	},
 	{
 		key: "LOD_VERTICAL_1_OFFSET",
 		label: "LOD V1 Offset",
 		min: 0,
-		max: 10,
+		max: 16,
 	},
 	{
 		key: "LOD_VERTICAL_2_OFFSET",
 		label: "LOD V2 Offset",
 		min: 0,
-		max: 10,
+		max: 16,
 	},
 	{
 		key: "LOD_VERTICAL_3_OFFSET",
 		label: "LOD V3 Offset",
 		min: 0,
-		max: 10,
+		max: 16,
+	},
+	{
+		key: "LOD_VERTICAL_4_OFFSET",
+		label: "LOD V4 Offset",
+		min: 0,
+		max: 16,
+	},
+	{
+		key: "LOD_VERTICAL_5_OFFSET",
+		label: "LOD V5 Offset",
+		min: 0,
+		max: 16,
 	},
 	{
 		key: "LOD_PRECOMPUTE_HORIZONTAL_OFFSET",
 		label: "Precompute H Offset",
 		min: 0,
-		max: 30,
+		max: 24,
 	},
 	{
 		key: "LOD_PRECOMPUTE_VERTICAL_OFFSET",
 		label: "Precompute V Offset",
 		min: 0,
-		max: 15,
+		max: 12,
+	},
+	{
+		key: "CAVE_VERTICAL_RENDER_DISTANCE",
+		label: "Cave Vertical Dist",
+		min: 0,
+		max: 10,
 	},
 ];
 
@@ -332,17 +356,29 @@ export class PauseMenu {
 		saveGameSettings(settings);
 	}
 
+	/** Persist one LOD-band offset so it survives a reload. */
+	private persistLodOffset(key: LodOffsetKey, value: number): void {
+		const settings = loadGameSettings();
+		settings.lodOffsets = { ...settings.lodOffsets, [key]: value };
+		saveGameSettings(settings);
+	}
+
 	private createSettingsPanel(): HTMLDivElement {
 		const container = document.createElement("div");
 		container.id = "settingsContainer";
 		container.style.display = "none";
-		container.style.flexDirection = "column";
-		container.style.alignItems = "center";
-		container.style.gap = "15px";
 
-		container.appendChild(this.createSeparator("World & Time"));
+		const tabs = createSettingsTabs([
+			{ id: "player", label: "Player" },
+			{ id: "graphics", label: "Graphics" },
+			{ id: "audio", label: "Audio" },
+			{ id: "crosshair", label: "Crosshair" },
+			{ id: "world", label: "World" },
+		]);
+		container.appendChild(tabs.element);
 
-		this.createSlider(container, {
+		const worldPanel = tabs.panel("world");
+		this.createSlider(worldPanel, {
 			label: "Time Scale",
 			min: 0,
 			max: 200,
@@ -353,9 +389,8 @@ export class PauseMenu {
 			},
 		});
 
-		container.appendChild(this.createSeparator("Player Settings"));
-
-		this.createSlider(container, {
+		const playerPanel = tabs.panel("player");
+		this.createSlider(playerPanel, {
 			label: "Mouse Sensitivity",
 			min: 1,
 			max: 15,
@@ -368,7 +403,7 @@ export class PauseMenu {
 			},
 		});
 
-		this.createSlider(container, {
+		this.createSlider(playerPanel, {
 			label: "Field of View (FOV)",
 			min: 50,
 			max: 140,
@@ -380,7 +415,7 @@ export class PauseMenu {
 			},
 		});
 
-		this.createSlider(container, {
+		this.createSlider(playerPanel, {
 			label: "Held Item Bob",
 			min: 0,
 			max: 100,
@@ -391,12 +426,10 @@ export class PauseMenu {
 			},
 		});
 
-		container.appendChild(this.createSeparator("Crosshair"));
-		container.appendChild(this.createCrosshairSection());
+		tabs.panel("crosshair").appendChild(this.createCrosshairSection());
 
-		container.appendChild(this.createSeparator("Audio"));
-
-		this.createSlider(container, {
+		const audioPanel = tabs.panel("audio");
+		this.createSlider(audioPanel, {
 			label: "Master Volume",
 			min: 0,
 			max: 100,
@@ -407,7 +440,7 @@ export class PauseMenu {
 			},
 		});
 
-		this.createToggle(container, {
+		this.createToggle(audioPanel, {
 			label: "Mute Audio",
 			initialValue: isMuted(),
 			onInput: (value) => {
@@ -415,9 +448,8 @@ export class PauseMenu {
 			},
 		});
 
-		container.appendChild(this.createSeparator("Graphics"));
-
-		this.createSlider(container, {
+		const graphicsPanel = tabs.panel("graphics");
+		this.createSlider(graphicsPanel, {
 			label: "Brightness",
 			min: 25,
 			max: 200,
@@ -431,7 +463,7 @@ export class PauseMenu {
 			},
 		});
 
-		this.createSlider(container, {
+		this.createSlider(graphicsPanel, {
 			label: "Render Distance",
 			min: 1,
 			max: 32,
@@ -444,13 +476,77 @@ export class PauseMenu {
 			},
 		});
 
+		this.createSlider(graphicsPanel, {
+			label: "Vertical Render Distance",
+			min: 1,
+			max: 20,
+			initialValue: SETTING_PARAMS.VERTICAL_RENDER_DISTANCE,
+			format: (value) => `${value} chunks`,
+			onInput: (value) => {
+				SETTING_PARAMS.VERTICAL_RENDER_DISTANCE = value;
+				this.persistSetting("verticalRenderDistance", value);
+				this.scheduleChunkUpdate();
+			},
+		});
+
+		this.createSlider(graphicsPanel, {
+			label: "Render Scale",
+			min: 50,
+			max: 200,
+			step: 5,
+			initialValue: Math.round(SETTING_PARAMS.RENDER_SCALE * 100),
+			format: (value) => `${value}%`,
+			onInput: (value) => {
+				const scale = value / 100;
+				SETTING_PARAMS.RENDER_SCALE = scale;
+				const engine = Map1.engine;
+				if (engine) {
+					const dpr =
+						typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
+					// maxDevicePixelRatio is mutable at runtime; the surface
+					// (and every surface-sized target) follows the resize.
+					engine.maxDevicePixelRatio = dpr * scale;
+					resizeEngine(engine);
+				}
+				this.persistSetting("renderScale", scale);
+			},
+		});
+
+		this.createSlider(graphicsPanel, {
+			label: "Distant Render Distance (next load)",
+			min: 32,
+			max: 256,
+			step: 16,
+			initialValue: SETTING_PARAMS.DISTANT_RENDER_DISTANCE,
+			format: (value) => `${value} chunks`,
+			onInput: (value) => {
+				SETTING_PARAMS.DISTANT_RENDER_DISTANCE = value;
+				this.persistSetting("distantRenderDistance", value);
+			},
+		});
+
+		this.createSlider(graphicsPanel, {
+			label: "Far Tiles Distance",
+			min: 0,
+			max: 256,
+			step: 16,
+			initialValue: SETTING_PARAMS.FAR_TILE_DISTANCE,
+			format: (value) => (value === 0 ? "off" : `${value} chunks`),
+			commitOnly: true,
+			onInput: (value) => {
+				SETTING_PARAMS.FAR_TILE_DISTANCE = value;
+				this.persistSetting("farTileDistance", value);
+				this.scheduleChunkUpdate();
+			},
+		});
+
 		const lodHeader = document.createElement("button");
 		lodHeader.type = "button";
 		lodHeader.className = "collapsible-header";
 		lodHeader.setAttribute("aria-expanded", "false");
 
 		const lodHeaderText = document.createElement("span");
-		lodHeaderText.textContent = "LOD Settings";
+		lodHeaderText.textContent = "Advanced (LOD)";
 
 		const lodArrow = document.createElement("span");
 		lodArrow.className = "collapsible-arrow";
@@ -469,19 +565,6 @@ export class PauseMenu {
 			lodHeader.setAttribute("aria-expanded", String(open));
 		});
 
-		this.createSlider(lodSection, {
-			label: "Vertical Render Distance",
-			min: 1,
-			max: 20,
-			initialValue: SETTING_PARAMS.VERTICAL_RENDER_DISTANCE,
-			format: (value) => `${value} chunks`,
-			onInput: (value) => {
-				SETTING_PARAMS.VERTICAL_RENDER_DISTANCE = value;
-				this.persistSetting("verticalRenderDistance", value);
-				this.scheduleChunkUpdate();
-			},
-		});
-
 		for (const definition of LOD_SLIDERS) {
 			this.createSlider(lodSection, {
 				label: definition.label,
@@ -489,36 +572,28 @@ export class PauseMenu {
 				max: definition.max,
 				initialValue: SETTING_PARAMS[definition.key],
 				format: String,
+				commitOnly: true,
 				onInput: (value) => {
 					SETTING_PARAMS[definition.key] = value;
+					this.persistLodOffset(definition.key, value);
+					this.scheduleChunkUpdate();
 				},
 			});
 		}
 
-		this.createSlider(lodSection, {
-			label: "Distant Render Dist",
-			min: 32,
-			max: 256,
-			initialValue: SETTING_PARAMS.DISTANT_RENDER_DISTANCE,
-			format: (value) => `${value} chunks`,
-			onInput: (value) => {
-				SETTING_PARAMS.DISTANT_RENDER_DISTANCE = value;
-			},
-		});
+		graphicsPanel.append(lodHeader, lodSection);
 
-		container.append(lodHeader, lodSection);
-
-		const separator = document.createElement("hr");
-		separator.className = "settings-hr";
+		const footer = document.createElement("div");
+		footer.className = "settings-footer";
 
 		const backButton = document.createElement("button");
 		backButton.textContent = "Back";
-		backButton.style.marginTop = "20px";
 		backButton.addEventListener("click", () => {
 			this.showSettings(false);
 		});
+		footer.appendChild(backButton);
 
-		container.append(separator, backButton);
+		container.appendChild(footer);
 
 		return container;
 	}
@@ -539,7 +614,7 @@ export class PauseMenu {
 
 		const crosshair = (): Crosshair => this.player.playerHud.crossHair;
 
-		const { section, body } = createCrosshairCollapsible();
+		const { section, body } = createCrosshairCollapsible({ header: false });
 
 		const preview = createCrosshairPreview({ id, size, color, visible });
 		const refreshPreview = (): void => {
@@ -691,16 +766,36 @@ export class PauseMenu {
 		sliderContainer.append(header, slider);
 		container.appendChild(sliderContainer);
 
-		slider.addEventListener("input", () => {
+		const apply = (): void => {
 			const value = slider.valueAsNumber;
 
 			if (!Number.isFinite(value)) {
 				return;
 			}
 
-			valueDisplay.textContent = options.format(value);
 			options.onInput(value);
+		};
+
+		slider.addEventListener("input", () => {
+			const value = slider.valueAsNumber;
+
+			if (Number.isFinite(value)) {
+				valueDisplay.textContent = options.format(value);
+			}
+
+			/*
+			 * Commit-only sliders wait for the drag to end: every applied
+			 * value rebuilds chunk rings and far-tile ladders, which is far
+			 * too heavy to do once per frame while dragging.
+			 */
+			if (!options.commitOnly) {
+				apply();
+			}
 		});
+
+		if (options.commitOnly) {
+			slider.addEventListener("change", apply);
+		}
 
 		return slider;
 	}
@@ -748,13 +843,6 @@ export class PauseMenu {
 		});
 
 		return toggle;
-	}
-
-	private createSeparator(text: string): HTMLDivElement {
-		const separator = document.createElement("div");
-		separator.className = "settings-separator";
-		separator.textContent = text;
-		return separator;
 	}
 
 	private showSettings(show: boolean): void {

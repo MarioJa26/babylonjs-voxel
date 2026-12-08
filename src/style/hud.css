@@ -1583,17 +1583,18 @@
 }
 
 #settingsContainer {
+	display: flex;
+	flex-direction: column;
+	width: min(620px, 92vw);
+	height: min(72vh, 640px);
 	max-height: 80vh;
-	overflow-y: auto;
-	width: 300px;
+	box-sizing: border-box;
 	padding: 20px;
 
 	background-color: var(--hud-bg-modal);
 	border: 2px solid var(--hud-frame);
 	border-radius: var(--hud-radius-lg);
 	box-shadow: var(--hud-shadow-panel);
-	scrollbar-width: thin;
-	scrollbar-color: var(--hud-frame-bright) transparent;
 }
 
 .collapsible-header {
