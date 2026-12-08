@@ -295,8 +295,8 @@ function buildPackedPositionBlock(): string {
  baseZ + diagonalZ * diagonalOffset
  );
 
- faceU = mix(TILE_INSET, 1.0 - TILE_INSET, cuF);
- faceV = mix(TILE_INSET, 1.0 - TILE_INSET, cvF);
+ faceU = cuF * (1.0 - TILE_EDGE_BIAS);
+ faceV = cvF * (1.0 - TILE_EDGE_BIAS);
  } else {
  // One-hot dot products pick the fractional part of the in-plane axes.
  let fractions = vec3<f32>(fract(posX), fract(baseY), fract(posZ));
@@ -313,8 +313,8 @@ function buildPackedPositionBlock(): string {
 
 ${ATLAS_DECODE_WGSL}
 
- let insetU = (1.0 - 2.0 * f32(atlasU)) * TILE_INSET;
- let insetV = (1.0 - 2.0 * f32(atlasV)) * TILE_INSET;
+ let insetU = -f32(atlasU) * TILE_EDGE_BIAS;
+ let insetV = -f32(atlasV) * TILE_EDGE_BIAS;
 
  faceU = select(
  f32(atlasU) * faceWidth + uvOffsetU,
@@ -767,11 +767,11 @@ ${loadFaceBody}
 ${fogWGSL(o.fog)}
 
 const DIAGONAL : f32 = 0.70710678;
-// Half a texel of the 25px block-atlas tile (see AtlasPacker.TILE_SIZE).
-// Insetting interpolated UVs by this keeps them off exact tile boundaries,
-// where fract() would wrap to the OPPOSITE edge texel and draw a thin line
-// of the wrong edge along quads (grass crosses, fire).
-const TILE_INSET : f32 = 0.005;
+// Nudge the tile-coordinate maximum just inside the tile (see the UV inset
+// in the position block). Small enough to be invisible (0.1% of a tile) but
+// keeps fract() off an exact boundary, where it would wrap to the OPPOSITE
+// edge texel and draw a thin line of the wrong edge (grass crosses, fire).
+const TILE_EDGE_BIAS : f32 = 0.001;
 const INV_POS : f32 = 0.125;
 const HALF_INV_POS : f32 = 0.0625;
 const INV_LIGHT : f32 = 0.0666666667;

@@ -277,20 +277,39 @@ export interface ColumnProfile {
 	// target chunk is fully buried when chunkY < buriedTopY.
 	buriedTopY: number;
 }
-const COLUMN_PROFILE_CACHE_MAX = 16384;
-const columnProfileCache = new Map<number, ColumnProfile>();
+
+/*
+ * Direct-mapped column profile cache.
+ *
+ * Replaces the old Map<number, ColumnProfile> (boxed >2^31 keys, plus a
+ * 4096-entry eviction sweep whenever it overflowed). A fixed power-of-two slot
+ * table is indexed by a hash of (x, z); the stored coordinates are compared to
+ * detect collisions, and a colliding column simply overwrites the slot. A slot
+ * is REPLACED with a fresh object, never mutated, so a caller still holding an
+ * earlier ColumnProfile (scanUndergroundColumn / processInitialColumnRange pass
+ * one down through nested lookups) never sees it change underneath it.
+ *
+ * 65536 slots covers a ±127 column radius collision-free-ish and costs ~0.5 MB
+ * of table plus the lazily allocated profiles.
+ */
+const COLUMN_CACHE_BITS = 16;
+const COLUMN_CACHE_SIZE = 1 << COLUMN_CACHE_BITS;
+const COLUMN_CACHE_MASK = COLUMN_CACHE_SIZE - 1;
+
+const columnCacheSlots: (ColumnProfile | null)[] = new Array(
+	COLUMN_CACHE_SIZE,
+).fill(null);
+const columnCacheX = new Int32Array(COLUMN_CACHE_SIZE);
+const columnCacheZ = new Int32Array(COLUMN_CACHE_SIZE);
 /** World seed the cached profiles were built for (see columnProfile). */
 let columnProfileSeed = -1;
 
-// Collision-free column key for signed 32-bit chunk coordinates: 26 bits per
-// axis (aliases only beyond ±33.5M chunks — far outside any playable range,
-// unlike the old 16-bit XOR-style packing). The stride is 1 << 26, but the
-// combine must stay multiplicative: `<<` coerces through signed 32-bit and
-// the composite key exceeds 2^31 (see packLodRevision note below).
-const COLUMN_KEY_AXIS_STRIDE = 1 << 26;
-
-function packColumnKey(x: number, z: number): number {
-	return (x & 0x3ffffff) * COLUMN_KEY_AXIS_STRIDE + (z & 0x3ffffff);
+function columnSlot(x: number, z: number): number {
+	let h = Math.imul(x, 0x9e3779b1) ^ Math.imul(z, 0x85ebca6b);
+	h ^= h >>> 15;
+	h = Math.imul(h, 0x2c1b3c6d);
+	h ^= h >>> 13;
+	return h & COLUMN_CACHE_MASK;
 }
 
 let frameInCaveCache = false;
@@ -330,14 +349,16 @@ function ensureColumnProfileSeed(): void {
 	const seed = getTerrainSeedAsInt();
 	if (seed !== columnProfileSeed) {
 		columnProfileSeed = seed;
-		columnProfileCache.clear();
+		columnCacheSlots.fill(null);
 	}
 }
 
 function columnProfile(x: number, z: number): ColumnProfile {
-	const key = packColumnKey(x, z);
-	const cached = columnProfileCache.get(key);
-	if (cached !== undefined) return cached;
+	const slot = columnSlot(x, z);
+	const cached = columnCacheSlots[slot];
+	if (cached !== null && columnCacheX[slot] === x && columnCacheZ[slot] === z) {
+		return cached;
+	}
 
 	const seed = getTerrainSeedAsInt();
 
@@ -362,15 +383,10 @@ function columnProfile(x: number, z: number): ColumnProfile {
 		topY: effectiveColumnTopChunkY(surfaceTop),
 		buriedTopY: Math.floor((minH - BURIED_SAFETY_MARGIN) / Chunk.SIZE),
 	};
-	columnProfileCache.set(key, profile);
 
-	if (columnProfileCache.size > COLUMN_PROFILE_CACHE_MAX) {
-		let toEvict = COLUMN_PROFILE_CACHE_MAX >> 2;
-		for (const k of columnProfileCache.keys()) {
-			columnProfileCache.delete(k);
-			if (--toEvict <= 0) break;
-		}
-	}
+	columnCacheSlots[slot] = profile;
+	columnCacheX[slot] = x;
+	columnCacheZ[slot] = z;
 
 	return profile;
 }
@@ -774,6 +790,32 @@ export class ChunkStreamingController {
 	private _cachedCaveLodRuleSet: ChunkLodRuleSet | null = null;
 	private _cachedOutdoorLodRuleSet: ChunkLodRuleSet | null = null;
 
+	/*
+	 * Per-mode build parameters. Each cached rule set tracks the inputs it was
+	 * built from, so toggling cave <-> outdoor reuses the other mode's cached
+	 * instance instead of rebuilding it (the old single shared `_lastCaveState`
+	 * forced a rebuild on every toggle).
+	 */
+	private _caveRenderDistance = -1;
+	private _caveVerticalRadius = -1;
+	private _caveOffsetsGen = -1;
+	private _outdoorRenderDistance = -1;
+	private _outdoorVerticalRadius = -1;
+	private _outdoorOffsetsGen = -1;
+
+	/** The rule set the refresh cache's contents were computed against. */
+	private _activeRuleSet: ChunkLodRuleSet | null = null;
+
+	/**
+	 * Last-seen LOD band offsets (parallel to LOD_OFFSET_KEYS) and a generation
+	 * counter bumped when any changes. Replaces the per-call
+	 * `map().join(",")` signature string.
+	 */
+	private readonly _lodOffsets: number[] = new Array(
+		LOD_OFFSET_KEYS.length,
+	).fill(Number.NaN);
+	private _offsetsGen = 0;
+
 	private _ruleSetGeneration = 0;
 	private _refreshArr: Int8Array | null = null;
 	private _refreshFallback = new Map<number, number>();
@@ -781,16 +823,12 @@ export class ChunkStreamingController {
 	private _rZ = 0;
 	private _rV = 0;
 
-	private _lastCaveState: boolean | null = null;
 	private _lastBandGen = -1;
 	private _lastMaxH = 0;
 	private _desiredWrites = 0;
 	private _scanCave = false;
 	private _scanGen = -1;
 	private _lastBandCave = false;
-	private _lastRenderDistance = 0;
-	private _lastVerticalRadius = 0;
-	private _lastLodOffsetSignature = "";
 
 	public constructor(
 		private readonly adapter: ChunkStreamingControllerAdapter,
@@ -837,8 +875,12 @@ export class ChunkStreamingController {
 	): void {
 		this._desiredWrites++;
 		if (numericId >= this._desiredMax) {
+			// Count only NEW keys; overwrites must not inflate the count (it
+			// gates pruning and feeds the diagnostic).
+			if (!this._desiredFallback.has(numericId)) {
+				this._desiredCount++;
+			}
 			this._desiredFallback.set(numericId, packed);
-			this._desiredCount++;
 			return;
 		}
 		if (numericId >= this._desired.length) {
@@ -919,27 +961,66 @@ export class ChunkStreamingController {
 		return this._ruleSetGeneration;
 	}
 
+	/**
+	 * Marks `ruleSet` as the one the refresh cache serves. Switching to a
+	 * different cached instance (cave <-> outdoor) invalidates the cache, since
+	 * its contents were computed against the other rule set. A freshly built
+	 * rule set has already invalidated it (nextRuleGeneration), so `justBuilt`
+	 * skips the redundant fill.
+	 */
+	private activateRuleSet(
+		ruleSet: ChunkLodRuleSet,
+		justBuilt: boolean,
+	): ChunkLodRuleSet {
+		if (this._activeRuleSet !== ruleSet) {
+			if (!justBuilt) {
+				this.invalidateRefreshCache();
+			}
+			this._activeRuleSet = ruleSet;
+		}
+
+		this.ensureRefreshArray(ruleSet);
+		return ruleSet;
+	}
+
 	private getLodRuleSet(
 		caveState: boolean,
 		renderDistance: number,
 		verticalRadius: number,
 	): ChunkLodRuleSet {
 		// LOD band offsets are plain SETTING_PARAMS values, so a change must
-		// invalidate the cached rule set just like a render-distance change.
-		const lodOffsetSignature = LOD_OFFSET_KEYS.map(
-			(key) => SETTING_PARAMS[key],
-		).join(",");
+		// invalidate the cached rule sets just like a render-distance change.
+		// Compared element-wise against a preallocated array: no per-call
+		// array/string allocation.
+		const keys = LOD_OFFSET_KEYS;
+		const lastOffsets = this._lodOffsets;
 
-		const needsRebuild =
-			this._lastCaveState !== caveState ||
-			this._lastRenderDistance !== renderDistance ||
-			this._lastVerticalRadius !== verticalRadius ||
-			this._lastLodOffsetSignature !== lodOffsetSignature;
+		let offsetsChanged = false;
 
-		this._lastLodOffsetSignature = lodOffsetSignature;
+		for (let i = 0; i < keys.length; i++) {
+			const value = SETTING_PARAMS[keys[i]] as number;
+
+			if (lastOffsets[i] !== value) {
+				lastOffsets[i] = value;
+				offsetsChanged = true;
+			}
+		}
+
+		if (offsetsChanged) {
+			this._offsetsGen++;
+		}
+
+		const offsetsGen = this._offsetsGen;
 
 		if (caveState) {
-			if (this._cachedCaveLodRuleSet === null || needsRebuild) {
+			let rebuilt = false;
+
+			if (
+				this._cachedCaveLodRuleSet === null ||
+				this._caveRenderDistance !== renderDistance ||
+				this._caveVerticalRadius !== verticalRadius ||
+				this._caveOffsetsGen !== offsetsGen
+			) {
 				const lod0HorizontalRadius = renderDistance + 2;
 				const lod0VerticalRadius = verticalRadius + 2;
 
@@ -967,30 +1048,41 @@ export class ChunkStreamingController {
 					this.nextRuleGeneration(),
 					lod0VerticalRadius,
 				);
+
+				this._caveRenderDistance = renderDistance;
+				this._caveVerticalRadius = verticalRadius;
+				this._caveOffsetsGen = offsetsGen;
+				// The refresh cache was just invalidated by nextRuleGeneration;
+				// make the new instance the active one without a second fill.
+				this._activeRuleSet = this._cachedCaveLodRuleSet;
+				rebuilt = true;
 			}
 
-			this._lastCaveState = true;
-			this._lastRenderDistance = renderDistance;
-			this._lastVerticalRadius = verticalRadius;
-
-			this.ensureRefreshArray(this._cachedCaveLodRuleSet);
-			return this._cachedCaveLodRuleSet;
+			return this.activateRuleSet(this._cachedCaveLodRuleSet!, rebuilt);
 		}
 
-		if (this._cachedOutdoorLodRuleSet === null || needsRebuild) {
+		let rebuilt = false;
+
+		if (
+			this._cachedOutdoorLodRuleSet === null ||
+			this._outdoorRenderDistance !== renderDistance ||
+			this._outdoorVerticalRadius !== verticalRadius ||
+			this._outdoorOffsetsGen !== offsetsGen
+		) {
 			this._cachedOutdoorLodRuleSet = ChunkLodRuleSet.fromRenderRadii(
 				renderDistance,
 				verticalRadius,
 				this.nextRuleGeneration(),
 			);
+
+			this._outdoorRenderDistance = renderDistance;
+			this._outdoorVerticalRadius = verticalRadius;
+			this._outdoorOffsetsGen = offsetsGen;
+			this._activeRuleSet = this._cachedOutdoorLodRuleSet;
+			rebuilt = true;
 		}
 
-		this._lastCaveState = false;
-		this._lastRenderDistance = renderDistance;
-		this._lastVerticalRadius = verticalRadius;
-
-		this.ensureRefreshArray(this._cachedOutdoorLodRuleSet);
-		return this._cachedOutdoorLodRuleSet;
+		return this.activateRuleSet(this._cachedOutdoorLodRuleSet!, rebuilt);
 	}
 
 	// Rebuild/invalidate the refresh-decision cache. Direct-indexed Int8Array
@@ -1130,11 +1222,6 @@ export class ChunkStreamingController {
 			this.lastMoveDx = 0;
 			this.lastMoveDz = 0;
 		}
-
-		/*
-		 * Bound long-lived refresh-cache growth while retaining its allocation.
-		 * 512 is a power of two, so use a mask instead of remainder.
-		 */
 
 		const caveState = isInCave();
 
@@ -1329,8 +1416,9 @@ export class ChunkStreamingController {
 
 			loadQueue.length = writeIndex;
 
-			// DEBUG (no-op in prod): requestMap must mirror loadQueue exactly.
-			if (requestMap.size !== loadQueue.length) {
+			// DEBUG: requestMap must mirror loadQueue exactly. Dev builds only,
+			// so a broken invariant cannot spam the console on every move in prod.
+			if (import.meta.env?.DEV && requestMap.size !== loadQueue.length) {
 				// eslint-disable-next-line no-console
 				console.warn(
 					"[ChunkStreamingController] requestMap.size !== loadQueue.length",
@@ -1803,42 +1891,6 @@ export class ChunkStreamingController {
 		}
 	}
 
-	/**
-	 * Re-queue chunks that want to be loaded but have no outstanding request.
-	 *
-	 * STALLFIX. `updateChunksAround` — the only thing that decides what *should*
-	 * exist — runs exclusively when the player's chunk coordinate changes
-	 * (PlayerLoopController.updateChunksAroundPlayer). Within a run it only
-	 * revisits:
-	 *   - entries already in `loadQueue`          (reconcile)
-	 *   - the leading edge of the movement        (processMovementRings)
-	 *   - chunks that are already loaded          (enqueueLoadedChunksForRefresh)
-	 *
-	 * A chunk that reaches `isTerrainScheduled === true` while NOT loaded and
-	 * NOT in `loadQueue` is therefore invisible to all three, forever:
-	 * PrepareLoadBatch removes a request from `loadQueue` and drops it when its
-	 * revision no longer matches the recorded desired state, without clearing
-	 * the flag. Standing still (or moving through the interior, which only ever
-	 * scans the new edge) never revisits that coordinate again, so the chunk
-	 * stays isTerrainScheduled + !isLoaded forever and its world hole only ever
-	 * heals after a teleport that re-runs the full initial shell.
-	 *
-	 * The second rescued shape is the mirror image: loaded, near LOD, but with
-	 * no voxel data (a hydration request that never landed). Those are normally
-	 * re-detected by enqueueLoadedChunksForRefresh — but that only runs inside
-	 * updateChunksAround, so while the player stands still they are never
-	 * re-examined either.
-	 *
-	 * This is a safety net, not the primary path: it is throttled
-	 * (ORPHAN_SWEEP_INTERVAL_MS), capped per pass (ORPHAN_SWEEP_MAX_PER_PASS),
-	 * and bounded by wall-clock, so it can never dominate a frame.
-	 *
-	 * SCOPE: only chunks in `_orphanCandidates` are examined. See that field for
-	 * why, and {@link markPotentialOrphan} for where candidates come from. A
-	 * candidate that turns out to be healthy, or that no longer wants loading,
-	 * is REMOVED as it is inspected — so the set is a work list, not a
-	 * permanent record, and it self-prunes every pass.
-	 */
 	/** Warm columnProfile for columns about to enter the ring (B3). Call from frame loop after streaming. */
 	public prefetchColumnProfiles(
 		pcx: number,
@@ -1885,6 +1937,42 @@ export class ChunkStreamingController {
 		FRAME_WORK_BUDGET.record(FrameWorkKind.Streaming, performance.now() - t0);
 	}
 
+	/**
+	 * Re-queue chunks that want to be loaded but have no outstanding request.
+	 *
+	 * STALLFIX. `updateChunksAround` — the only thing that decides what *should*
+	 * exist — runs exclusively when the player's chunk coordinate changes
+	 * (PlayerLoopController.updateChunksAroundPlayer). Within a run it only
+	 * revisits:
+	 *   - entries already in `loadQueue`          (reconcile)
+	 *   - the leading edge of the movement        (processMovementRings)
+	 *   - chunks that are already loaded          (enqueueLoadedChunksForRefresh)
+	 *
+	 * A chunk that reaches `isTerrainScheduled === true` while NOT loaded and
+	 * NOT in `loadQueue` is therefore invisible to all three, forever:
+	 * PrepareLoadBatch removes a request from `loadQueue` and drops it when its
+	 * revision no longer matches the recorded desired state, without clearing
+	 * the flag. Standing still (or moving through the interior, which only ever
+	 * scans the new edge) never revisits that coordinate again, so the chunk
+	 * stays isTerrainScheduled + !isLoaded forever and its world hole only ever
+	 * heals after a teleport that re-runs the full initial shell.
+	 *
+	 * The second rescued shape is the mirror image: loaded, near LOD, but with
+	 * no voxel data (a hydration request that never landed). Those are normally
+	 * re-detected by enqueueLoadedChunksForRefresh — but that only runs inside
+	 * updateChunksAround, so while the player stands still they are never
+	 * re-examined either.
+	 *
+	 * This is a safety net, not the primary path: it is throttled
+	 * (ORPHAN_SWEEP_INTERVAL_MS), capped per pass (ORPHAN_SWEEP_MAX_PER_PASS),
+	 * and bounded by wall-clock, so it can never dominate a frame.
+	 *
+	 * SCOPE: only chunks in `_orphanCandidates` are examined. See that field for
+	 * why, and {@link markPotentialOrphan} for where candidates come from. A
+	 * candidate that turns out to be healthy, or that no longer wants loading,
+	 * is REMOVED as it is inspected — so the set is a work list, not a
+	 * permanent record, and it self-prunes every pass.
+	 */
 	public sweepOrphanedChunks(): number {
 		ensureColumnProfileSeed();
 		const nowMs = performance.now();
@@ -2019,22 +2107,32 @@ export class ChunkStreamingController {
 	}
 
 	private dequeueLoadedRefreshChunk(): Chunk | undefined {
+		const queue = this.loadedRefreshQueue;
 		const head = this.loadedRefreshQueueHead;
 
-		if (head >= this.loadedRefreshQueue.length) {
+		if (head >= queue.length) {
 			return undefined;
 		}
 
-		const chunk = this.loadedRefreshQueue[head];
-		this.loadedRefreshQueueHead = head + 1;
+		const chunk = queue[head];
 
-		if (
-			this.loadedRefreshQueueHead > 1024 &&
-			this.loadedRefreshQueueHead * 2 >= this.loadedRefreshQueue.length
-		) {
-			this.loadedRefreshQueue.copyWithin(0, this.loadedRefreshQueueHead);
-			this.loadedRefreshQueue.length -= this.loadedRefreshQueueHead;
+		// Release the consumed slot so a drained (or partially drained) queue
+		// does not keep pinning disposed chunks and their voxel arrays.
+		queue[head] = undefined as unknown as Chunk;
+
+		const nextHead = head + 1;
+
+		if (nextHead >= queue.length) {
+			// Fully drained: reset instead of waiting for the compaction
+			// threshold, which a short queue never reaches.
+			queue.length = 0;
 			this.loadedRefreshQueueHead = 0;
+		} else if (nextHead > 1024 && nextHead * 2 >= queue.length) {
+			queue.copyWithin(0, nextHead);
+			queue.length -= nextHead;
+			this.loadedRefreshQueueHead = 0;
+		} else {
+			this.loadedRefreshQueueHead = nextHead;
 		}
 
 		return chunk;
@@ -2294,6 +2392,55 @@ export class ChunkStreamingController {
 				);
 	}
 
+	/**
+	 * Scans the two (or one) trailing slabs of the underground band for a
+	 * horizontal move. A method rather than a closure inside
+	 * ensureUndergroundBandDelta so no function object is allocated per move.
+	 */
+	private scanUndergroundSlabs(
+		h: number,
+		dx: number,
+		dz: number,
+		cx: number,
+		cy: number,
+		cz: number,
+		startY: number,
+		endY: number,
+		caveState: boolean,
+		rules: ChunkLodRuleSet,
+	): void {
+		const skipX = dx !== 0 ? cx + (dx > 0 ? h : -h) : 0;
+		const skipZ = dz !== 0 ? cz + (dz > 0 ? h : -h) : 0;
+		if (dx !== 0)
+			for (let z = cz - h; z <= cz + h; z++)
+				this.scanUndergroundColumn(
+					skipX,
+					z,
+					cx,
+					cy,
+					cz,
+					startY,
+					endY,
+					caveState,
+					rules,
+				);
+		if (dz !== 0)
+			for (let x = cx - h; x <= cx + h; x++) {
+				if (dx !== 0 && x === skipX) continue;
+				this.scanUndergroundColumn(
+					x,
+					skipZ,
+					cx,
+					cy,
+					cz,
+					startY,
+					endY,
+					caveState,
+					rules,
+				);
+			}
+	}
+
 	private ensureUndergroundBandDelta(
 		dx: number,
 		dy: number,
@@ -2311,42 +2458,33 @@ export class ChunkStreamingController {
 		if (startY > endY) return;
 		const caveState = frameCacheActive ? frameInCaveCache : isInCave();
 
-		const slabs = (h: number): void => {
-			const skipX = dx !== 0 ? cx + (dx > 0 ? h : -h) : 0;
-			const skipZ = dz !== 0 ? cz + (dz > 0 ? h : -h) : 0;
-			if (dx !== 0)
-				for (let z = cz - h; z <= cz + h; z++)
-					this.scanUndergroundColumn(
-						skipX,
-						z,
-						cx,
-						cy,
-						cz,
-						startY,
-						endY,
-						caveState,
-						rules,
-					);
-			if (dz !== 0)
-				for (let x = cx - h; x <= cx + h; x++) {
-					if (dx !== 0 && x === skipX) continue;
-					this.scanUndergroundColumn(
-						x,
-						skipZ,
-						cx,
-						cy,
-						cz,
-						startY,
-						endY,
-						caveState,
-						rules,
-					);
-				}
-		};
-
-		slabs(r);
+		this.scanUndergroundSlabs(
+			r,
+			dx,
+			dz,
+			cx,
+			cy,
+			cz,
+			startY,
+			endY,
+			caveState,
+			rules,
+		);
 		const e = UNDERGROUND_CULL_EXEMPT_RADIUS;
-		if (!caveState && e < r && (dx !== 0 || dz !== 0)) slabs(e);
+		if (!caveState && e < r && (dx !== 0 || dz !== 0)) {
+			this.scanUndergroundSlabs(
+				e,
+				dx,
+				dz,
+				cx,
+				cy,
+				cz,
+				startY,
+				endY,
+				caveState,
+				rules,
+			);
+		}
 
 		if (dy !== 0) {
 			const y = dy > 0 ? endY : startY;
@@ -2680,6 +2818,11 @@ export class ChunkStreamingController {
 			UNDERGROUND_SKIP_LOD - 1,
 		);
 		const undergroundVerticalRadius = undergroundVerticalRange(lodRuleSet);
+		const surfaceVerticalRadius = lodRuleSet.verticalRadiusFor(0);
+		const oceanFloorVerticalRadius =
+			undergroundVerticalRadius > surfaceVerticalRadius
+				? undergroundVerticalRadius
+				: surfaceVerticalRadius;
 		const caveState = isInCave();
 
 		for (let i = 0, length = scratch.length; i < length; i++) {
@@ -2705,14 +2848,21 @@ export class ChunkStreamingController {
 				// vertical range. Over long vertical travel, those chunks could
 				// therefore remain resident indefinitely.
 				const outsideHorizontalBand = hDist > undergroundHorizontalRadius;
-				const verticalRadius = isOceanFloorBandChunk(
-					chunk.chunkX,
-					chunk.chunkY,
-					chunk.chunkZ,
-				)
-					? Math.max(undergroundVerticalRadius, lodRuleSet.verticalRadiusFor(0))
-					: undergroundVerticalRadius;
-				const outsideVerticalBand = absY > verticalRadius;
+
+				// Short-circuit: only chunks that are inside the horizontal band
+				// and beyond the plain underground vertical range need the
+				// (potentially costly) ocean-floor check to decide whether the
+				// wider surface window applies.
+				let outsideVerticalBand = absY > undergroundVerticalRadius;
+
+				if (
+					!outsideHorizontalBand &&
+					outsideVerticalBand &&
+					absY <= oceanFloorVerticalRadius &&
+					isOceanFloorBandChunk(chunk.chunkX, chunk.chunkY, chunk.chunkZ)
+				) {
+					outsideVerticalBand = false;
+				}
 
 				// Inline the burial predicate so isInCave() is not called for
 				// every chunk in this hot loop.

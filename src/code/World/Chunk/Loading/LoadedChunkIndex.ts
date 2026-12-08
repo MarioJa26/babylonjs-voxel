@@ -11,11 +11,30 @@ const HASH_X = 73_856_093;
 const HASH_Y = 19_349_663;
 const HASH_Z = 83_492_791;
 
+/**
+ * Upper bound on recycled empty cells. Without a cap the pool keeps one cell
+ * (plus its chunks array) for every cell that ever existed at peak.
+ */
+const MAX_FREE_CELLS = 4096;
+
+/**
+ * When a query box spans more than this many times the number of live cells,
+ * iterating the live cells and range-filtering them is cheaper than probing
+ * every coordinate in the box (most of which are empty, especially vertically).
+ */
+const SPARSE_SCAN_FACTOR = 2;
+
 export type LoadedChunkCell = {
 	hash: number;
 	cx: number;
 	cy: number;
 	cz: number;
+
+	/**
+	 * Next cell sharing the same integer hash, or null. Collisions are chained
+	 * through the cells themselves, so no per-hash bucket array is allocated.
+	 */
+	next: LoadedChunkCell | null;
 
 	/**
 	 * Dense chunk storage.
@@ -40,15 +59,18 @@ function hashCellKey(cx: number, cy: number, cz: number): number {
 
 export class LoadedChunkIndex {
 	/**
-	 * Integer hash to one or more exact cells.
+	 * Integer hash to the head of a chain of exact cells.
 	 *
-	 * Arrays are needed only for genuine integer-hash collisions. Cell
-	 * coordinates are always checked before a bucket entry is used.
+	 * Chains are longer than one only for genuine integer-hash collisions. Cell
+	 * coordinates are always checked before a cell is used.
 	 */
-	private readonly cells = new Map<number, LoadedChunkCell[]>();
+	private readonly cells = new Map<number, LoadedChunkCell>();
+
+	/** Number of live cells (Map.size counts hashes, not cells). */
+	private cellCount = 0;
 
 	/**
-	 * Recycled empty cells.
+	 * Recycled empty cells (bounded by MAX_FREE_CELLS).
 	 *
 	 * Each pooled object retains its chunks array and therefore avoids repeated
 	 * cell-object and array allocation during unload/reload bursts.
@@ -68,8 +90,9 @@ export class LoadedChunkIndex {
 			pooled.cx = cx;
 			pooled.cy = cy;
 			pooled.cz = cz;
+			pooled.next = null;
 
-			// Cleared before recycling.
+			// chunks cleared before recycling.
 			return pooled;
 		}
 
@@ -78,8 +101,28 @@ export class LoadedChunkIndex {
 			cx,
 			cy,
 			cz,
+			next: null,
 			chunks: [],
 		};
+	}
+
+	private findCell(
+		hash: number,
+		cx: number,
+		cy: number,
+		cz: number,
+	): LoadedChunkCell | undefined {
+		let cell = this.cells.get(hash);
+
+		while (cell !== undefined && cell !== null) {
+			if (cell.cx === cx && cell.cy === cy && cell.cz === cz) {
+				return cell;
+			}
+
+			cell = cell.next as LoadedChunkCell | undefined;
+		}
+
+		return undefined;
 	}
 
 	/**
@@ -129,29 +172,15 @@ export class LoadedChunkIndex {
 		}
 
 		const hash = hashCellKey(cx, cy, cz);
-		let bucket = this.cells.get(hash);
-		let cell: LoadedChunkCell | undefined;
+		let cell = this.findCell(hash, cx, cy, cz);
 
-		if (bucket === undefined) {
+		if (cell === undefined) {
 			cell = this.allocateCell(hash, cx, cy, cz);
 
-			bucket = [cell];
-			this.cells.set(hash, bucket);
-		} else {
-			for (let i = 0; i < bucket.length; i++) {
-				const candidate = bucket[i];
-
-				if (candidate.cx === cx && candidate.cy === cy && candidate.cz === cz) {
-					cell = candidate;
-					break;
-				}
-			}
-
-			if (cell === undefined) {
-				cell = this.allocateCell(hash, cx, cy, cz);
-
-				bucket.push(cell);
-			}
+			// Prepend to the (usually empty) chain for this hash.
+			cell.next = this.cells.get(hash) ?? null;
+			this.cells.set(hash, cell);
+			this.cellCount++;
 		}
 
 		const slot = cell.chunks.length;
@@ -179,7 +208,8 @@ export class LoadedChunkIndex {
 	 * bounding box.
 	 *
 	 * As in the original implementation, this performs cell-level filtering.
-	 * Consumers may apply exact distance checks afterward.
+	 * Consumers may apply exact distance checks afterward. Prefer queryCollect
+	 * on hot paths: generators allocate an iterator per call.
 	 */
 	*query(
 		centerX: number,
@@ -195,8 +225,6 @@ export class LoadedChunkIndex {
 		const minCZ = chunkCoordToCell(centerZ - horizontalRadius);
 		const maxCZ = chunkCoordToCell(centerZ + horizontalRadius);
 
-		const cells = this.cells;
-
 		for (let cx = minCX; cx <= maxCX; cx++) {
 			const hx = Math.imul(cx, HASH_X);
 
@@ -204,32 +232,16 @@ export class LoadedChunkIndex {
 				const hxy = hx ^ Math.imul(cy, HASH_Y);
 
 				for (let cz = minCZ; cz <= maxCZ; cz++) {
-					const hash = hxy ^ Math.imul(cz, HASH_Z);
+					const cell = this.findCell(hxy ^ Math.imul(cz, HASH_Z), cx, cy, cz);
 
-					const bucket = cells.get(hash);
-
-					if (bucket === undefined) {
+					if (cell === undefined) {
 						continue;
 					}
 
-					for (
-						let bucketIndex = 0;
-						bucketIndex < bucket.length;
-						bucketIndex++
-					) {
-						const cell = bucket[bucketIndex];
+					const chunks = cell.chunks;
 
-						if (cell.cx !== cx || cell.cy !== cy || cell.cz !== cz) {
-							continue;
-						}
-
-						const chunks = cell.chunks;
-
-						for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-							yield chunks[chunkIndex];
-						}
-
-						break;
+					for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+						yield chunks[chunkIndex];
 					}
 				}
 			}
@@ -250,65 +262,26 @@ export class LoadedChunkIndex {
 		verticalRadius: number,
 		out: Chunk[],
 	): void {
-		const minCX = chunkCoordToCell(centerX - horizontalRadius);
-		const maxCX = chunkCoordToCell(centerX + horizontalRadius);
-		const minCY = chunkCoordToCell(centerY - verticalRadius);
-		const maxCY = chunkCoordToCell(centerY + verticalRadius);
-		const minCZ = chunkCoordToCell(centerZ - horizontalRadius);
-		const maxCZ = chunkCoordToCell(centerZ + horizontalRadius);
-
-		const cells = this.cells;
-		let outIndex = out.length;
-
-		for (let cx = minCX; cx <= maxCX; cx++) {
-			const hx = Math.imul(cx, HASH_X);
-
-			for (let cy = minCY; cy <= maxCY; cy++) {
-				const hxy = hx ^ Math.imul(cy, HASH_Y);
-
-				for (let cz = minCZ; cz <= maxCZ; cz++) {
-					const hash = hxy ^ Math.imul(cz, HASH_Z);
-
-					const bucket = cells.get(hash);
-
-					if (bucket === undefined) {
-						continue;
-					}
-
-					for (
-						let bucketIndex = 0;
-						bucketIndex < bucket.length;
-						bucketIndex++
-					) {
-						const cell = bucket[bucketIndex];
-
-						if (cell.cx !== cx || cell.cy !== cy || cell.cz !== cz) {
-							continue;
-						}
-
-						const chunks = cell.chunks;
-
-						/*
-						 * Indexed assignment avoids a function call to push()
-						 * for every collected chunk and updates array length
-						 * naturally.
-						 */
-						for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-							out[outIndex++] = chunks[chunkIndex];
-						}
-
-						break;
-					}
-				}
-			}
-		}
+		this.queryCollectBox(
+			centerX - horizontalRadius,
+			centerX + horizontalRadius,
+			centerY - verticalRadius,
+			centerY + verticalRadius,
+			centerZ - horizontalRadius,
+			centerZ + horizontalRadius,
+			out,
+		);
 	}
 
 	/**
 	 * Append chunks in cells intersecting an explicit chunk-space bounding box
-	 * to `out`. Same cell-level filtering as queryCollect; destination not
-	 * cleared. Lets callers fetch slabs directly (trailing-edge scans) without
-	 * pulling the whole radius.
+	 * to `out`. Cell-level filtering; destination not cleared. Lets callers
+	 * fetch slabs directly (trailing-edge scans) without pulling the whole
+	 * radius.
+	 *
+	 * Output ORDER is spatial (x-major) when the box is probed cell by cell,
+	 * and map-insertion order when the box is large relative to the number of
+	 * live cells (sparse path). Callers must not depend on ordering.
 	 */
 	queryCollectBox(
 		minX: number,
@@ -326,8 +299,52 @@ export class LoadedChunkIndex {
 		const minCZ = chunkCoordToCell(minZ);
 		const maxCZ = chunkCoordToCell(maxZ);
 
-		const cells = this.cells;
+		if (minCX > maxCX || minCY > maxCY || minCZ > maxCZ) {
+			return;
+		}
+
+		const cellCount = this.cellCount;
+
+		if (cellCount === 0) {
+			return;
+		}
+
 		let outIndex = out.length;
+
+		const boxCells =
+			(maxCX - minCX + 1) * (maxCY - minCY + 1) * (maxCZ - minCZ + 1);
+
+		if (boxCells > cellCount * SPARSE_SCAN_FACTOR) {
+			/*
+			 * Sparse path: most of the box is empty (typically the vertical
+			 * extent), so walk the live cells and range-test each instead of
+			 * probing every coordinate.
+			 */
+			for (const head of this.cells.values()) {
+				let cell: LoadedChunkCell | null = head;
+
+				while (cell !== null) {
+					if (
+						cell.cx >= minCX &&
+						cell.cx <= maxCX &&
+						cell.cy >= minCY &&
+						cell.cy <= maxCY &&
+						cell.cz >= minCZ &&
+						cell.cz <= maxCZ
+					) {
+						const chunks = cell.chunks;
+
+						for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+							out[outIndex++] = chunks[chunkIndex];
+						}
+					}
+
+					cell = cell.next;
+				}
+			}
+
+			return;
+		}
 
 		for (let cx = minCX; cx <= maxCX; cx++) {
 			const hx = Math.imul(cx, HASH_X);
@@ -336,23 +353,19 @@ export class LoadedChunkIndex {
 				const hxy = hx ^ Math.imul(cy, HASH_Y);
 
 				for (let cz = minCZ; cz <= maxCZ; cz++) {
-					const hash = hxy ^ Math.imul(cz, HASH_Z);
-					const bucket = cells.get(hash);
-					if (bucket === undefined) continue;
+					const cell = this.findCell(hxy ^ Math.imul(cz, HASH_Z), cx, cy, cz);
 
-					for (
-						let bucketIndex = 0;
-						bucketIndex < bucket.length;
-						bucketIndex++
-					) {
-						const cell = bucket[bucketIndex];
-						if (cell.cx !== cx || cell.cy !== cy || cell.cz !== cz) continue;
+					if (cell === undefined) {
+						continue;
+					}
 
-						const chunks = cell.chunks;
-						for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-							out[outIndex++] = chunks[chunkIndex];
-						}
-						break;
+					const chunks = cell.chunks;
+
+					/*
+					 * Indexed assignment avoids a push() call per collected chunk.
+					 */
+					for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+						out[outIndex++] = chunks[chunkIndex];
 					}
 				}
 			}
@@ -363,13 +376,17 @@ export class LoadedChunkIndex {
 	 * Iterate every indexed chunk.
 	 */
 	*all(): IterableIterator<Chunk> {
-		for (const bucket of this.cells.values()) {
-			for (let bucketIndex = 0; bucketIndex < bucket.length; bucketIndex++) {
-				const chunks = bucket[bucketIndex].chunks;
+		for (const head of this.cells.values()) {
+			let cell: LoadedChunkCell | null = head;
+
+			while (cell !== null) {
+				const chunks = cell.chunks;
 
 				for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
 					yield chunks[chunkIndex];
 				}
+
+				cell = cell.next;
 			}
 		}
 	}
@@ -415,42 +432,43 @@ export class LoadedChunkIndex {
 	}
 
 	/**
-	 * Remove an empty exact cell from its hash bucket and recycle it.
+	 * Unlink an empty exact cell from its hash chain and recycle it.
 	 */
 	private removeEmptyCell(cell: LoadedChunkCell): void {
 		const cells = this.cells;
-		const bucket = cells.get(cell.hash);
+		const head = cells.get(cell.hash);
 
-		if (bucket === undefined) {
+		if (head === undefined) {
 			return;
 		}
 
-		if (bucket.length === 1) {
-			/*
-			 * Verify identity defensively before deleting the complete bucket.
-			 */
-			if (bucket[0] !== cell) {
-				return;
+		if (head === cell) {
+			if (cell.next === null) {
+				cells.delete(cell.hash);
+			} else {
+				cells.set(cell.hash, cell.next);
 			}
-
-			cells.delete(cell.hash);
 		} else {
-			const index = bucket.indexOf(cell);
+			let previous: LoadedChunkCell = head;
 
-			if (index === -1) {
+			while (previous.next !== null && previous.next !== cell) {
+				previous = previous.next;
+			}
+
+			if (previous.next !== cell) {
+				// Not in its chain: nothing to unlink, and it must not be pooled.
 				return;
 			}
 
-			const lastIndex = bucket.length - 1;
-
-			if (index !== lastIndex) {
-				bucket[index] = bucket[lastIndex];
-			}
-
-			bucket.pop();
+			previous.next = cell.next;
 		}
 
+		cell.next = null;
+		this.cellCount--;
+
 		// The dense list is already empty and ready for reuse.
-		this.freeCells.push(cell);
+		if (this.freeCells.length < MAX_FREE_CELLS) {
+			this.freeCells.push(cell);
+		}
 	}
 }

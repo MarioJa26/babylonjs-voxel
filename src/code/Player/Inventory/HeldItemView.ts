@@ -336,11 +336,20 @@ struct VSOut {
   @location(1) vNormal : vec3<f32>,
 };
 
+// A hair inside the texture edge: enough to keep nearest sampling on the
+// last real texel instead of wrapping to the first one.
+const EDGE_INSET : f32 = 0.001;
+
 @fragment
 fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
-  let atlasUV =
-    in.vUV * shaderUniforms.uScale +
-    shaderUniforms.uOffset;
+  // Icon UVs span the whole texture (uScale = 1, uOffset = 0). Keep the top
+  // of the range just inside it: at the exact edge the sampler wraps to the
+  // opposite edge, which draws a thin line of the wrong border along the quad.
+  let atlasUV = clamp(
+    in.vUV * shaderUniforms.uScale + shaderUniforms.uOffset,
+    vec2<f32>(0.0),
+    vec2<f32>(1.0 - EDGE_INSET)
+  );
 
   let tex = textureSample(
     diffuseTexture,
@@ -514,9 +523,14 @@ struct VSOut {
   @location(3) @interpolate(flat) vLightDirTS : vec3<f32>,
 };
 
+// Nudge the top of the UV range just inside the tile: at the exact edge the
+// sampler wraps to the opposite edge, drawing a thin line of the wrong
+// border. 0.1% is invisible but enough to stay off the boundary.
+const EDGE_BIAS : f32 = 0.001;
+
 @fragment
 fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
-  let singleTileUV = fract(in.vUV);
+  let singleTileUV = in.vUV * (1.0 - EDGE_BIAS);
 
   let dx = dpdx(in.vUV);
   let dy = dpdy(in.vUV);

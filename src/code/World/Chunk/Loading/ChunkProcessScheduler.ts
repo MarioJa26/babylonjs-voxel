@@ -347,6 +347,28 @@ export class ChunkProcessScheduler {
 		this.clearLoadState(state);
 	}
 
+	/**
+	 * Drop every Chunk / request / blob reference the finished batch still holds,
+	 * WITHOUT touching the per-batch result counters (adapter diagnostics may read
+	 * them after finalize).
+	 *
+	 * The reusable state object lives for the scheduler's lifetime, and its
+	 * arrays and maps used to keep the last batch alive until the next batch
+	 * started. While the player stands still that is indefinitely: disposed
+	 * chunks (and their voxel arrays), raw storage blobs in the load/hydrate
+	 * maps, and recycled-looking request objects all stayed pinned. This also
+	 * recycles the batch's requests right when the scheduler is done with them,
+	 * instead of whenever the next batch happens to begin.
+	 */
+	private releaseBatchReferences(state: InFlightProcessState): void {
+		state.unloadBatch.length = 0;
+		state.unloadBatchIndex = 0;
+		state.savedChunkIds.clear();
+		state.savedChunkRevisions.clear();
+
+		this.clearLoadState(state);
+	}
+
 	private clearLoadState(state: InFlightProcessState): void {
 		this.recycleLoadBatch(state);
 
@@ -519,6 +541,10 @@ export class ChunkProcessScheduler {
 								this.beginSlice(state);
 							}
 						}
+
+						// The scratch array only needs to live for the save call;
+						// release the chunk references it holds.
+						this._saveScratch.length = 0;
 
 						state.stage = ProcessStage.DisposeUnloadBatch;
 						break;
@@ -814,6 +840,10 @@ export class ChunkProcessScheduler {
 							state.stage = ProcessStage.ApplyLoadedChunks;
 						}
 
+						// The id scratch arrays are only needed to issue the read.
+						this._nearIdScratch.length = 0;
+						this._farIdScratch.length = 0;
+
 						break;
 					}
 
@@ -1002,6 +1032,12 @@ export class ChunkProcessScheduler {
 							this.adapter.getLoadQueue().length > 0 ||
 							this.adapter.getUnloadQueueSet().size > 0;
 
+						// The batch is finished: release the chunk / request / blob
+						// references the reusable state would otherwise keep pinned
+						// until the next batch (indefinitely while idle). Runs after
+						// finalizeProcessState, which is the last reader.
+						this.releaseBatchReferences(state);
+
 						return;
 					}
 				}
@@ -1037,6 +1073,18 @@ export class ChunkProcessScheduler {
 			}
 
 			this.inFlightProcessState = null;
+
+			// loadBatch is already empty on both recovery paths, so this recycles
+			// nothing; it only drops the remaining chunk and blob references.
+			try {
+				this.releaseBatchReferences(state);
+			} catch (releaseError) {
+				console.error(
+					"ChunkProcessScheduler failed to release batch state:",
+					releaseError,
+				);
+			}
+
 			this.adapter.onProcessError?.(error);
 		} finally {
 			// Covers every exit path, including the `return` in Finalize.
@@ -1064,19 +1112,6 @@ export class ChunkProcessScheduler {
 	}
 
 	/**
-	 * Move one request back to the load queue if it is still valid.
-	 *
-	 * This is used when the desired near/far routing changes while an asynchronous
-	 * storage read is in flight. Returning false from isStillDesired without
-	 * re-queuing would otherwise strand the chunk.
-	 *
-	 * Routed through the owner (Loading → Scheduled): the host restores the
-	 * retained request — the same object, with the adopted LOD already applied
-	 * in place — instead of pushing here. The owner no-ops when the chunk is
-	 * no longer Loading (culled mid-flight, unload won the race); the request
-	 * is then dropped and the sweep/cull owns the outcome.
-	 */
-	/**
 	 * Notify the adapter about one request without allocating a temporary
 	 * single-element array.
 	 */
@@ -1103,9 +1138,16 @@ export class ChunkProcessScheduler {
 	/**
 	 * Move one in-flight request back to the load queue if it is still valid.
 	 *
+	 * This is used when the desired near/far routing changes while an asynchronous
+	 * storage read is in flight. Returning false from isStillDesired without
+	 * re-queuing would otherwise strand the chunk.
+	 *
 	 * ChunkLifecycle owns the Loading -> Scheduled transition. Its host restores
-	 * the retained request object to the queue, so this method must not push the
-	 * request directly.
+	 * the retained request object (the same object, with the adopted LOD already
+	 * applied in place) to the queue, so this method must not push the request
+	 * directly. The owner no-ops when the chunk is no longer Loading (culled
+	 * mid-flight, unload won the race); the request is then dropped and the
+	 * sweep/cull owns the outcome.
 	 */
 	private requeueLoadRequest(
 		state: InFlightProcessState,
