@@ -691,6 +691,19 @@ export class VoxelRoom extends Room {
 		{ version: number; origLen: number; payload: Uint8Array }
 	>();
 
+	/**
+	 * In-flight deflates by chunk key. `deflate` is async, so two clients
+	 * requesting the same chunk in the same window can both miss `wireCache`
+	 * before either fills it; this coalesces them onto one serialize+deflate.
+	 */
+	private readonly wireInflight = new Map<
+		number,
+		{
+			version: number;
+			promise: Promise<{ origLen: number; payload: Uint8Array }>;
+		}
+	>();
+
 	private getWireEntry(
 		key: number,
 		version: number,
@@ -2739,16 +2752,46 @@ export class VoxelRoom extends Room {
 			sizes[i] = 24 + cached.payload.byteLength;
 			return;
 		}
-		const blob = this.serializeStored(c);
-		const deflated = await deflate(blob);
-		this.setWireEntry(key, {
-			version: c.version,
-			origLen: blob.byteLength,
-			payload: deflated,
-		});
-		payloads[i] = deflated;
-		origLens[i] = blob.byteLength;
-		sizes[i] = 24 + deflated.byteLength;
+
+		// Coalesce with an in-flight deflate for the same chunk version.
+		let inflight = this.wireInflight.get(key);
+		if (inflight !== undefined && inflight.version !== c.version) {
+			inflight = undefined;
+		}
+
+		if (inflight === undefined) {
+			const version = c.version;
+			const promise = (async () => {
+				const blob = this.serializeStored(c);
+				const deflated = await deflate(blob);
+				const entry = {
+					version,
+					origLen: blob.byteLength,
+					payload: deflated,
+				};
+				this.setWireEntry(key, entry);
+				return entry;
+			})();
+
+			const created = { version, promise };
+			this.wireInflight.set(key, created);
+
+			// Settle cleanup: handle both outcomes so the derived promise
+			// never becomes an unhandled rejection.
+			const settle = (): void => {
+				if (this.wireInflight.get(key) === created) {
+					this.wireInflight.delete(key);
+				}
+			};
+			promise.then(settle, settle);
+
+			inflight = created;
+		}
+
+		const entry = await inflight.promise;
+		payloads[i] = entry.payload;
+		origLens[i] = entry.origLen;
+		sizes[i] = 24 + entry.payload.byteLength;
 	}
 
 	private encodeChunkBatch(
