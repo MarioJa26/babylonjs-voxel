@@ -109,7 +109,12 @@ function resolveCoords(
 	scratch.localY = worldToBlockCoord(worldY);
 	scratch.localZ = worldToBlockCoord(worldZ);
 
-	for (let i = 0; i < _RESOLVE_SLOTS; i++) {
+	// Start at the most recently written slot, newest first: AABB sweeps
+	// touch the same chunk many times in a row, so the newest entry is almost
+	// always the one asked for and the common case becomes one comparison.
+	let i = _rcursor === 0 ? _RESOLVE_SLOTS - 1 : _rcursor - 1;
+
+	for (let n = 0; n < _RESOLVE_SLOTS; n++) {
 		if (_rcx[i] === chunkX && _rcy[i] === chunkY && _rcz[i] === chunkZ) {
 			const c = _rchunk[i];
 			if (c?.isLoaded) {
@@ -127,6 +132,8 @@ function resolveCoords(
 			}
 			// Stale/disposed entry — fall through and refresh this slot.
 		}
+
+		i = i === 0 ? _RESOLVE_SLOTS - 1 : i - 1;
 	}
 
 	const chunk = getChunkFast(chunkX, chunkY, chunkZ);
