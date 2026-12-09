@@ -1455,6 +1455,10 @@ export class VoxelRoom extends Room {
 		this.containerViewers.clear();
 		this.viewerContainers.clear();
 		this.containerStore?.clear();
+		// The room disposes when the last player leaves (a site reload), so
+		// persist in-flight smelts before dropping the in-memory store: the
+		// next join must find the furnace where it stopped, not reset.
+		await this.stationStore?.flush();
 		this.stationStore?.clear();
 
 		await this.mobSim.persistAll();

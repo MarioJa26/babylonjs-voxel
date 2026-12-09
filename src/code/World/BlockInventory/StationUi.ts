@@ -139,7 +139,7 @@ export function describeStation(state: StationState): string {
 		return state.fuel === null ? "Needs fuel" : "Not lit";
 	}
 
-	return isRepairStation(state.kind) ? "Repairingâ€¦" : "Workingâ€¦";
+	return isRepairStation(state.kind) ? "Repairing…" : "Smelting…";
 }
 
 /** Wire stack -> internal stack, mapping "empty" onto null. */
@@ -971,32 +971,12 @@ export class StationUi {
 		title.className = "station-title";
 		this.#title = title;
 
-		const crafting = document.createElement("div");
-		crafting.className = "station-crafting";
-
-		const ingredients = document.createElement("div");
-		ingredients.className = "station-ingredients";
-
-		ingredients.appendChild(
-			this.#createSlotCell(0, CELL_LABELS[0], "station-input-cell"),
-		);
-		ingredients.appendChild(this.#createFlame());
-		ingredients.appendChild(
-			this.#createSlotCell(1, CELL_LABELS[1], "station-fuel-cell"),
-		);
-		ingredients.appendChild(this.#createRepairProgress());
-
-		crafting.appendChild(ingredients);
-		crafting.appendChild(this.#createArrow());
-		crafting.appendChild(
-			this.#createSlotCell(2, CELL_LABELS[2], "station-output-cell"),
-		);
-
-		const status = document.createElement("span");
-		status.className = "station-status";
-		this.#statusLabel = status;
-
-		const inventory = this.#createInventorySection();
+		// Same arrangement as the inventory overlay: the player inventory in
+		// one panel and the station's working surface where crafting sits.
+		const content = document.createElement("div");
+		content.className = "station-content";
+		content.appendChild(this.#createInventorySection());
+		content.appendChild(this.#createSmeltPanel());
 
 		const close = document.createElement("button");
 		close.className = "hud-close-button";
@@ -1004,9 +984,7 @@ export class StationUi {
 		close.onclick = (): void => this.hide();
 
 		panel.appendChild(title);
-		panel.appendChild(crafting);
-		panel.appendChild(status);
-		panel.appendChild(inventory);
+		panel.appendChild(content);
 		panel.appendChild(close);
 		overlay.appendChild(panel);
 		document.body.appendChild(overlay);
@@ -1090,6 +1068,47 @@ export class StationUi {
 		this.#repairProgress = bar;
 		this.#repairFill = fill;
 		return bar;
+	}
+
+	/**
+	 * The station's action panel: smelting slots, flame, arrow and status.
+	 *
+	 * Mirrors the crafting container in the inventory overlay so both GUIs read
+	 * as one family: inventory on one side, the thing you are doing on the
+	 * other.
+	 */
+	#createSmeltPanel(): HTMLDivElement {
+		const panel = document.createElement("div");
+		panel.className = "station-smelt-panel";
+
+		const crafting = document.createElement("div");
+		crafting.className = "station-crafting";
+
+		const ingredients = document.createElement("div");
+		ingredients.className = "station-ingredients";
+
+		ingredients.appendChild(
+			this.#createSlotCell(0, CELL_LABELS[0], "station-input-cell"),
+		);
+		ingredients.appendChild(this.#createFlame());
+		ingredients.appendChild(
+			this.#createSlotCell(1, CELL_LABELS[1], "station-fuel-cell"),
+		);
+		ingredients.appendChild(this.#createRepairProgress());
+
+		crafting.appendChild(ingredients);
+		crafting.appendChild(this.#createArrow());
+		crafting.appendChild(
+			this.#createSlotCell(2, CELL_LABELS[2], "station-output-cell"),
+		);
+
+		const status = document.createElement("span");
+		status.className = "station-status";
+		this.#statusLabel = status;
+
+		panel.appendChild(crafting);
+		panel.appendChild(status);
+		return panel;
 	}
 
 	#createInventorySection(): HTMLDivElement {

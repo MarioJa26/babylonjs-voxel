@@ -12,6 +12,10 @@
 	--slot-gap: 0.66em;
 	--panel-pad: 0.5em;
 	--panel-frame-w: 2px;
+	/* The player inventory grid. Every GUI that hosts it (HUD, station panel)
+	   derives its panel size from these two numbers instead of restating the
+	   slot maths, so they cannot drift apart. */
+	--inventory-columns: 10;
 	/* Rows shown above the hotbar (inventory is 10 rows incl. the hotbar row) */
 	--inventory-rows: 9;
 	--hotbar-bottom: 1vh;
@@ -22,6 +26,17 @@
 		var(--panel-pad) +
 		2 *
 		var(--hud-border-width)
+	);
+	/* Outer width of one inventory row's worth of slots, frame and padding */
+	--inventory-panel-w: calc(
+		var(--inventory-columns) *
+		var(--slot-size) +
+		(var(--inventory-columns) - 1) *
+		var(--slot-gap) +
+		2 *
+		var(--panel-pad) +
+		2 *
+		var(--panel-frame-w)
 	);
 	/* Outer height of the inventory panel — crafting matches it exactly */
 	--inventory-panel-h: calc(
@@ -160,26 +175,35 @@
 
 /* ─── Inventory grid + slots ──────────────────────────────────────────────── */
 
-.inventory-container {
-	grid-column: 2;
-
+/* Shared chrome for every panel that hosts player inventory slots. The HUD
+   inventory and the station panel's borrowed inventory are the same surface;
+   each rule below only adds its own sizing and overflow. */
+.inventory-container,
+.station-inventory {
 	display: flex;
 	flex-direction: column;
 	gap: var(--slot-gap);
 	padding: var(--panel-pad);
-
-	/* Definite height so overflow-y engages: the creative palette below the
-	   storage rows scrolls inside the panel (crafting panel matches exactly) */
-	height: var(--inventory-panel-h);
-	overflow-y: auto;
-	overflow-x: hidden;
 
 	background-color: var(--hud-bg-panel);
 	border: var(--panel-frame-w) solid var(--hud-frame);
 	border-radius: var(--hud-radius-md);
 }
 
-.inventory-row {
+.inventory-container {
+	grid-column: 2;
+
+	/* Definite height so overflow-y engages: the creative palette below the
+	   storage rows scrolls inside the panel (crafting panel matches exactly) */
+	height: var(--inventory-panel-h);
+	overflow-y: auto;
+	overflow-x: hidden;
+}
+
+/* One row of slots, wherever it is hosted. */
+.inventory-row,
+.station-inventory-row,
+.station-hotbar-row {
 	display: flex;
 	gap: var(--slot-gap);
 }
@@ -339,10 +363,10 @@
 	margin-bottom: 0.5em;
 }
 
-.crafting-container {
-	grid-column: 3;
-	align-self: end;
-
+/* The action panel beside the inventory: crafting in the HUD, smelting in the
+   station window. Same surface, different contents. */
+.crafting-container,
+.station-smelt-panel {
 	display: flex;
 	flex-direction: column;
 	gap: 0.5em;
@@ -352,11 +376,17 @@
 	border: var(--panel-frame-w) solid var(--hud-frame);
 	border-radius: var(--hud-radius-md);
 
+	min-height: 0;
+}
+
+.crafting-container {
+	grid-column: 3;
+	align-self: end;
+
 	width: 100%;
 	max-width: 340px;
 	/* Exactly as tall as the inventory panel; the recipe list scrolls */
 	height: var(--inventory-panel-h);
-	min-height: 0;
 	overflow: hidden;
 }
 
@@ -1679,6 +1709,17 @@
 		width: min(340px, 90vw);
 		max-height: none;
 	}
+
+	/* Same stacking for the station window: inventory above, smelting below. */
+	.station-content {
+		flex-direction: column;
+		align-items: center;
+	}
+
+	.station-smelt-panel {
+		width: 100%;
+		min-width: 0;
+	}
 }
 
 /* ─── F1: hide all persistent HUD elements ────────────────────────────────── */
@@ -1713,13 +1754,12 @@ body.hud-hidden .b102chat-input {
 	padding: 1em;
 	background-color: rgba(4, 8, 12, 0.45);
 
-	/* One slot size drives the whole panel. It is smaller than the HUD's
-	   because a 10x10 inventory plus a crafting area has to fit on screen. */
-	--station-columns: 10;
-	--station-slot: clamp(1.7em, 3.4vw, 2.5em);
-	--station-gap: calc(var(--station-slot) * 0.16);
-	--station-pad: calc(var(--station-slot) * 0.4);
-	/* Reserved for the inventory scrollbar on short screens. */
+	/* The station hosts the same 10-wide inventory as the HUD, so it consumes
+	   the shared slot metrics rather than redefining them. Everything else in
+	   the panel (flame, arrow, padding) is sized relative to --station-slot. */
+	--station-slot: var(--slot-size);
+	--station-gap: var(--slot-gap);
+	--station-pad: var(--panel-pad);
 	--station-scrollbar: 8px;
 
 	font-family: var(--ui-font-family);
@@ -1734,26 +1774,27 @@ body.hud-hidden .b102chat-input {
 	flex-direction: column;
 	align-items: stretch;
 	gap: 0.55em;
-	width: min(
-		92vw,
-		calc(
-			var(--station-columns) *
-			var(--station-slot) +
-			(var(--station-columns) - 1) *
-			var(--station-gap) +
-			var(--station-scrollbar) +
-			2 *
-			var(--station-pad) +
-			2 *
-			var(--panel-frame-w)
-		)
-	);
+	/* Hugs the two panels, like the inventory overlay hugs its three columns. */
+	width: fit-content;
+	max-width: 92vw;
 	max-height: calc(100vh - 2em);
 	padding: var(--station-pad);
 	background-color: var(--hud-bg-panel);
 	border: var(--panel-frame-w) solid var(--hud-frame);
 	border-radius: var(--hud-radius-md);
 	box-shadow: var(--hud-shadow-panel);
+}
+
+/* Inventory on the left, smelting on the right: the inventory overlay's
+   [inventory][crafting] columns, with the station's action panel swapped in. */
+.station-content {
+	display: flex;
+	flex: 1 1 auto;
+	align-items: stretch;
+	justify-content: center;
+	gap: 1em;
+	min-height: 0;
+	max-width: 100%;
 }
 
 .station-title {
@@ -1791,6 +1832,15 @@ body.hud-hidden .b102chat-input {
 	box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.45);
 }
 
+/* Surface comes from the shared .crafting-container/.station-smelt-panel rule;
+   here only the station-specific sizing and centring. */
+.station-smelt-panel {
+	flex: 0 0 auto;
+	align-items: center;
+	justify-content: center;
+	min-width: 340px;
+}
+
 .station-ingredients {
 	display: flex;
 	flex-direction: column;
@@ -1811,14 +1861,9 @@ body.hud-hidden .b102chat-input {
 	cursor: pointer;
 }
 
-/* Every slot in the panel (station and player inventory) uses the compact
-   station scale and a shallower frame, so it still reads as a slot at 30px. */
-.station-overlay .inventory-slot {
-	width: var(--station-slot);
-	border-width: 2px;
-	border-radius: 3px;
-	box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.5);
-}
+/* Every slot in the panel (station and player inventory) is the shared
+   .inventory-slot: same size, frame, radius and hover treatment as the HUD
+   inventory. Nothing is restated here on purpose. */
 
 /* ─── Fuel flame ──────────────────────────────────────────────────────────── */
 
@@ -1925,14 +1970,14 @@ body.hud-hidden .b102chat-input {
 
 /* ─── Player inventory ────────────────────────────────────────────────────── */
 
+/* The borrowed inventory beside the smelt panel. Chrome comes from the shared
+   inventory-panel rule; this adds the row layout and lets the main grid scroll
+   while the hotbar row stays pinned. */
 .station-inventory {
-	flex: 1 1 auto;
-	display: flex;
-	flex-direction: column;
-	gap: var(--station-gap);
+	flex: 0 1 auto;
+	min-width: 0;
 	min-height: 0;
-	padding-top: calc(var(--station-gap) * 1.5);
-	border-top: var(--hud-border-width) solid var(--hud-frame-dim);
+	overflow: hidden;
 }
 
 .station-inventory-main {
@@ -1941,6 +1986,8 @@ body.hud-hidden .b102chat-input {
 	flex-direction: column;
 	gap: var(--station-gap);
 	min-height: 0;
+	/* Nine storage rows; the hotbar is a separate row below. */
+	max-height: var(--inventory-panel-h);
 	overflow-y: auto;
 	overflow-x: hidden;
 	scrollbar-width: thin;
@@ -1948,7 +1995,7 @@ body.hud-hidden .b102chat-input {
 }
 
 .station-inventory-main::-webkit-scrollbar {
-	width: 8px;
+	width: var(--station-scrollbar);
 }
 
 .station-inventory-main::-webkit-scrollbar-track {
@@ -1963,10 +2010,8 @@ body.hud-hidden .b102chat-input {
 
 .station-inventory-row,
 .station-hotbar-row {
-	display: flex;
 	flex: 0 0 auto;
 	justify-content: center;
-	gap: var(--station-gap);
 }
 
 .station-hotbar-row {

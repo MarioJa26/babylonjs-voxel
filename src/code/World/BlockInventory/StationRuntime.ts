@@ -58,6 +58,10 @@ export function clearStationTracking(): void {
 	saveAccumulator = 0;
 	onChanged = null;
 	onWhetstoneRepair = null;
+	lastScanX = Number.NaN;
+	lastScanY = Number.NaN;
+	lastScanZ = Number.NaN;
+	lastScanTime = 0;
 }
 
 export function getTrackedStations(): readonly TrackedStation[] {
@@ -131,23 +135,32 @@ export function setWhetstoneRepairHandler(handler: (() => void) | null): void {
 	onWhetstoneRepair = handler;
 }
 
-/** Rebuild the tracked set if the player moved to a different neighbourhood. */
+/**
+ * Rebuild the tracked set after the player moves, and periodically even when
+ * they stand still: a chunk can finish streaming in after the last scan, and
+ * its station would otherwise stay untracked until the player took a step.
+ */
+const RESCAN_INTERVAL_MS = 1000;
 let lastScanX = Number.NaN;
 let lastScanY = Number.NaN;
 let lastScanZ = Number.NaN;
+let lastScanTime = 0;
 
 function rescan(px: number, py: number, pz: number): void {
+	const now = Date.now();
 	if (
 		px === lastScanX &&
 		py === lastScanY &&
 		pz === lastScanZ &&
-		tracked.size > 0
+		tracked.size > 0 &&
+		now - lastScanTime < RESCAN_INTERVAL_MS
 	) {
 		return;
 	}
 	lastScanX = px;
 	lastScanY = py;
 	lastScanZ = pz;
+	lastScanTime = now;
 
 	const r = SCAN_RADIUS;
 	for (let dy = -r; dy <= r; dy++) {
@@ -198,6 +211,13 @@ export function flushStationRuntime(): void {
 	for (const station of tracked.values()) {
 		saveStationState(station.x, station.y, station.z, station.state);
 	}
+}
+
+// The runtime saves on a 2 s cadence, so without this a page reload would
+// drop the last moments of a smelt. `pagehide` fires on reload and on mobile
+// backgrounding, where `beforeunload` does not.
+if (typeof window !== "undefined") {
+	window.addEventListener("pagehide", flushStationRuntime);
 }
 
 /** Called when a station block is broken, so no stale record lingers. */

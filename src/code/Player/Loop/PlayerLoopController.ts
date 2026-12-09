@@ -550,12 +550,17 @@ export class PlayerLoopController {
 						2,
 					);
 				}
+				// Stations tick here rather than on BlockTickScheduler: that ring
+				// is built for sparse one-shots (max 63 ticks of delay, a 4096-entry
+				// safety ceiling), and a world full of smelting furnaces would blow
+				// both budgets while needing continuous work every tick.
+				//
+				// Singleplayer only. In multiplayer the server owns smelting and
+				// broadcasts authoritative station snapshots, so a second
+				// client-side simulation would fight it (and overwrite the local
+				// station store with state the server never saw).
+				tickStationRuntime(dtSec, this.getPlayerPosition());
 			}
-			// Stations tick here rather than on BlockTickScheduler: that ring is
-			// built for sparse one-shots (max 63 ticks of delay, a 4096-entry
-			// safety ceiling), and a world full of smelting furnaces would blow
-			// both budgets while needing continuous work every tick.
-			tickStationRuntime(dtSec, this.getPlayerPosition());
 		} finally {
 			Chunk.endBlockEditBatch();
 		}

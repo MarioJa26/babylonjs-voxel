@@ -432,19 +432,25 @@ export class MayaTempleFeature implements IWorldFeature {
 			["z", -1],
 		] as const) {
 			for (let step = 0; step <= rise; step++) {
-				// Outward is downward: the highest tread sits against the summit.
-				const at = sign * (innerOffset + (rise - step));
+				// Outward is downward: the highest tread sits against the summit,
+				// and each step outward drops one block (1:1).
+				const at = sign * (innerOffset + step);
 				const treadY = topY - step;
 
 				for (let w = -halfWidth; w <= halfWidth; w++) {
 					const wx = axis === "x" ? c + at : c + w;
 					const wz = axis === "x" ? cz + w : cz + at;
 
-					// Carve the stairwell: a few blocks below the tread (so the
-					// step itself is solid) and three above it for headroom.
-					const clearLo = Math.max(plazaY, treadY - 3);
-					for (let y = clearLo; y <= treadY + 3; y++) {
+					// Carve only the headroom above the tread. Cutting below it
+					// used to open holes in the plaza deck under the lowest
+					// treads and leave the projecting part of the flight floating.
+					for (let y = treadY + 1; y <= treadY + 3; y++) {
 						b.air(wx, y, wz);
+					}
+					// Support the treads that project past the pyramid, where
+					// nothing solid sits underneath them.
+					for (let y = plazaY; y < treadY; y++) {
+						b.set(wx, y, wz, SURFACE_WALL);
 					}
 
 					b.set(wx, treadY, wz, DECK_BLOCK);

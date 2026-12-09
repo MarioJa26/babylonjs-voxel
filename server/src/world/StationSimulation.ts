@@ -38,6 +38,9 @@ export const SLOT_RESULT = 2;
 /** Fixed smelt interval, matching the client's 20 Hz station tick. */
 export const STATION_TICK_MS = 50;
 
+/** Ticks between durable writes of in-flight progress (~2 s at 20 Hz). */
+const STATION_SAVE_INTERVAL_TICKS = 40;
+
 export interface ServerStation {
 	x: number;
 	y: number;
@@ -84,6 +87,10 @@ export class ServerStationStore {
 	private readonly stations = new Map<string, ServerStation>();
 	/** Stations with a live craft, so idle ones cost nothing to skip. */
 	private readonly active = new Set<string>();
+	/** Stations whose state moved since the last durable write. */
+	private readonly dirty = new Set<string>();
+	/** Counts down so progress is saved periodically, not 20 times a second. */
+	private saveCountdown = STATION_SAVE_INTERVAL_TICKS;
 
 	/**
 	 * @param maxStackForItem Resolves an item's stack ceiling. The room passes
@@ -130,9 +137,10 @@ export class ServerStationStore {
 		};
 
 		this.stations.set(key, station);
-		if (station.smeltProgress > 0 || station.burnRemaining > 0) {
-			this.active.add(key);
-		}
+		// Anything with contents or progress must start ticking at once. A
+		// restored furnace holding ore and fuel but no progress would otherwise
+		// sit idle until the player wrote a slot again.
+		this.refreshActivity(key, station);
 		return station;
 	}
 
@@ -176,7 +184,8 @@ export class ServerStationStore {
 
 		station.version = (station.version + 1) >>> 0;
 		this.refreshActivity(key, station);
-		this.persist(station);
+		this.dirty.delete(key);
+		void this.persist(station);
 		return { station, rejected: null };
 	}
 
@@ -210,7 +219,8 @@ export class ServerStationStore {
 		station.output = null;
 		station.version = (station.version + 1) >>> 0;
 		this.refreshActivity(key, station);
-		this.persist(station);
+		this.dirty.delete(key);
+		void this.persist(station);
 		return { station, claimed: output, rejected: null };
 	}
 
@@ -243,7 +253,8 @@ export class ServerStationStore {
 
 		station.capTier = capTier;
 		station.version = (station.version + 1) >>> 0;
-		this.persist(station);
+		this.dirty.delete(stationKey(x, y, z));
+		void this.persist(station);
 		return { station, rejected: null };
 	}
 
@@ -292,9 +303,21 @@ export class ServerStationStore {
 			if (before !== after) {
 				station.version = (station.version + 1) >>> 0;
 				changed.push(station);
+				this.dirty.add(key);
 			}
 
 			this.refreshActivity(key, station);
+		}
+
+		// In-flight progress is only in memory until a slot write lands
+		// (`setSlot` resets progress to 0, so the persisted copy would otherwise
+		// always be a furnace that has not started). Write it periodically so a
+		// room dispose or crash resumes near where it stopped instead of
+		// resetting the smelt.
+		this.saveCountdown -= 1;
+		if (this.saveCountdown <= 0) {
+			this.saveCountdown = STATION_SAVE_INTERVAL_TICKS;
+			this.persistDirty();
 		}
 
 		return changed;
@@ -311,6 +334,7 @@ export class ServerStationStore {
 		const station = this.stations.get(key);
 		this.stations.delete(key);
 		this.active.delete(key);
+		this.dirty.delete(key);
 		void this.storage.deleteStation(x, y, z).catch((error) => {
 			console.error(`[StationStore] delete failed for ${key}:`, error);
 		});
@@ -328,11 +352,26 @@ export class ServerStationStore {
 	clear(): void {
 		this.stations.clear();
 		this.active.clear();
+		this.dirty.clear();
+		this.saveCountdown = STATION_SAVE_INTERVAL_TICKS;
 	}
 
-	/** Force a write of every station. Room teardown. */
-	flush(): void {
-		for (const station of this.stations.values()) this.persist(station);
+	/**
+	 * Force a durable write of every station. Room teardown.
+	 *
+	 * Awaited by the room's `onDispose`: the room is disposed when the last
+	 * player leaves (a site reload), so dropping the in-memory store without
+	 * this would reset every furnace to its last slot write.
+	 */
+	async flush(): Promise<void> {
+		const writes: Promise<void>[] = [];
+
+		for (const station of this.stations.values()) {
+			writes.push(this.persist(station));
+		}
+
+		this.dirty.clear();
+		await Promise.all(writes);
 	}
 
 	/** Whether the station is lit, for the wire. */
@@ -351,7 +390,16 @@ export class ServerStationStore {
 		else this.active.delete(key);
 	}
 
-	private persist(station: ServerStation): void {
+	/** Write the stations that moved since the last save. */
+	private persistDirty(): void {
+		for (const key of this.dirty) {
+			const station = this.stations.get(key);
+			if (station !== undefined) void this.persist(station);
+		}
+		this.dirty.clear();
+	}
+
+	private persist(station: ServerStation): Promise<void> {
 		const snapshot: PersistedStation = {
 			version: station.version,
 			kind: STATION_KIND_IDS.indexOf(station.kind),
@@ -363,7 +411,7 @@ export class ServerStationStore {
 			burnRemaining: station.burnRemaining,
 		};
 
-		void this.storage
+		return this.storage
 			.saveStation(station.x, station.y, station.z, snapshot)
 			.catch((error) => {
 				console.error(
