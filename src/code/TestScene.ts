@@ -9,7 +9,7 @@ import {
 	startEngine,
 	stopEngine,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { applyAudioSettings } from "./Audio/AudioManager";
 import { Arrow } from "./Entities/Arrow/Arrow";
 import { createMayaDungeonEncounter } from "./Entities/Maya/MayaDungeonEncounter";

@@ -1,4 +1,4 @@
-import { vec3 } from "@babylonjs/lite";
+import { vec3 } from "@/code/Engine";
 
 export const GLOBAL_VALUES = {
 	DEBUG: false,

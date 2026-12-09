@@ -1,3 +1,4 @@
+import { playFootstep, playLand } from "@/code/Audio/SurfaceAudio";
 import {
 	addToScene,
 	addVec3InPlace,
@@ -10,8 +11,7 @@ import {
 	setMeshVisible,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
-import { playFootstep, playLand } from "@/code/Audio/SurfaceAudio";
+} from "@/code/Engine";
 import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
 import {
 	FALL_DAMAGE_PER_BLOCK,

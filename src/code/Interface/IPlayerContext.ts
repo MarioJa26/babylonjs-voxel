@@ -6,7 +6,7 @@
 // Only the members actually accessed by Controls are declared here.
 // ---------------------------------------------------------------------------
 
-import type { Vec3 } from "@babylonjs/lite";
+import type { Vec3 } from "@/code/Engine";
 import type { IControls } from "./IControls";
 
 export interface IPlayerContext {

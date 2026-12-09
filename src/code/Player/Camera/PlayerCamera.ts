@@ -1,4 +1,4 @@
-import { createFreeCamera, type FreeCamera, type Vec3 } from "@babylonjs/lite";
+import { createFreeCamera, type FreeCamera, type Vec3 } from "@/code/Engine";
 import { SETTING_PARAMS } from "../../World/Settings/SETTINGS_PARAMS";
 
 const DEG_TO_RAD = Math.PI / 180;

@@ -5,7 +5,7 @@ import {
 	type SceneContext,
 	type ShaderMaterial,
 	setShaderUniform,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { vec3Zero } from "@/code/Lib/Math";
 import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
 import { Map1 } from "@/code/Maps/Map1";

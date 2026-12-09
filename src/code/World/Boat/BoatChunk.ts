@@ -6,7 +6,7 @@ import {
 	type SceneContext,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import {
 	copyVec3,
 	Matrix,

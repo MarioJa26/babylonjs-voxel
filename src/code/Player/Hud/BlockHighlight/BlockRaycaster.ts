@@ -1,4 +1,4 @@
-import { addVec3InPlace, type Vec3, vec3 } from "@babylonjs/lite";
+import { addVec3InPlace, type Vec3, vec3 } from "@/code/Engine";
 import {
 	lengthSqVec3,
 	Matrix,

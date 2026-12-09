@@ -9,7 +9,7 @@ import {
 	setShaderTexture,
 	setThinInstances,
 	type Texture2D,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 
 import { MetadataContainer } from "@/code/Entities/MetadataContainer";
 import { Color3 } from "@/code/Lib/Math";

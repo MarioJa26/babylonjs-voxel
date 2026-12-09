@@ -1,4 +1,4 @@
-import { onSceneDispose, type SceneContext } from "@babylonjs/lite";
+import { onSceneDispose, type SceneContext } from "@/code/Engine";
 import {
 	flushChunkBoundEntities,
 	flushModifiedChunks,

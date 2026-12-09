@@ -1,4 +1,4 @@
-import { type SceneContext, type Vec3, vec3 } from "@babylonjs/lite";
+import { type SceneContext, type Vec3, vec3 } from "@/code/Engine";
 import { Color3 } from "@/code/Lib/Math";
 import {
 	type ResolvedBlock,

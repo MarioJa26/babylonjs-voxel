@@ -1,4 +1,4 @@
-import type { ShaderMaterial } from "@babylonjs/lite";
+import type { ShaderMaterial } from "@/code/Engine";
 import {
 	addToScene,
 	createMeshFromData,
@@ -15,7 +15,7 @@ import {
 	type Texture2D,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { MetadataContainer } from "@/code/Entities/MetadataContainer";
 import type { IUsable } from "@/code/Interface/IUsable";
 import { isUiOpen, UiFocus } from "@/code/Lib/GameRuntimeState";

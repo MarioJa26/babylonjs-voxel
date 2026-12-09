@@ -1,4 +1,4 @@
-import { type Mesh, type SceneContext, type Vec3, vec3 } from "@babylonjs/lite";
+import { type Mesh, type SceneContext, type Vec3, vec3 } from "@/code/Engine";
 import type { Mount } from "@/code/Entities/Mount/Mount";
 import { setVec3 } from "@/code/Lib/Math";
 import type { PlayerCamera } from "../Camera/PlayerCamera";

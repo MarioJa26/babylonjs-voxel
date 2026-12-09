@@ -3,7 +3,7 @@ import {
 	type FreeCamera,
 	type SceneContext,
 	type SpotLight,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 
 export class PlayerFlashLight {
 	#flashlight: SpotLight;

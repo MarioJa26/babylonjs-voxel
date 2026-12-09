@@ -1,5 +1,5 @@
-import type { SceneContext } from "@babylonjs/lite";
-import { onSceneDispose } from "@babylonjs/lite";
+import type { SceneContext } from "@/code/Engine";
+import { onSceneDispose } from "@/code/Engine";
 import { getArrowTooltipStats } from "@/code/Entities/Arrow/ArrowTypes";
 import { getMayaDungeonEncounter } from "@/code/Entities/Maya/MayaDungeonEncounter";
 import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";

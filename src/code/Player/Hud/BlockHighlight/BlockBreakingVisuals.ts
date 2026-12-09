@@ -8,7 +8,7 @@ import {
 	type ShaderMaterial,
 	setMeshVisible,
 	setShaderUniform,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { Map1 } from "@/code/Maps/Map1";
 import { getTransformedShapeBoxes } from "@/code/World/Shape/BlockShapeTransforms";
 import type { BlockRaycastHit } from "./BlockRaycaster";

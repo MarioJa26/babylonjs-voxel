@@ -1,5 +1,5 @@
-import type { SceneContext, Vec3 } from "@babylonjs/lite";
-import { onBeforeRender } from "@babylonjs/lite";
+import type { SceneContext, Vec3 } from "@/code/Engine";
+import { onBeforeRender } from "@/code/Engine";
 
 import { Map1 } from "@/code/Maps/Map1";
 import { packedLightToLightColor } from "@/code/Player/Model/PlayerModel";

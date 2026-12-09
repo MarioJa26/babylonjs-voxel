@@ -1,4 +1,4 @@
-import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
+import { onBeforeRender, type SceneContext, type Vec3 } from "@/code/Engine";
 import {
 	MAYA_SEAL_HALF_EXTENT,
 	type MayaGuardianPost,

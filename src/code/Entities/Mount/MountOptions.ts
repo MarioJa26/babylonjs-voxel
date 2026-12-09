@@ -1,4 +1,4 @@
-import type { Vec3 } from "@babylonjs/lite";
+import type { Vec3 } from "@/code/Engine";
 import type { Quaternion } from "@/code/Lib/Math";
 
 interface MountOptions {

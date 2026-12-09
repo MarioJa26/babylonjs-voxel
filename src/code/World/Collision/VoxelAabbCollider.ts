@@ -6,7 +6,7 @@ import {
 	type Mesh,
 	type SceneContext,
 	type Vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { copyVec3, Quaternion } from "@/code/Lib/Math";
 import { onGpuWorkDone } from "@/code/World/Shader/liteGpuBuffer.js";
 import type { ShapeDefinition } from "../Shape/BlockShapes";

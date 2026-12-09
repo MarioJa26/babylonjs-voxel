@@ -4,7 +4,7 @@ import {
 	type Mesh,
 	type ShaderMaterial,
 	setShaderUniform,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import type { Color3 } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
 import {

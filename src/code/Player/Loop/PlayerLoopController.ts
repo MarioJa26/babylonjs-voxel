@@ -1,4 +1,4 @@
-import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
+import { onBeforeRender, type SceneContext, type Vec3 } from "@/code/Engine";
 import { getUpdateChunksPercentiles } from "@/code/Lib/StreamingMetrics";
 import { playFootstep } from "../../Audio/SurfaceAudio";
 import { CustomBoat } from "../../Entities/Boats/CustomBoat";

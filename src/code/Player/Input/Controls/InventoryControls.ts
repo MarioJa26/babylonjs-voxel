@@ -1,4 +1,4 @@
-import type { Vec3 } from "@babylonjs/lite";
+import type { Vec3 } from "@/code/Engine";
 import type { IControls } from "@/code/Interface/IControls";
 import { vec3Zero } from "@/code/Lib/Math";
 import { PlayerInventory } from "@/code/Player/Inventory/PlayerInventory";

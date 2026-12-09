@@ -1,4 +1,4 @@
-﻿import type { Vec3 } from "@babylonjs/lite";
+﻿import type { Vec3 } from "@/code/Engine";
 import { getItemMaxStack } from "@/code/Player/Inventory/ItemRegistry";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import {

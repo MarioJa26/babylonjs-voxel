@@ -1,4 +1,4 @@
-import type { Mesh, Vec3 } from "@babylonjs/lite";
+import type { Mesh, Vec3 } from "@/code/Engine";
 
 /**
  * Duck-typed "hit landed on a dynamically-moved boat chunk" payload carried

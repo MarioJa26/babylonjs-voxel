@@ -1,4 +1,4 @@
-import { addVec3InPlace, type Vec3, type Vec4, vec3 } from "@babylonjs/lite";
+import { addVec3InPlace, type Vec3, type Vec4, vec3 } from "@/code/Engine";
 
 /**
  * Pure-TypeScript math + utility library used by the Lite port.

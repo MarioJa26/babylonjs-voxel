@@ -1,5 +1,5 @@
-import type { EngineContext, Texture2DArray } from "@babylonjs/lite";
-import { createTexture2DArray, uploadImageToArrayLayer } from "@babylonjs/lite";
+import type { EngineContext, Texture2DArray } from "@/code/Engine";
+import { createTexture2DArray, uploadImageToArrayLayer } from "@/code/Engine";
 
 const DIFFUSE_URL = "/texture/diffuse_atlas.png";
 const NORMAL_URL = "/texture/normal_atlas.png";

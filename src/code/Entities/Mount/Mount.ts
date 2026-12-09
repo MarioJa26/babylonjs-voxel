@@ -1,4 +1,4 @@
-import { addVec3ToRef, type Mesh, type Quat, type Vec3 } from "@babylonjs/lite";
+import { addVec3ToRef, type Mesh, type Quat, type Vec3 } from "@/code/Engine";
 import type { IControls } from "@/code/Interface/IControls";
 import type { IMountable } from "@/code/Interface/IMountable";
 import { Quaternion, vec3Zero } from "@/code/Lib/Math";

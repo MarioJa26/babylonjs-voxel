@@ -1,4 +1,4 @@
-import { type FogConfig, type SceneContext, setFog } from "@babylonjs/lite";
+import { type FogConfig, type SceneContext, setFog } from "@/code/Engine";
 import { farTileReachBlocks } from "@/code/World/FarTiles/FarTileLadder";
 import { WorldEnvironment } from "./WorldEnvironment";
 

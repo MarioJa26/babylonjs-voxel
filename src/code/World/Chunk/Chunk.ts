@@ -1,4 +1,4 @@
-import type { Mesh } from "@babylonjs/lite";
+import type { Mesh } from "@/code/Engine";
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
 import { LIGHT_NIBBLE_MASK, SKY_LIGHT_SHIFT } from "@/code/Lib/VoxelMath";
 import { Map1 } from "@/code/Maps/Map1";

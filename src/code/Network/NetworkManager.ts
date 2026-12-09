@@ -13,8 +13,8 @@
  *   // In game loop: net.tick(deltaMs);
  */
 
-import type { Vec3 } from "@babylonjs/lite";
 import { playExplosionSound } from "@/code/Audio/TntAudio";
+import type { Vec3 } from "@/code/Engine";
 import { spawnRemotePrimedTnt } from "@/code/Entities/PrimedTnt";
 import { resetDistantTerrain } from "@/code/Generation/DistantTerrain/DistantTerrain";
 import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";

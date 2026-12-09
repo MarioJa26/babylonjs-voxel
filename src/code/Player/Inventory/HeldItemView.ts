@@ -19,7 +19,7 @@ import {
 	setShaderVector3,
 	type Texture2D,
 	type Texture2DArray,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { Map1 } from "@/code/Maps/Map1";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";

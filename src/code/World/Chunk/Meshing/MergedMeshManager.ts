@@ -1,4 +1,4 @@
-import type { Mesh } from "@babylonjs/lite";
+import type { Mesh } from "@/code/Engine";
 import { frameClock } from "@/code/Lib/FrameClock";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "@/code/Lib/FrameWorkBudget";
 import { notePipelineWork } from "@/code/Lib/PipelineStats";

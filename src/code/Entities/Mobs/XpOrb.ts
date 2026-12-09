@@ -13,7 +13,7 @@ import {
 	type Texture2D,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { MetadataContainer } from "@/code/Entities/MetadataContainer";
 import { isUiOpen, UiFocus } from "@/code/Lib/GameRuntimeState";
 import { vec3Zero } from "@/code/Lib/Math";

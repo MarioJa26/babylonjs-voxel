@@ -1,5 +1,5 @@
-import type { ShaderMaterial } from "@babylonjs/lite";
 import { playBlockPlace } from "@/code/Audio/SurfaceAudio";
+import type { ShaderMaterial } from "@/code/Engine";
 import type { IUsable } from "@/code/Interface/IUsable";
 import { playPlace } from "@/code/Maps/PlayParticles";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";

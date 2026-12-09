@@ -3,7 +3,7 @@ import {
 	disposeStorageBuffer,
 	type Mesh,
 	type StorageBuffer,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { Map1 } from "@/code/Maps/Map1";
 import { onGpuWorkDone } from "@/code/World/Shader/liteGpuBuffer";
 

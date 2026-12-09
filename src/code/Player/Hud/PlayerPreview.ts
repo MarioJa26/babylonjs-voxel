@@ -27,7 +27,7 @@ import {
 	stopEngine,
 	updateDynamicTexture,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import {
 	NAME_TAG_HEIGHT_WORLD,
 	rasteriseNameTag,

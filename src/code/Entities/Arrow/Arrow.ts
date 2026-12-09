@@ -1,4 +1,4 @@
-import { onBeforeRender } from "@babylonjs/lite";
+import { onBeforeRender } from "@/code/Engine";
 import {
 	getArrowInstancePool,
 	type InstanceSlotHandle,

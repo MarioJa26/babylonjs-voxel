@@ -1,4 +1,4 @@
-import { type Vec3, vec3 } from "@babylonjs/lite";
+import { type Vec3, vec3 } from "@/code/Engine";
 import type { Mob } from "@/code/Entities/Mobs/Mob";
 import { segmentMobHit } from "@/code/Entities/Mobs/MobHitTest";
 import { getMeleeDamage, getMeleeRange } from "@/code/Entities/WeaponStats";

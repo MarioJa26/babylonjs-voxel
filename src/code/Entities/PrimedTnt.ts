@@ -1,3 +1,4 @@
+import { playFuseHiss } from "@/code/Audio/TntAudio";
 import {
 	addToScene,
 	createMeshFromData,
@@ -14,8 +15,7 @@ import {
 	setShaderVector3,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
-import { playFuseHiss } from "@/code/Audio/TntAudio";
+} from "@/code/Engine";
 import { isUiOpen, UiFocus } from "@/code/Lib/GameRuntimeState";
 import { Map1 } from "@/code/Maps/Map1";
 import {

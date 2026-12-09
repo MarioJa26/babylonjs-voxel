@@ -1,4 +1,4 @@
-import type { Vec3 } from "@babylonjs/lite";
+import type { Vec3 } from "@/code/Engine";
 
 export interface IControls<type> {
 	controlledEntity: type;

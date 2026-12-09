@@ -1,4 +1,4 @@
-import type { SceneContext, Vec3 } from "@babylonjs/lite";
+import type { SceneContext, Vec3 } from "@/code/Engine";
 import type { SavedChunkEntityData } from "@/code/World/Core/WorldStorage";
 
 export interface Mob {

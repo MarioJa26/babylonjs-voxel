@@ -1,4 +1,4 @@
-import type { SceneContext } from "@babylonjs/lite";
+import type { SceneContext } from "@/code/Engine";
 
 // Minimal structural view of the Babylon material objects this factory builds
 // by hand (it assigns texture slots then freezes/disposes them). Keeps the

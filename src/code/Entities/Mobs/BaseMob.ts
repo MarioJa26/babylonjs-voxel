@@ -1,4 +1,4 @@
-import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
+import { onBeforeRender, type SceneContext, type Vec3 } from "@/code/Engine";
 import { setVec3, vec3Zero } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
 import { playMobDamage, playMobFire } from "@/code/Maps/PlayParticles";

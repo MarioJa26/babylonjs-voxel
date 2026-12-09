@@ -1,4 +1,4 @@
-import type { Texture2D, Texture2DArray } from "@babylonjs/lite";
+import type { Texture2D, Texture2DArray } from "@/code/Engine";
 
 export type TileUV = {
 	u: number;

@@ -10,7 +10,7 @@ import {
 	type EngineContext,
 	getCameraPosition,
 	type SceneContext,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { disposeRainAudio, updateRainAudio } from "../Audio/RainAudio";
 import { rainExposureForSkyLight } from "../Audio/RainAudioMix";
 import { isUiOpen, UiFocus } from "../Lib/GameRuntimeState";

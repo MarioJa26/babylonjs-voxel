@@ -1,4 +1,4 @@
-import type { SceneContext } from "@babylonjs/lite";
+import type { SceneContext } from "@/code/Engine";
 import { Observable } from "@/code/Lib/Math";
 import { generateShapeVariants } from "../Crafting/ShapeVariantGenerator";
 import { InventoryControls } from "../Input/Controls/InventoryControls";

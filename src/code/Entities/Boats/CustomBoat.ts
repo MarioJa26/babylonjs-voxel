@@ -8,7 +8,7 @@ import {
 	scaleVec3InPlace,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import type { IUsable } from "@/code/Interface/IUsable";
 import { Quaternion, setVec3, vec3Zero } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";

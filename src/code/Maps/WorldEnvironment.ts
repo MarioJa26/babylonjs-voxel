@@ -20,7 +20,7 @@ import {
 	type SceneContext,
 	type ShaderMaterial,
 	setShaderUniform,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { clamp01 } from "../Generation/Caves/CaveCarver";
 import { GLOBAL_VALUES } from "../World/Settings/GLOBAL_VALUES";
 import { SETTING_PARAMS } from "../World/Settings/SETTINGS_PARAMS";

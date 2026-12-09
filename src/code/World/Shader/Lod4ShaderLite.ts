@@ -19,7 +19,7 @@ import {
 	setShaderTexture,
 	setShaderUniform,
 	type Texture2D,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { registerPackedMaterial } from "../Chunk/Meshing/PackedChunkMesh.js";
 import { buildPackedVertexWGSL } from "./PackedChunkShaderWGSL.js";
 

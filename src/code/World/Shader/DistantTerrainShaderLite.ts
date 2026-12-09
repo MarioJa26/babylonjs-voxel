@@ -13,7 +13,7 @@ import {
 	setShaderTexture,
 	setShaderUniform,
 	type Texture2D,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 
 // ---------------------------------------------------------------------------
 // Shader constants

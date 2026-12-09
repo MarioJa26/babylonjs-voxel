@@ -1,4 +1,4 @@
-import { type Vec3, vec3 } from "@babylonjs/lite";
+import { type Vec3, vec3 } from "@/code/Engine";
 import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
 import type { Player } from "@/code/Player/Player";

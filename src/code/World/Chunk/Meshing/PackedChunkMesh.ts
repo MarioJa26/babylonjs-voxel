@@ -44,7 +44,7 @@ import {
 	setShaderStorageBuffer,
 	setThinInstances,
 	updateStorageBuffer,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { GPU_RETIREMENT_QUEUE } from "@/code/Lib/GpuRetirementQueue";
 import { notePipelineWork } from "@/code/Lib/PipelineStats";
 import {

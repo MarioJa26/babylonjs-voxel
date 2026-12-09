@@ -1,4 +1,4 @@
-import type { Vec3 } from "@babylonjs/lite";
+import type { Vec3 } from "@/code/Engine";
 import { vec3Zero } from "@/code/Lib/Math";
 
 export class SimpleCharacterController {

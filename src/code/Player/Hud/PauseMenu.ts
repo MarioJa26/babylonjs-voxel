@@ -1,10 +1,10 @@
-import { resizeEngine } from "@babylonjs/lite";
 import {
 	getMasterVolume,
 	isMuted,
 	setMasterVolume,
 	setMuted,
 } from "@/code/Audio/AudioManager";
+import { resizeEngine } from "@/code/Engine";
 import { worldToChunkCoord } from "@/code/Lib/VoxelMath";
 import { Map1 } from "@/code/Maps/Map1";
 import {

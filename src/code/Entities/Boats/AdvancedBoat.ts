@@ -9,7 +9,7 @@ import {
 	scaleVec3InPlace,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import type { IUsable } from "@/code/Interface/IUsable";
 import {
 	Matrix,

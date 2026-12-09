@@ -10,7 +10,7 @@ import type {
 	Mesh,
 	SceneContext,
 	Texture2D,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import {
 	addBillboardSpriteIndex,
 	addBillboardSystemToScene,
@@ -30,7 +30,7 @@ import {
 	setMeshVisible,
 	setShaderTexture,
 	updateDynamicTexture,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { frameClock } from "@/code/Lib/FrameClock";
 import { noteRemotePlayers } from "@/code/Lib/PipelineStats";
 import { classifyVisibility, VisibilityTier } from "@/code/Lib/VisibilityTiers";

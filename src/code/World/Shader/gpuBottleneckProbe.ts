@@ -37,7 +37,7 @@ import {
 	type SceneContext,
 	setGpuTimingEnabled,
 	setRenderTaskGpuTimingEnabled,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { getAllGroups } from "../Chunk/Meshing/MergedMeshManager";
 import { FarTileManager } from "../FarTiles/FarTileManager";
 import { isMeshCulled } from "../Occlusion/MeshVisibility";

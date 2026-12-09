@@ -8,8 +8,8 @@
  * potentially reachable terrain as occluded.
  */
 
-import type { FreeCamera, Mat4 } from "@babylonjs/lite";
-import { getCameraPosition, getViewProjectionMatrix } from "@babylonjs/lite";
+import type { FreeCamera, Mat4 } from "@/code/Engine";
+import { getCameraPosition, getViewProjectionMatrix } from "@/code/Engine";
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
 import { isOceanFloorBandChunk } from "@/code/Generation/Surface/TerrainHeightMap";
 import { isInCave } from "@/code/Lib/GameRuntimeState";

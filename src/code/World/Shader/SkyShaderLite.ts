@@ -10,7 +10,7 @@ import {
 	createShaderMaterial,
 	type ShaderMaterial,
 	setShaderUniform,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 
 export const skyVertexWGSL = /* wgsl */ `
 struct VSOut {

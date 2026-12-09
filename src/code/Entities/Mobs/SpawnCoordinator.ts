@@ -1,4 +1,4 @@
-import { onBeforeRender, type SceneContext, type Vec3 } from "@babylonjs/lite";
+import { onBeforeRender, type SceneContext, type Vec3 } from "@/code/Engine";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import { Map1 } from "@/code/Maps/Map1";
 import {

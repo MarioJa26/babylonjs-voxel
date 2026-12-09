@@ -5,7 +5,7 @@
  * still required for GPUQueue.onSubmittedWorkDone(), which has no public Lite
  * equivalent.
  */
-import type { EngineContext } from "@babylonjs/lite";
+import type { EngineContext } from "@/code/Engine";
 
 interface EngineWithDevice extends EngineContext {
 	_device: GPUDevice;

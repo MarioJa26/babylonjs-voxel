@@ -1,4 +1,4 @@
-﻿import type { SceneContext, Vec3 } from "@babylonjs/lite";
+﻿import type { SceneContext, Vec3 } from "@/code/Engine";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import { Map1 } from "@/code/Maps/Map1";

@@ -20,7 +20,7 @@ import {
 	setShaderUniform,
 	setThinInstances,
 	updateStorageBuffer,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import MapFog from "@/code/Maps/MapFog";
 import { getEyeLiquid } from "@/code/Maps/UnderWaterEffect";
 import {

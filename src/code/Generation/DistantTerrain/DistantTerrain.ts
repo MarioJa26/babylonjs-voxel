@@ -14,7 +14,7 @@ import {
 	updateMeshNormals,
 	updateMeshPositions,
 	updateTexture2DFromPixels,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { worldToChunkCoord } from "@/code/Lib/VoxelMath";
 import { Map1 } from "@/code/Maps/Map1";
 import MapFog from "@/code/Maps/MapFog";

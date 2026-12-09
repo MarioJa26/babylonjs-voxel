@@ -34,6 +34,28 @@ export default defineConfig([
 			"no-debugger": "off",
 			"@typescript-eslint/no-explicit-any": "off",
 			"@typescript-eslint/no-unused-expressions": "off",
+			// Engine APIs are consumed through the port so a backend swap does
+			// not touch game code. Only the port itself may import the backend.
+			"no-restricted-imports": [
+				"error",
+				{
+					paths: [
+						{
+							name: "@babylonjs/lite",
+							message: "Import engine APIs from @/code/Engine instead.",
+						},
+					],
+					patterns: ["@babylonjs/lite/*"],
+				},
+			],
+		},
+	},
+
+	// 3b. The engine port is the one place allowed to touch the backend.
+	{
+		files: ["src/code/Engine/**/*.ts"],
+		rules: {
+			"no-restricted-imports": "off",
 		},
 	},
 

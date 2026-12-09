@@ -1,4 +1,4 @@
-import type { EngineContext, SceneContext } from "@babylonjs/lite";
+import type { EngineContext, SceneContext } from "@/code/Engine";
 import type { MobRegistry } from "../Entities/Mobs/Mob";
 import { preloadMobSkins } from "../Entities/Mobs/MobInstancePool";
 import { XpOrb } from "../Entities/Mobs/XpOrb";

@@ -1,4 +1,4 @@
-import { type SceneContext, vec3 } from "@babylonjs/lite";
+import { type SceneContext, vec3 } from "@/code/Engine";
 import { Color3 } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
 import { registerChunkEntityLoader } from "../../World/Chunk/ChunkLoadingSystem";

@@ -1,4 +1,4 @@
-import { type Mesh, setMeshVisible } from "@babylonjs/lite";
+import { type Mesh, setMeshVisible } from "@/code/Engine";
 
 /**
  * Two independent visibility gates:

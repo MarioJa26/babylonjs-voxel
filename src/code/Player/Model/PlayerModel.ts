@@ -9,7 +9,7 @@ import {
 	setShaderTexture,
 	setShaderUniform,
 	type Texture2D,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import {

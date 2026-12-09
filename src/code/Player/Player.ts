@@ -4,8 +4,8 @@ import type {
 	SceneContext,
 	ShaderMaterial,
 	Vec3,
-} from "@babylonjs/lite";
-import { addToScene, setMeshVisible } from "@babylonjs/lite";
+} from "@/code/Engine";
+import { addToScene, setMeshVisible } from "@/code/Engine";
 import { CustomBoat } from "@/code/Entities/Boats/CustomBoat";
 import { interactWithGlyph } from "@/code/Entities/Maya/MayaTempleGlyphs";
 import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";

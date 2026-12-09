@@ -9,7 +9,7 @@ import {
 	type SceneContext,
 	type Vec3,
 	vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { copyVec3, Quaternion, setVec3 } from "@/code/Lib/Math";
 import { onGpuWorkDone } from "@/code/World/Shader/liteGpuBuffer.js";
 import { Axis } from "./VoxelAabbCollider";

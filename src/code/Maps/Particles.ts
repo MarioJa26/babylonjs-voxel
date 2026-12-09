@@ -10,7 +10,7 @@ import {
 	onBeforeRender,
 	type SceneContext,
 	type Vec3,
-} from "@babylonjs/lite";
+} from "@/code/Engine";
 import { FRAME_WORK_BUDGET } from "@/code/Lib/FrameWorkBudget";
 import { isUiOpen, UiFocus } from "@/code/Lib/GameRuntimeState";
 import { getBlockAndStateByWorldCoordsInto } from "@/code/World/Chunk/ChunkLoadingSystem";

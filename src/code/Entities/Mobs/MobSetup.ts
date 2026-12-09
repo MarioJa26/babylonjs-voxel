@@ -1,4 +1,4 @@
-import type { SceneContext, Vec3 } from "@babylonjs/lite";
+import type { SceneContext, Vec3 } from "@/code/Engine";
 import { Map1 } from "../../Maps/Map1";
 import { Bird } from "./Bird";
 import { Chicken } from "./Chicken";
