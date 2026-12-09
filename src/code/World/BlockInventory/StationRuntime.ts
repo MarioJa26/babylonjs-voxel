@@ -1,4 +1,5 @@
 ﻿import type { Vec3 } from "@babylonjs/lite";
+import { getItemMaxStack } from "@/code/Player/Inventory/ItemRegistry";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import {
 	forgetStation,
@@ -83,7 +84,21 @@ export function tickStationRuntime(dtSec: number, position: Vec3): void {
 	let anyChanged = false;
 
 	for (const station of tracked.values()) {
-		const result = tickStation(station.state, ticks);
+		// The result slot's ceiling belongs to the item being produced, not to
+		// the station: ingots stack to 64, chains cap at 1.
+		const recipe = findStationRecipe(
+			station.kind,
+			station.state.input?.itemId ?? 0,
+		);
+		const maxOutputStack =
+			recipe === undefined ? undefined : getItemMaxStack(recipe.resultId);
+
+		const result = tickStation(
+			station.state,
+			ticks,
+			Number.POSITIVE_INFINITY,
+			maxOutputStack,
+		);
 		// A whetstone craft mutates an Item rather than producing a new one, so
 		// the panel applies the durability write; the runtime just notes it.
 		if (result.completed && station.kind === "whetstone") {

@@ -258,6 +258,19 @@ export function getRegisteredItemById(id: number): ItemDefinition | undefined {
 }
 
 /**
+ * Stack ceiling for an item id, matching what `Item` would use.
+ *
+ * An omitted limit means the 64 default; an explicit 1 (tools, chains) must be
+ * honoured rather than treated as "unset", or a station would merge a
+ * max-stack-1 item past its limit.
+ */
+export function getItemMaxStack(id: number): number {
+	const maxStack = getRegisteredItemById(id)?.maxStack;
+	if (maxStack === undefined) return 1;
+	return maxStack > 1 ? Math.floor(maxStack) : 1;
+}
+
+/**
  * Finds the item that places the supplied block/state pair.
  *
  * Lookup complexity is O(1) through the nested numeric reverse index.

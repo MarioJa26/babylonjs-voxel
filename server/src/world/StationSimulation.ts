@@ -12,8 +12,10 @@
  */
 
 import {
+	findStationRecipe,
 	type ItemStack,
 	isLit,
+	MAX_STATION_OUTPUT_STACK,
 	PHASE_3A_STATION_KINDS,
 	type StationKind,
 	type StationState,
@@ -83,7 +85,16 @@ export class ServerStationStore {
 	/** Stations with a live craft, so idle ones cost nothing to skip. */
 	private readonly active = new Set<string>();
 
-	constructor(private readonly storage: ServerWorldStorage) {}
+	/**
+	 * @param maxStackForItem Resolves an item's stack ceiling. The room passes
+	 *   the item definitions it already loads; the default keeps the store
+	 *   usable headless (and keeps every material at the 64 default).
+	 */
+	constructor(
+		private readonly storage: ServerWorldStorage,
+		private readonly maxStackForItem: (itemId: number) => number = () =>
+			MAX_STATION_OUTPUT_STACK,
+	) {}
 
 	async open(
 		x: number,
@@ -257,7 +268,21 @@ export class ServerStationStore {
 				`${station.output?.itemId ?? 0}:${station.output?.stackSize ?? 0}|` +
 				`${station.smeltProgress}|${station.burnRemaining}`;
 
-			tickStation(station as unknown as StationState, 1);
+			const recipe = findStationRecipe(
+				station.kind,
+				station.input?.itemId ?? 0,
+			);
+			const maxOutputStack =
+				recipe === undefined
+					? MAX_STATION_OUTPUT_STACK
+					: this.maxStackForItem(recipe.resultId);
+
+			tickStation(
+				station as unknown as StationState,
+				1,
+				Number.POSITIVE_INFINITY,
+				maxOutputStack,
+			);
 
 			const after =
 				`${station.input?.itemId ?? 0}:${station.input?.stackSize ?? 0}|` +

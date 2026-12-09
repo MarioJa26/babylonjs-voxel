@@ -12,6 +12,7 @@ import type {
 	RemoteStationState,
 } from "@/code/Network/Remote/RemoteStationManager";
 import { Item } from "@/code/Player/Inventory/Item";
+import { getItemMaxStack } from "@/code/Player/Inventory/ItemRegistry";
 import { ItemSlot } from "@/code/Player/Inventory/ItemSlot";
 import type { Player } from "@/code/Player/Player";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
@@ -25,6 +26,7 @@ import {
 	setWhetstoneRepairHandler,
 } from "./StationRuntime";
 import {
+	canAcceptStationOutput,
 	canProcess,
 	findStationRecipe,
 	type ItemStack,
@@ -105,9 +107,22 @@ export function makeStationItem(stack: ItemStack | null): Item | null {
 
 /** One-line status for the panel. */
 export function describeStation(state: StationState): string {
-	if (state.output !== null) return "Ready — take the result";
-
 	const recipe = findStationRecipe(state.kind, state.input?.itemId ?? 0);
+
+	// A result only blocks the station once it can no longer take the next
+	// craft: a furnace keeps working while its ingot stack has room left.
+	if (
+		state.output !== null &&
+		(recipe === undefined ||
+			!canAcceptStationOutput(
+				state.output,
+				recipe.resultId,
+				recipe.resultCount,
+				getItemMaxStack(recipe.resultId),
+			))
+	) {
+		return "Ready — take the result";
+	}
 
 	if (recipe === undefined) {
 		if (state.input !== null) return "This station cannot use that";

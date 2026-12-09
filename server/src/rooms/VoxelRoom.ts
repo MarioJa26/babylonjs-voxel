@@ -352,6 +352,20 @@ const HELD_ITEM_BLOCK_STATE_MAX = 63;
 
 const validHeldItemIds = new Set(heldItemDefinitions.map((entry) => entry.id));
 
+// Stack ceiling per item id, so a station's result slot respects the item's
+// own limit (chains cap at 1, most materials at 64). Ids absent from the
+// definitions are block-backed items, which use the 64 default.
+const itemMaxStackById = new Map<number, number>(
+	heldItemDefinitions.map((entry) => [
+		entry.id,
+		entry.maxStack > 1 ? Math.floor(entry.maxStack) : 1,
+	]),
+);
+
+function maxStackForItemId(itemId: number): number {
+	return itemMaxStackById.get(itemId) ?? 64;
+}
+
 // Engine perf: tiny integer/boundary checks for per-message validation.
 // Monomorphic number ops; V8 inlines, no allocation.
 function withinWorldBoundary(x: number, y: number, z: number): boolean {
@@ -1014,7 +1028,10 @@ export class VoxelRoom extends Room {
 			this.worldStorage,
 			this.seedAsInt,
 		);
-		this.stationStore = new ServerStationStore(this.worldStorage);
+		this.stationStore = new ServerStationStore(
+			this.worldStorage,
+			maxStackForItemId,
+		);
 
 		// Authoritative water simulation. Shares the client's WaterSimulation
 		// class (single definition) — only the block access and scheduler are

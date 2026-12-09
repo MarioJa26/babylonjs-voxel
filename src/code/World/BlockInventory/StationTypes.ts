@@ -105,6 +105,35 @@ export function isFuel(itemId: number): boolean {
 	return fuelValueFor(itemId) > 0;
 }
 
+/**
+ * Fallback stack ceiling for a station's result slot.
+ *
+ * Stations hold item ids, not `Item` instances, so this module cannot read the
+ * item registry itself. Callers that have the definitions pass the real limit
+ * into `tickStation`; this constant matches `Item`'s default for when they
+ * cannot (headless tests, a station ticking before the registry has loaded).
+ */
+export const MAX_STATION_OUTPUT_STACK = 64;
+
+/**
+ * Whether the result slot can take one more craft.
+ *
+ * A slot is not "full" merely because something sits in it: a furnace keeps
+ * smelting into the stack it is building, and only stops when the next craft
+ * would overflow the stack or produce a different item. `maxStack` is the
+ * item's own ceiling (chains and tools cap at 1, most materials at 64).
+ */
+export function canAcceptStationOutput(
+	output: ItemStack | null,
+	itemId: number,
+	count: number,
+	maxStack: number = MAX_STATION_OUTPUT_STACK,
+): boolean {
+	if (output === null) return true;
+	if (output.itemId !== itemId) return false;
+	return output.stackSize + count <= maxStack;
+}
+
 // ─── Item ids used by the Phase 3a recipes ───
 export const ITEM_PLANKS = 35;
 export const ITEM_COAL = 1019;
@@ -416,11 +445,17 @@ export function isLit(state: StationState): boolean {
  *     Progress does not need a burn, because the wood being converted is the heat.
  *   - fuel-as-fuel (furnace): one unit when a burn starts, supplying many
  *     ticks; progress needs a live burn; the input slot supplies the material.
+ *
+ * `maxOutputStack` is the stack ceiling of the item being produced. Callers
+ * with access to the item definitions should pass the real limit: a chain caps
+ * at 1 while an ingot caps at 64, and using one number for both either merges
+ * chains past their limit or stops ingots early.
  */
 export function tickStation(
 	state: StationState,
 	ticks = 1,
 	toolTier = Number.POSITIVE_INFINITY,
+	maxOutputStack = MAX_STATION_OUTPUT_STACK,
 ): StationTickResult {
 	const recipe = findStationRecipe(state.kind, state.input?.itemId ?? 0);
 
@@ -442,9 +477,19 @@ export function tickStation(
 	const isRepair = recipe.resultId === 0;
 	const fuelIsMaterial = recipe.fuelIsMaterial === true;
 
-	// Refuse to start work with nowhere to put the result. This is what stops an
-	// output-full furnace from eating ore.
-	if (!isRepair && state.output !== null) {
+	// Refuse to start work with nowhere to put the result. A partly filled slot
+	// is not full: the furnace keeps smelting into the same stack until it hits
+	// the ceiling. This is what stops an output-full furnace from eating ore
+	// while still letting it work through a whole stack of ore.
+	if (
+		!isRepair &&
+		!canAcceptStationOutput(
+			state.output,
+			recipe.resultId,
+			recipe.resultCount,
+			maxOutputStack,
+		)
+	) {
 		return NO_CHANGE;
 	}
 
@@ -493,7 +538,13 @@ export function tickStation(
 		if (state.input.stackSize <= 0) state.input = null;
 	}
 
-	state.output = { itemId: recipe.resultId, stackSize: recipe.resultCount };
+	// Merge rather than replace: the guard above only let us here when the slot
+	// was empty or already held the same item with room for this craft.
+	if (state.output === null) {
+		state.output = { itemId: recipe.resultId, stackSize: recipe.resultCount };
+	} else {
+		state.output.stackSize += recipe.resultCount;
+	}
 	return { completed: true, burnedFuel: false, changed: true };
 }
 
