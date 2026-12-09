@@ -1030,16 +1030,39 @@ export async function decompressBlobs(
 		payloads.push(raw.subarray(DEFLATE_HEADER_BYTES));
 	}
 
-	for (let start = 0; start < indexes.length; start += CODEC_WAVE_SIZE) {
-		const end = Math.min(start + CODEC_WAVE_SIZE, indexes.length);
+	const inflated = await inflateBatch(payloads, outLens);
+
+	for (let k = 0; k < indexes.length; k++) {
+		results[indexes[k]] = inflated[k];
+	}
+
+	return results;
+}
+
+/**
+ * Inflate raw deflate payloads with their declared output lengths.
+ *
+ * Same dispatch and fallback as decompressBlobs, but for payloads that carry
+ * no storage framing: one batched worker message per wave, an inline
+ * per-item retry when the batch cannot produce an item, and `undefined` for
+ * an item that fails both. Never rejects.
+ */
+export async function inflateBatch(
+	payloads: readonly Uint8Array[],
+	outLens: readonly number[],
+): Promise<(Uint8Array | undefined)[]> {
+	const count = payloads.length;
+	const results = new Array<Uint8Array | undefined>(count);
+
+	for (let start = 0; start < count; start += CODEC_WAVE_SIZE) {
+		const end = Math.min(start + CODEC_WAVE_SIZE, count);
 		const waveLength = end - start;
 		const items = new Array<Uint8Array>(waveLength);
 		const lens = new Array<number>(waveLength);
 
 		for (let k = 0; k < waveLength; k++) {
-			const offset = start + k;
-			items[k] = payloads[offset];
-			lens[k] = outLens[offset];
+			items[k] = payloads[start + k];
+			lens[k] = outLens[start + k];
 		}
 
 		let wave: BatchResults;
@@ -1053,24 +1076,23 @@ export async function decompressBlobs(
 		const fallbacks: Promise<void>[] = [];
 
 		for (let k = 0; k < waveLength; k++) {
-			const target = indexes[start + k];
 			const outLen = lens[k];
 			const out = wave[k];
 
 			if (matchesDeclaredLength(out, outLen)) {
-				results[target] = out;
+				results[start + k] = out;
 				continue;
 			}
 
-			const payload = items[k];
+			const index = start + k;
 
 			fallbacks.push(
-				inflateInto(payload, outLen).then(
+				inflateInto(items[k], outLen).then(
 					(bytes) => {
-						results[target] = bytes;
+						results[index] = bytes;
 					},
 					() => {
-						results[target] = undefined;
+						results[index] = undefined;
 					},
 				),
 			);

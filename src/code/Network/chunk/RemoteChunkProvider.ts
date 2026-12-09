@@ -44,6 +44,7 @@ import { priorityForChunk } from "../../World/Chunk/Loading/ChunkPriority";
 import { mpLocalCacheName } from "../../World/Core/WorldContext";
 import {
 	frameDeflated,
+	inflateBatch,
 	inflateInto,
 } from "../../World/Storage/BlobCompression";
 import {
@@ -609,9 +610,6 @@ export class RemoteChunkProvider {
 
 		const writes = new Array<ChunkWrite>(acceptedCount);
 		const successfulIndices = new Array<number>(acceptedCount);
-		const tasks = new Array<Promise<InflatedResult>>(
-			RemoteChunkProvider.INFLATE_WINDOW_SIZE,
-		);
 
 		let writeCount = 0;
 		let budgetPacedEntries = 0;
@@ -650,19 +648,14 @@ export class RemoteChunkProvider {
 					writeCount++;
 				}
 			} else {
-				tasks.length = taskCount;
-
-				for (let offset = 0; offset < taskCount; offset++) {
-					const acceptedIndex = windowStart + offset;
-
-					tasks[offset] = this.inflateAndValidateEntry(
-						entries[sourceIndices[acceptedIndex]],
-						keys[acceptedIndex],
-						pendingEntries[acceptedIndex],
-					);
-				}
-
-				const windowResults = await Promise.all(tasks);
+				const windowResults = await this.inflateWindow(
+					entries,
+					sourceIndices,
+					keys,
+					pendingEntries,
+					windowStart,
+					taskCount,
+				);
 
 				for (let offset = 0; offset < taskCount; offset++) {
 					const write = windowResults[offset];
@@ -767,6 +760,97 @@ export class RemoteChunkProvider {
 			inflateMs: performance.now() - inflateStartMs,
 			chunkResponses: 1,
 		});
+
+		return this.finishInflatedEntry(entry, key, expectedPending, blob);
+	}
+
+	/**
+	 * Inflate one window of entries in a single batched codec message, then
+	 * validate each result.
+	 *
+	 * The window is INFLATE_WINDOW_SIZE entries, so peak memory and the
+	 * per-item fallback behaviour match the inline path; the difference is
+	 * that the deflate work happens once per window off the main thread
+	 * instead of once per entry on it.
+	 */
+	private async inflateWindow(
+		entries: readonly DeflatedChunk[],
+		sourceIndices: readonly number[],
+		keys: readonly bigint[],
+		pendingEntries: readonly PendingChunk[],
+		windowStart: number,
+		taskCount: number,
+	): Promise<InflatedResult[]> {
+		const payloads = new Array<Uint8Array>(taskCount);
+		const outLens = new Array<number>(taskCount);
+		let totalBytes = 0;
+
+		for (let offset = 0; offset < taskCount; offset++) {
+			const acceptedIndex = windowStart + offset;
+			const entry = entries[sourceIndices[acceptedIndex]];
+
+			payloads[offset] = entry.deflated;
+			outLens[offset] = entry.origLen;
+			totalBytes += entry.origLen;
+		}
+
+		const inflateStartMs = performance.now();
+		const blobs = await inflateBatch(payloads, outLens);
+
+		let inflatedCount = 0;
+
+		for (let offset = 0; offset < taskCount; offset++) {
+			if (blobs[offset] !== undefined) inflatedCount++;
+		}
+
+		notePipelineWork({
+			inflateBytes: totalBytes,
+			inflateMs: performance.now() - inflateStartMs,
+			chunkResponses: inflatedCount,
+			chunksAbandoned: taskCount - inflatedCount,
+		});
+
+		const results = new Array<InflatedResult>(taskCount);
+
+		for (let offset = 0; offset < taskCount; offset++) {
+			const acceptedIndex = windowStart + offset;
+
+			results[offset] = this.finishInflatedEntry(
+				entries[sourceIndices[acceptedIndex]],
+				keys[acceptedIndex],
+				pendingEntries[acceptedIndex],
+				blobs[offset],
+			);
+		}
+
+		return results;
+	}
+
+	/**
+	 * Validate, deserialize and resolve one already-inflated entry.
+	 *
+	 * `blob` is undefined when the codec could not inflate the payload; that
+	 * is the same abandonment path as a thrown inline inflate.
+	 */
+	private finishInflatedEntry(
+		entry: DeflatedChunk,
+		key: bigint,
+		expectedPending: PendingChunk,
+		blob: Uint8Array | undefined,
+	): InflatedResult {
+		if (blob === undefined) {
+			console.warn(`[RemoteChunkProvider] failed to inflate chunk ${key}`);
+
+			noteChunkStage(ChunkPipelineStage.Abandoned);
+
+			this.rejectPendingIfCurrent(
+				key,
+				expectedPending,
+				new ChunkProtocolError("Chunk payload failed to decompress"),
+			);
+
+			return null;
+		}
 
 		if (!this.isPendingCurrent(key, expectedPending)) {
 			noteChunkStage(ChunkPipelineStage.Abandoned);
