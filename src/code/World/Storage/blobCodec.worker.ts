@@ -2,12 +2,16 @@
  * Batched native deflate/inflate worker.
  *
  * Protocol:
- *   in:  { id, op, items, outLens? } — op is a BlobCodecOp numeric value
- *   out: { id, ok: true, results }
+ *   in:  { id, op, packed, lengths, outLens? } — op is a BlobCodecOp numeric
+ *        value; `packed` is one transferred buffer holding every item back to
+ *        back and `lengths` slices it.
+ *   out: { id, ok: true, results, recycle? } — `recycle` is the packed input
+ *        buffer, transferred back for the sender to reuse.
  *   out: { id, ok: false }
  *
  * Performance:
  * - One message per wave.
+ * - One packed input buffer instead of one structured-cloned view per item.
  * - Native CompressionStream / DecompressionStream.
  * - Bounded concurrent streams to control peak memory usage.
  * - Inflate writes directly into its final, exact-sized output buffer.
@@ -29,7 +33,12 @@ const MAX_CONCURRENT_CODECS = 8;
 type CodecRequest = {
 	id: number;
 	op: BlobCodecOp;
-	items: Uint8Array<ArrayBuffer>[];
+	/**
+	 * One buffer holding every item back to back; `lengths` slices it.
+	 * Transferred in, then transferred back with the response for reuse.
+	 */
+	packed: ArrayBuffer;
+	lengths: number[];
 	outLens?: number[];
 };
 
@@ -37,6 +46,8 @@ type CodecSuccessResponse = {
 	id: number;
 	ok: true;
 	results: (Uint8Array<ArrayBuffer> | null)[];
+	/** The packed input buffer, handed back so the sender can reuse it. */
+	recycle?: ArrayBuffer;
 };
 
 type CodecFailureResponse = {
@@ -68,7 +79,8 @@ function isValidEnvelope(value: unknown): value is CodecRequest {
 	const request = value as {
 		id?: unknown;
 		op?: unknown;
-		items?: unknown;
+		packed?: unknown;
+		lengths?: unknown;
 		outLens?: unknown;
 	};
 
@@ -83,19 +95,29 @@ function isValidEnvelope(value: unknown): value is CodecRequest {
 		return false;
 	}
 
-	if (!Array.isArray(request.items)) {
+	if (!(request.packed instanceof ArrayBuffer)) {
 		return false;
 	}
 
-	const items = request.items;
+	if (!Array.isArray(request.lengths)) {
+		return false;
+	}
 
-	for (let i = 0; i < items.length; i++) {
-		const item = items[i];
+	const packed = request.packed;
+	const lengths = request.lengths;
+	let totalLength = 0;
 
-		if (
-			!(item instanceof Uint8Array) ||
-			!(item.buffer instanceof ArrayBuffer)
-		) {
+	for (let i = 0; i < lengths.length; i++) {
+		const length = lengths[i];
+
+		if (typeof length !== "number" || !Number.isInteger(length) || length < 0) {
+			return false;
+		}
+
+		totalLength += length;
+
+		// Every view must stay inside the packed buffer.
+		if (totalLength > packed.byteLength) {
 			return false;
 		}
 	}
@@ -107,7 +129,7 @@ function isValidEnvelope(value: unknown): value is CodecRequest {
 
 		const outLens = request.outLens;
 
-		if (outLens.length !== items.length) {
+		if (outLens.length !== lengths.length) {
 			return false;
 		}
 
@@ -313,12 +335,26 @@ async function deflateItem(
  * workers claim distinct items. Results remain in original input order.
  */
 async function processBatch(request: CodecRequest): Promise<void> {
-	const { id, op, items } = request;
-	const count = items.length;
+	const { id, op, packed, lengths } = request;
+	const count = lengths.length;
 
 	if (op === BlobCodecOp.Inflate && request.outLens === undefined) {
 		postFailure(id);
 		return;
+	}
+
+	/*
+	 * Slice the packed input once into per-item views. No bytes are copied:
+	 * every view aliases the transferred buffer, which stays alive until the
+	 * whole wave (and therefore every codec stream consuming it) finishes.
+	 */
+	const items = new Array<Uint8Array<ArrayBuffer>>(count);
+	let offset = 0;
+
+	for (let i = 0; i < count; i++) {
+		const length = lengths[i];
+		items[i] = new Uint8Array(packed, offset, length);
+		offset += length;
 	}
 
 	/*
@@ -408,6 +444,16 @@ async function processBatch(request: CodecRequest): Promise<void> {
 		ok: true,
 		results,
 	};
+
+	/*
+	 * Hand the packed input buffer back for reuse. Guard against the
+	 * (theoretically impossible) case of a result aliasing it, which would
+	 * otherwise appear twice in the transfer list.
+	 */
+	if (!ownedBuffers.has(packed)) {
+		response.recycle = packed;
+		transfers.push(packed);
+	}
 
 	self.postMessage(response, transfers);
 }

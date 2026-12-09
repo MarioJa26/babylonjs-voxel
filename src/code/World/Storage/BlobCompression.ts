@@ -46,9 +46,9 @@ const FORMAT = "deflate";
 /**
  * Items per worker message, and the size at which the coalescer flushes early.
  *
- * 64 × ~64 KB is a ~4 MB structured clone per direction, which is a reasonable
- * unit of work for one worker and the point at which waiting for more
- * neighbours stops paying.
+ * 64 × ~64 KB is a ~4 MB packed copy per wave, which is a reasonable unit of
+ * work for one worker and the point at which waiting for more neighbours
+ * stops paying.
  */
 const CODEC_WAVE_SIZE = 64;
 
@@ -227,7 +227,7 @@ type PendingCodecRequest = {
 };
 
 type CodecWorkerResponse =
-	| { id: number; ok: true; results: unknown }
+	| { id: number; ok: true; results: unknown; recycle?: ArrayBuffer }
 	| { id: number; ok: false };
 
 let codecWorker: Worker | null | undefined;
@@ -295,6 +295,17 @@ function ensureCodecWorker(): Worker | null {
 
 		worker.onmessage = (event: MessageEvent<CodecWorkerResponse>): void => {
 			const response = event.data;
+
+			/*
+			 * Recycle the packed input buffer even if the request was already
+			 * settled (for example a worker replacement rejected it): the
+			 * worker that produced this response is alive and transferred a
+			 * valid buffer back.
+			 */
+			if (response.ok && response.recycle instanceof ArrayBuffer) {
+				releasePackedInput(response.recycle);
+			}
+
 			const pending = pendingCodecRequests.get(response.id);
 
 			if (pending === undefined) {
@@ -330,10 +341,57 @@ function ensureCodecWorker(): Worker | null {
 }
 
 /**
+ * Transferable input buffers the codec worker sends back after a wave.
+ *
+ * Structured-cloning an array of views is per-item overhead plus one
+ * allocation per view; packing the wave into one buffer is a single
+ * allocation and a plain memcpy. The buffer is transferred to the worker
+ * (zero-copy) and transferred back with the response, so a steady-state
+ * session reuses a handful of buffers instead of allocating ~4 MB per wave.
+ */
+const packedInputPool: ArrayBuffer[] = [];
+const MAX_POOLED_INPUTS = 4;
+
+function acquirePackedInput(byteLength: number): ArrayBuffer {
+	let bestIndex = -1;
+
+	for (let i = 0; i < packedInputPool.length; i++) {
+		const buffer = packedInputPool[i];
+
+		if (
+			buffer.byteLength >= byteLength &&
+			(bestIndex === -1 ||
+				buffer.byteLength < packedInputPool[bestIndex].byteLength)
+		) {
+			bestIndex = i;
+		}
+	}
+
+	if (bestIndex !== -1) {
+		const buffer = packedInputPool[bestIndex];
+		packedInputPool[bestIndex] = packedInputPool[packedInputPool.length - 1];
+		packedInputPool.pop();
+		return buffer;
+	}
+
+	return new ArrayBuffer(byteLength);
+}
+
+function releasePackedInput(buffer: ArrayBuffer): void {
+	if (buffer.byteLength === 0 || packedInputPool.length >= MAX_POOLED_INPUTS) {
+		return;
+	}
+
+	packedInputPool.push(buffer);
+}
+
+/**
  * Send one wave to the codec worker.
  *
- * Inputs are cloned, not transferred: the caller keeps its buffers. Every
- * result comes back on its own ArrayBuffer, transferred as a group.
+ * The caller keeps its buffers: payloads are copied once into one packed
+ * transferable buffer, so the worker owns that buffer outright instead of
+ * structured-cloning every item. Every result comes back on its own
+ * ArrayBuffer, transferred as a group.
  */
 function codecWorkerBatch(
 	worker: Worker,
@@ -351,6 +409,24 @@ function codecWorkerBatch(
 		nextCodecRequestId = 1;
 	}
 
+	let totalLength = 0;
+
+	for (let i = 0; i < items.length; i++) {
+		totalLength += items[i].byteLength;
+	}
+
+	const packed = acquirePackedInput(totalLength);
+	const lengths = new Array<number>(items.length);
+	const packedBytes = new Uint8Array(packed);
+	let offset = 0;
+
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		lengths[i] = item.byteLength;
+		packedBytes.set(item, offset);
+		offset += item.byteLength;
+	}
+
 	return new Promise<BatchResults>((resolve, reject) => {
 		pendingCodecRequests.set(id, {
 			resolve,
@@ -362,17 +438,22 @@ function codecWorkerBatch(
 			 * The wire protocol carries the shared numeric enum directly; the
 			 * worker rejects anything that is not a BlobCodecOp value.
 			 */
-			worker.postMessage({
-				id,
-				op,
-				items,
-				outLens: op === BlobCodecOp.Inflate ? outLens : EMPTY_OUT_LENS,
-			});
+			worker.postMessage(
+				{
+					id,
+					op,
+					packed,
+					lengths,
+					outLens: op === BlobCodecOp.Inflate ? outLens : EMPTY_OUT_LENS,
+				},
+				[packed],
+			);
 		} catch (error) {
 			/*
 			 * postMessage can throw synchronously, for example during worker
 			 * termination or structured cloning. Remove the pending entry so it
-			 * cannot leak forever.
+			 * cannot leak forever. `packed` may or may not have been detached,
+			 * so it is deliberately not returned to the pool.
 			 */
 			pendingCodecRequests.delete(id);
 
