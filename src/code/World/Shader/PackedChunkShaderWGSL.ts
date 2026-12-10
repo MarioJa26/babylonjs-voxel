@@ -80,6 +80,17 @@ export interface VertexShaderOptions {
 	 * computed and exported for nothing. Ignored (always false) with bakeShade.
 	 */
 	normal?: boolean;
+	/**
+	 * Indirect-draw variant. The per-draw constants (arena, chunk-offset base)
+	 * arrive through the `position` vertex stream instead of thin-instance
+	 * metadata, and the face is selected by `@builtin(instance_index)`, which
+	 * WebGPU starts at the draw's `firstInstance`. Pair with
+	 * `setMeshIndexedIndirect`, whose argument buffer carries `firstInstance`.
+	 *
+	 * The mesh geometry must be created from storage buffers and its position
+	 * stream must contain, per vertex, `(arena, offsetBase, 0)`.
+	 */
+	vertexParams?: boolean;
 }
 
 type ResolvedVertexShaderOptions = Required<VertexShaderOptions>;
@@ -559,6 +570,10 @@ export function buildPackedVertexWGSL(
 
 		// bakeShade replaces vNormal as well.
 		normal: !bakeShade && (opts.normal ?? true),
+
+		// Every packed chunk mesh now draws through the indirect path, so this
+		// is the default. A legacy thin-instance consumer must opt out.
+		vertexParams: opts.vertexParams ?? true,
 	};
 
 	/*
@@ -797,14 +812,21 @@ fn mainVertex(
 ) -> VSOut {
     var out : VSOut;
 
-    let faceBase = u32(input.instData.x);
+${o.vertexParams
+			? `    // Indirect-draw variant: constants ride the position stream and
+    // instanceIndex already includes the draw's firstInstance.
+    let arena = u32(input.position.x);
+    let offsetBase = u32(input.position.y);
+
+    let face = loadFace(arena, instanceIndex);`
+			: `    let faceBase = u32(input.instData.x);
     let arena = u32(input.instData.y);
     let offsetBase = u32(input.instData.z);
 
     let face = loadFace(
         arena,
         faceBase + instanceIndex
-    );
+    );`}
 
     let faceX = face.x;
     let faceY = face.y;

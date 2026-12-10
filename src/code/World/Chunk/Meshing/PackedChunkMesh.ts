@@ -1,48 +1,41 @@
 /**
- * GPU face-decoding mesh layer (thin-instance variant).
+ * GPU face-decoding mesh layer (indirect-draw variant).
  *
  * Every chunk face is drawn as one instance of a single shared quad
- * (4 verts / 6 indices). Packed face data lives in a global storage buffer
+ * (4 vertices / 6 indices). Packed face data lives in a global storage buffer
  * (faceData) and per-group chunk origins in a second global buffer
- * (chunkOffsets). The vertex shader selects the face via
- * `@builtin(instance_index)` combined with a per-mesh `faceBase` offset that is
- * carried in the compact per-instance record (instData.x).
+ * (chunkOffsets). The vertex shader selects the face with
+ * `@builtin(instance_index)`, which WebGPU starts at the draw's
+ * `firstInstance`; that word is the mesh's face base.
  *
  * Each face is 3 u32 words (12 bytes — see QuadBuffer.ts for the bit layout);
  * the per-face local chunk index (0..63) is OR'd into word2 byte 3 during
- * merged-group assembly, and the group's chunkOffsets base rides in the
- * instance record (instData.z), so no 4th word is needed.
+ * merged-group assembly.
  *
- * Babylon Lite 1.11 has no instanced-draw support in the plain ShaderMaterial
- * path (drawIndexed is called with no instance count), but it DOES support
- * thin instances: a mesh with `mesh.thinInstances` set is drawn `ti.count`
- * times, each with a `@builtin(instance_index)`, and the instance data is
- * supplied as a vertex buffer. We exploit that — and, via a patch-package
- * patch to lite ("compact instance mode", ti.compact), each instance carries
- * only ONE vec4<f32> instead of a full 4x4 matrix:
- *   instData.x = faceBase · instData.y = arena index · instData.z = offsetBase
- * Each mesh gets `ti.count = faceCount`. The patched Lite layout binds compact
- * metadata records as a per-vertex buffer. The four records are
- * identical, so every face reuses the same metadata while the shader reads
- * `faceData[faceBase + instanceIndex]`.
+ * Draw arguments live in one shared `drawIndexedIndirect` allocation
+ * (`setMeshIndexedIndirect`), so a compute pass can later rewrite
+ * `instanceCount`/`firstInstance` on the GPU with no CPU readback. The two
+ * remaining per-draw constants (arena index, chunkOffsets base) ride in the
+ * mesh's four-vertex position stream, which the vertex shader reads as
+ * ordinary vertex data. There is no thin-instance metadata buffer.
  *
- * Because `setShaderStorageBuffer` is material-wide, all meshes share ONE arena;
- * each mesh only carries its integer `faceBase` offset via the instance record.
- * No thin-instance colors, no identity-matrix arrays, no per-mesh storage
- * buffers.
+ * Because `setShaderStorageBuffer` is material-wide, all meshes share ONE
+ * arena set; each mesh only carries its integer face base in the indirect
+ * record.
  */
 import {
 	addToScene,
-	createMeshFromData,
+	createMeshFromStorageBuffer,
 	createStorageBuffer,
 	type EngineContext,
 	type Mesh,
+	rebuildSceneRenderables,
 	removeFromScene,
 	type SceneContext,
 	type ShaderMaterial,
+	setMeshIndexedIndirect,
 	type StorageBuffer,
 	setShaderStorageBuffer,
-	setThinInstances,
 	updateStorageBuffer,
 } from "@/code/Engine";
 import { GPU_RETIREMENT_QUEUE } from "@/code/Lib/GpuRetirementQueue";
@@ -55,36 +48,10 @@ import { setMeshBaseVisible } from "../../Occlusion/MeshVisibility.js";
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import type { MergedFaceRange } from "./MergedMeshManager.js";
 
-// Babylon Lite's public type surface omits the thinInstances field and a few
-// runtime-only fields this module relies on. These local extension interfaces
-// describe the real shape so we can use a single, direct cast.
+// Babylon Lite's public type surface omits the device handle this module
+// reads for its limits. This local extension describes the real shape.
 interface EngineWithDevice extends EngineContext {
 	_device: GPUDevice;
-}
-interface PackedMesh extends Mesh {
-	thinInstances?: {
-		matrices: Float32Array;
-		count: number;
-		/** Compact instance mode (patch-package patch to lite): each instance
-		 *  is a single vec4<f32> (16 B) instead of a full mat4 (64 B). */
-		compact?: boolean;
-		/** Reuse the first compact record for every face instance. */
-		compactConstant?: boolean;
-		_capacity: number;
-		_version: number;
-		_gpuBuffer: GPUBuffer | null;
-		_gpuBufferStorage: boolean;
-		_gpuVersion: number;
-		_dirtyMin: number;
-		_dirtyMax: number;
-		_colorVersion?: number;
-		_colorDirtyMin?: number;
-		_colorDirtyMax?: number;
-		_colorGpuBuffer?: GPUBuffer | null;
-		_colorGpuBufferStorage?: boolean;
-		_colorGpuVersion?: number;
-		_gpuCullingEnabled?: boolean;
-	};
 }
 
 export const USE_GPU_FACE_DECODING = true;
@@ -96,29 +63,23 @@ const OFFSETS_PER_GROUP = MAX_LOCAL; // vec4 entries per group block
 // equivalent to `* OFFSETS_PER_GROUP` / `/ OFFSETS_PER_GROUP`.
 const OFFSETS_PER_GROUP_SHIFT = 6;
 
-const SHARED_QUAD_POSITIONS = new Float32Array([
-	0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1,
-]);
-const SHARED_QUAD_NORMALS = new Float32Array(12);
 const SHARED_QUAD_INDICES = new Uint32Array([0, 2, 1, 0, 3, 2]);
 
-// Compact per-instance record layout: one vec4<f32> (4 floats) per face,
-// written by buildInstanceData and read by the shader as `instData`:
-//   x = faceBase · y = arena index · z = chunkOffsets base · w = unused
-const INSTANCE_FLOATS = 4;
-// Compact thin-instance stride in bytes (one vec4<f32> per face). Mirrors
-// lite's `thin-instance-gpu.js` so the diagnostic byte counts match what the
-// driver actually receives.
-const INSTANCE_STRIDE_BYTES = INSTANCE_FLOATS * 4;
-const CONSTANT_INSTANCE_VERTEX_COUNT = 4;
-const CONSTANT_INSTANCE_DATA_ELEMENTS =
-	CONSTANT_INSTANCE_VERTEX_COUNT * INSTANCE_FLOATS;
-const FACE_BASE_INSTANCE_INDEX = 0;
-const ARENA_INSTANCE_INDEX = 1;
-const OFFSET_BASE_INSTANCE_INDEX = 2;
+// Indirect draw arguments (WebGPU `drawIndexedIndirect` layout), one record
+// per packed mesh: indexCount, instanceCount, firstIndex, baseVertex,
+// firstInstance. `firstInstance` is the mesh's face base, so the vertex shader
+// selects faces with `@builtin(instance_index)` and no per-face metadata
+// buffer exists at all.
+const INDIRECT_WORDS_PER_DRAW = 5;
+const INDIRECT_BYTES_PER_DRAW = INDIRECT_WORDS_PER_DRAW * 4;
 
-// Retain the existing safety limit.
-const MAX_INSTANCE_DATA_ELEMENTS = 1 << 23;
+// Position stream layout: four vertices of (arena, offsetBase, 0). The vertex
+// shader reads the two constants from it (see VertexShaderOptions
+// `vertexParams`), which is what lets the draw stay indexed-indirect without a
+// thin-instance attribute.
+const PARAMS_VERTEX_COUNT = 4;
+const PARAMS_VERTEX_FLOATS = 3;
+const PARAMS_BYTES = PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS * 4;
 
 const MAX_FREE_INTERVAL_POOL_SIZE = 4096;
 
@@ -133,8 +94,13 @@ interface PackedMeshState {
 	faceCount: number;
 	offsetBase: number;
 
-	instanceMatrices?: Float32Array;
-	instanceLanesValid?: number;
+	/**
+	 * Four-vertex position stream carrying (arena, offsetBase, 0). Replaces the
+	 * thin-instance metadata buffer: the constants are per mesh, not per face.
+	 */
+	paramsBuffer: StorageBuffer;
+	/** Slot in the shared indirect-arguments buffer. */
+	indirectSlot: number;
 
 	boundMin?: [number, number, number];
 	boundMax?: [number, number, number];
@@ -265,6 +231,201 @@ let offsetCapacityGroups = 0;
 let offsetUsedGroups = 0;
 const offsetFree: number[] = []; // free block indices
 
+// ── Indirect draw arguments ─────────────────────────────────────────────────
+// One shared allocation holds every packed mesh's `drawIndexedIndirect`
+// record, and one shared index allocation holds the quad topology for all
+// meshes. This replaces per-mesh thin-instance metadata entirely: the draw's
+// `firstInstance` selects the face block and the vertex shader reads
+// (arena, offsetBase) from the mesh's position stream.
+let sharedQuadIndexBuffer: StorageBuffer | null = null;
+
+let indirectBuffer: StorageBuffer | null = null;
+let indirectCpu = new Uint32Array(0);
+let indirectCapacity = 0;
+let indirectHighWater = 0;
+const indirectFreeSlots: number[] = [];
+
+// Initial slot count. Sized so normal streaming never grows the allocation:
+// growth rebinds every live mesh, and any render bundle recorded against the
+// previous allocation keeps reading it until the next bundle rebuild, so a
+// grow mid-stream can strand draws on a retired buffer. 32k slots is 640 KiB
+// and covers the live mesh count (groups x 3 layers) with an order of
+// magnitude to spare; the doubling path in ensureIndirectCapacity remains as
+// a safety net and forces a renderable rebuild when it ever runs.
+const INDIRECT_INITIAL_SLOTS = 1 << 15;
+
+/**
+ * Grow the indirect-arguments allocation, preserving live records.
+ *
+ * Every draw borrows a byte range of this buffer, so growth rebinds all live
+ * meshes to the new allocation and rebuilds the scene renderables so cached
+ * render bundles are re-recorded against it. The previous allocation is
+ * retired through the shared GPU queue rather than destroyed while a
+ * submitted frame may still read it.
+ */
+function ensureIndirectCapacity(slots: number): void {
+	const engine = engineRef;
+
+	if (!engine || slots <= indirectCapacity) return;
+
+	let capacity =
+		indirectCapacity === 0 ? INDIRECT_INITIAL_SLOTS : indirectCapacity;
+	while (capacity < slots) capacity *= 2;
+
+	const cpu = new Uint32Array(capacity * INDIRECT_WORDS_PER_DRAW);
+	cpu.set(indirectCpu.subarray(0, indirectHighWater * INDIRECT_WORDS_PER_DRAW));
+
+	const buffer = createStorageBuffer(engine, cpu.byteLength, {
+		label: "packed-chunk-indirect",
+		indirect: true,
+	});
+
+	updateStorageBuffer(engine, buffer, new Uint8Array(cpu.buffer));
+
+	const previous = indirectBuffer;
+
+	indirectBuffer = buffer;
+	indirectCpu = cpu;
+	indirectCapacity = capacity;
+
+	if (previous) {
+		console.warn(
+			`[PackedChunkMesh] indirect-arguments buffer grew to ${capacity} ` +
+				`slots; rebinding live meshes.`,
+		);
+		for (const [mesh, state] of meshState) {
+			setMeshIndexedIndirect(
+				mesh,
+				buffer,
+				state.indirectSlot * INDIRECT_BYTES_PER_DRAW,
+			);
+		}
+
+		// Re-record render bundles against the new allocation.
+		if (sceneRef) {
+			void rebuildSceneRenderables(sceneRef);
+		}
+
+		GPU_RETIREMENT_QUEUE.retireStorageBuffer(previous);
+	}
+}
+
+function allocIndirectSlot(): number {
+	const reused = indirectFreeSlots.pop();
+
+	if (reused !== undefined) return reused;
+
+	const slot = indirectHighWater++;
+	ensureIndirectCapacity(indirectHighWater);
+	return slot;
+}
+
+function releaseIndirectSlot(slot: number): void {
+	indirectFreeSlots.push(slot);
+}
+
+/**
+ * Publish one mesh's draw arguments. Only the instance count and face base
+ * vary; the indexed topology prefix is constant.
+ */
+function writeIndirectArgs(
+	state: PackedMeshState,
+	faceBase: number,
+	faceCount: number,
+): void {
+	const engine = engineRef;
+	const buffer = indirectBuffer;
+
+	if (!engine || !buffer) {
+		console.error(
+			"[PackedChunkMesh] indirect arguments written before buffer init.",
+		);
+		return;
+	}
+
+	const slot = state.indirectSlot;
+	const word = slot * INDIRECT_WORDS_PER_DRAW;
+	const words = indirectCpu;
+
+	words[word] = SHARED_QUAD_INDICES.length; // indexCount
+	words[word + 1] = faceCount; // instanceCount
+	words[word + 2] = 0; // firstIndex
+	words[word + 3] = 0; // baseVertex
+	words[word + 4] = faceBase; // firstInstance
+
+	updateStorageBuffer(
+		engine,
+		buffer,
+		words.subarray(word, word + INDIRECT_WORDS_PER_DRAW),
+		slot * INDIRECT_BYTES_PER_DRAW,
+	);
+
+	_instanceUploadBytes += INDIRECT_BYTES_PER_DRAW;
+	_instanceUploadCalls++;
+}
+
+/**
+ * Zero a slot's record so a stale recorded draw (if one executes before the
+ * next bundle rebuild) draws nothing instead of another mesh's faces.
+ */
+function clearIndirectArgs(slot: number): void {
+	const engine = engineRef;
+	const buffer = indirectBuffer;
+
+	if (!engine || !buffer) return;
+
+	const word = slot * INDIRECT_WORDS_PER_DRAW;
+	const words = indirectCpu;
+
+	words[word] = SHARED_QUAD_INDICES.length;
+	words[word + 1] = 0;
+	words[word + 2] = 0;
+	words[word + 3] = 0;
+	words[word + 4] = 0;
+
+	updateStorageBuffer(
+		engine,
+		buffer,
+		words.subarray(word, word + INDIRECT_WORDS_PER_DRAW),
+		slot * INDIRECT_BYTES_PER_DRAW,
+	);
+}
+
+/** Write (arena, offsetBase) into a mesh's four-vertex position stream. */
+function writeParams(
+	buffer: StorageBuffer,
+	arena: number,
+	offsetBase: number,
+): void {
+	const engine = engineRef;
+
+	if (!engine) return;
+
+	// Fresh array per call: writeParams runs on mesh creation and compaction
+	// moves only, never per frame for all meshes, so the allocation is cheap
+	// and removes any aliasing doubt about reused upload scratch.
+	const data = new Float32Array(PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS);
+
+	for (let vertex = 0; vertex < PARAMS_VERTEX_COUNT; vertex++) {
+		const base = vertex * PARAMS_VERTEX_FLOATS;
+		data[base] = arena;
+		data[base + 1] = offsetBase;
+		data[base + 2] = 0;
+	}
+
+	updateStorageBuffer(engine, buffer, data);
+}
+
+function createParamsBuffer(arena: number, offsetBase: number): StorageBuffer {
+	const buffer = createStorageBuffer(engineRef!, PARAMS_BYTES, {
+		label: "packed-face-params",
+		vertex: true,
+	});
+
+	writeParams(buffer, arena, offsetBase);
+	return buffer;
+}
+
 // WebGPU writeBuffer size cap (bytes). Cached from the device at init; falls
 // back to a conservative value if the device isn't reachable yet.
 let maxWriteBytes = 64 * 1024 * 1024;
@@ -286,14 +447,9 @@ let _offsetUploadBytes = 0;
 let _offsetUploadCalls = 0;
 let _peakFaceUploadBytes = 0;
 
-// PERF DIAGNOSTIC: compact thin-instance (winding-record) upload accounting.
-// This is the sibling of the far-tile counter, and it is the one that matches
-// the DevTools `writeBuffer` entry: face words are uploaded inline by
-// updateStorageBuffer (visible as `updateStorageBuffer`), but the 16 B/face
-// instance records are only marked dirty HERE and then drained later by Lite's
-// syncThinInstanceGpuData during _record() — surfacing as the opaque native
-// `writeBuffer` charged to engine._renderFn. Counting only face bytes therefore
-// misses the single largest upload source.
+// PERF DIAGNOSTIC: indirect-argument upload accounting (20 B per draw
+// record). Kept under the historical `instance*` names so the debug HUD
+// layout is unchanged; the values now measure draw-argument writes.
 let _instanceUploadBytes = 0;
 let _instanceUploadCalls = 0;
 let _instanceFullUploads = 0;
@@ -385,6 +541,16 @@ export function initPackedChunkArenas(
 	// arenas (~50M faces). Capped at 16 as a safety rail.
 	const perStage = device.limits.maxStorageBuffersPerShaderStage;
 	maxFaceArenas = Math.max(1, Math.min(perStage - 2, 16));
+
+	// One topology allocation shared by every packed mesh: each draw is the
+	// same six indices over the same four-vertex quad.
+	if (!sharedQuadIndexBuffer) {
+		sharedQuadIndexBuffer = createStorageBuffer(engine, SHARED_QUAD_INDICES, {
+			label: "shared-quad-indices",
+			index: true,
+		});
+	}
+
 	ensureArenas();
 }
 
@@ -939,17 +1105,8 @@ function compactArena(index: number): boolean {
 
 			state._compactMoved = false;
 
-			const data = state.instanceMatrices;
-			if (!data) continue;
-
-			writeConstantInstanceMetadata(
-				data,
-				state.faceArena,
-				state.faceBase,
-				state.offsetBase,
-			);
-
-			setThinInstancesRange(entry.mesh, data, state.faceCount, 0, 1);
+			writeParams(state.paramsBuffer, state.faceArena, state.offsetBase);
+			writeIndirectArgs(state, state.faceBase, state.faceCount);
 		}
 
 		console.warn(
@@ -1432,193 +1589,6 @@ function updateOffsetsIfNeeded(
 	state.offsetRevision = revision ?? Number.NaN;
 }
 
-/**
- * Writes the compact metadata into the four vertex records consumed by the
- * shared quad.
- *
- * All records are identical because face selection comes from
- * @builtin(instance_index), not from unique per-instance metadata.
- */
-function writeConstantInstanceMetadata(
-	data: Float32Array,
-	arena: number,
-	faceBase: number,
-	offsetBase: number,
-): void {
-	for (
-		let index = 0;
-		index < CONSTANT_INSTANCE_DATA_ELEMENTS;
-		index += INSTANCE_FLOATS
-	) {
-		data[index + FACE_BASE_INSTANCE_INDEX] = faceBase;
-		data[index + ARENA_INSTANCE_INDEX] = arena;
-		data[index + OFFSET_BASE_INSTANCE_INDEX] = offsetBase;
-		data[index + 3] = 0;
-	}
-}
-
-/**
- * Build or update the compact-constant metadata shadow.
- *
- * The old implementation allocated count * 4 floats despite the GPU consuming
- * only four constant records. With 100,000 faces, that retained about 1.6 MiB
- * for one mesh. This version always retains exactly 16 floats, or 64 bytes.
- *
- * The signature is preserved so existing callers remain source-compatible.
- * `count` is still validated because it controls the actual draw count.
- * `start` is intentionally unused because metadata is constant across faces.
- */
-function buildInstanceData(
-	previous: Float32Array | undefined,
-	arena: number,
-	faceBase: number,
-	offsetBase: number,
-	count: number,
-	_start: number,
-): Float32Array | null {
-	if (!Number.isInteger(count) || count < 0) {
-		console.warn(
-			`[PackedChunkMesh] refusing instance data: invalid face count ${count}.`,
-		);
-		return null;
-	}
-
-	const maxFaces = MAX_INSTANCE_DATA_ELEMENTS / INSTANCE_FLOATS;
-
-	if (count > maxFaces) {
-		console.warn(
-			`[PackedChunkMesh] refusing instance data: ${count} faces exceeds ` +
-				`the safe per-mesh limit of ${maxFaces}.`,
-		);
-		return null;
-	}
-
-	let data = previous;
-
-	if (data === undefined || data.length !== CONSTANT_INSTANCE_DATA_ELEMENTS) {
-		try {
-			data = new Float32Array(CONSTANT_INSTANCE_DATA_ELEMENTS);
-		} catch {
-			console.warn(
-				"[PackedChunkMesh] compact instance metadata allocation failed.",
-			);
-			return null;
-		}
-	}
-
-	writeConstantInstanceMetadata(data, arena, faceBase, offsetBase);
-
-	return data;
-}
-// ── Thin-instance range updates ─────────────────────────────────────────────
-// Low-level replacement for the public setThinInstances(). Packed terrain
-// uses one constant compact record per mesh, so count changes only update the
-// draw count; metadata changes upload one 16-byte record.
-/**
- * Updates compact thin-instance state.
- *
- * `count` is the draw-instance count and is independent of the metadata-buffer
- * capacity. The GPU metadata buffer always contains four records, one for each
- * vertex of the shared quad.
- */
-function setThinInstancesRange(
-	mesh: Mesh,
-	matrices: Float32Array,
-	count: number,
-	dirtyStart: number,
-	dirtyEnd: number,
-): void {
-	if (!Number.isInteger(count) || count < 0) {
-		console.error(`[PackedChunkMesh] invalid thin-instance count ${count}.`);
-		return;
-	}
-
-	if (matrices.length < CONSTANT_INSTANCE_DATA_ELEMENTS) {
-		console.error(
-			`[PackedChunkMesh] compact metadata contains ${matrices.length} ` +
-				`floats; ${CONSTANT_INSTANCE_DATA_ELEMENTS} are required.`,
-		);
-		return;
-	}
-
-	const anyMesh = mesh as PackedMesh;
-	let ti = anyMesh.thinInstances;
-
-	if (ti === undefined || ti.compactConstant !== true) {
-		setThinInstances(mesh, matrices, CONSTANT_INSTANCE_VERTEX_COUNT);
-
-		ti = anyMesh.thinInstances;
-		if (ti === undefined) return;
-
-		ti.compact = true;
-		ti.compactConstant = true;
-		ti.matrices = matrices;
-		ti._capacity = CONSTANT_INSTANCE_VERTEX_COUNT;
-		ti.count = count;
-
-		ti._dirtyMin = 0;
-		ti._dirtyMax = CONSTANT_INSTANCE_VERTEX_COUNT;
-
-		const uploadBytes = INSTANCE_STRIDE_BYTES * CONSTANT_INSTANCE_VERTEX_COUNT;
-
-		_instanceUploadBytes += uploadBytes;
-		_instanceUploadCalls++;
-		_instanceFullUploads++;
-
-		if (uploadBytes > _peakInstanceUploadBytes) {
-			_peakInstanceUploadBytes = uploadBytes;
-		}
-
-		return;
-	}
-
-	const previousCount = ti.count;
-	const metadataBufferChanged = ti.matrices !== matrices;
-
-	ti.matrices = matrices;
-	ti.count = count;
-	ti._capacity = CONSTANT_INSTANCE_VERTEX_COUNT;
-
-	/*
-	 * Metadata is dirty when the requested range includes record zero.
-	 * In compact-constant mode that means all four vertex records must be
-	 * uploaded, but the upload is still only 64 bytes.
-	 */
-	const metadataDirty =
-		metadataBufferChanged || (dirtyStart <= 0 && dirtyEnd > 0);
-
-	const metadataUploadPending =
-		ti._dirtyMin <= 0 && ti._dirtyMax >= CONSTANT_INSTANCE_VERTEX_COUNT;
-
-	if ((metadataDirty || ti._gpuBuffer === null) && !metadataUploadPending) {
-		ti._dirtyMin = 0;
-		ti._dirtyMax = CONSTANT_INSTANCE_VERTEX_COUNT;
-		ti._version++;
-
-		const uploadBytes = INSTANCE_STRIDE_BYTES * CONSTANT_INSTANCE_VERTEX_COUNT;
-
-		_instanceUploadBytes += uploadBytes;
-		_instanceUploadCalls++;
-		_instanceRangedUploads++;
-
-		if (uploadBytes > _peakInstanceUploadBytes) {
-			_peakInstanceUploadBytes = uploadBytes;
-		}
-
-		return;
-	}
-
-	if (previousCount !== count && ti._version === ti._gpuVersion) {
-		/*
-		 * Count-only update. Increment the version so Lite refreshes draw
-		 * arguments, but leave an empty dirty range to avoid a metadata upload.
-		 */
-		ti._dirtyMin = CONSTANT_INSTANCE_VERTEX_COUNT;
-		ti._dirtyMax = 0;
-		ti._version++;
-	}
-}
-
 export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 	const engine = engineRef;
 	const scene = sceneRef;
@@ -1632,25 +1602,11 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 
 	const faceCount = input.faceData.byteLength / FACE_BYTES;
 
-	if (
-		!Number.isInteger(faceCount) ||
-		faceCount * INSTANCE_FLOATS > MAX_INSTANCE_DATA_ELEMENTS
-	) {
+	if (!Number.isInteger(faceCount)) {
 		console.warn(
 			`[PackedChunkMesh] skipping mesh for "${input.name}": ` +
-				`invalid or oversized face count ${faceCount}.`,
+				`invalid face count ${faceCount}.`,
 		);
-		return null;
-	}
-
-	/*
-	 * Allocate instance memory before consuming arena space. This matters
-	 * under memory pressure because a failed instance allocation otherwise
-	 * briefly reserves face and offset blocks that must be rolled back.
-	 */
-	const instanceMatrices = buildInstanceData(undefined, 0, 0, 0, faceCount, 0);
-
-	if (!instanceMatrices) {
 		return null;
 	}
 
@@ -1666,25 +1622,16 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 
 	const offsetBase = allocOffsetBlock();
 
-	/*
-	 * The provisional instance data used zeros because arena allocation had
-	 * not happened yet. Rewrite its records with the actual constants.
-	 * No second typed array is allocated.
-	 */
-	writeConstantInstanceMetadata(
-		instanceMatrices,
-		allocation.arena,
-		allocation.base,
-		offsetBase,
-	);
+	const paramsBuffer = createParamsBuffer(allocation.arena, offsetBase);
+	const indirectSlot = allocIndirectSlot();
 
 	const state: PackedMeshState = {
 		faceArena: allocation.arena,
 		faceBase: allocation.base,
 		faceCount,
 		offsetBase,
-		instanceMatrices,
-		instanceLanesValid: faceCount,
+		paramsBuffer,
+		indirectSlot,
 		// NaN never compares equal to an incoming number OR to undefined, so
 		// the first applyMeshMeta always writes every aspect regardless of what
 		// the caller supplied.
@@ -1703,16 +1650,21 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 	let mesh: Mesh;
 
 	try {
-		mesh = createMeshFromData(
-			engine,
-			input.name,
-			SHARED_QUAD_POSITIONS,
-			SHARED_QUAD_NORMALS,
-			SHARED_QUAD_INDICES,
-		);
+		mesh = createMeshFromStorageBuffer(engine, input.name, {
+			storage: paramsBuffer,
+			indices: sharedQuadIndexBuffer!,
+			indexFormat: "uint32",
+			indexCount: SHARED_QUAD_INDICES.length,
+			vertexCount: PARAMS_VERTEX_COUNT,
+			arrayStride: PARAMS_VERTEX_FLOATS * 4,
+			boundMin: input.boundsMin,
+			boundMax: input.boundsMax,
+		});
 	} catch (error) {
 		freeFaces(allocation.arena, allocation.base, faceCount);
 		freeOffsetBlock(offsetBase);
+		releaseIndirectSlot(indirectSlot);
+		GPU_RETIREMENT_QUEUE.retireStorageBuffer(paramsBuffer);
 		throw error;
 	}
 
@@ -1728,7 +1680,13 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 	(mesh as { __vis?: number }).__vis = 0;
 
 	applyMeshMeta(mesh, state, input);
-	setThinInstancesRange(mesh, instanceMatrices, faceCount, 0, faceCount);
+
+	setMeshIndexedIndirect(
+		mesh,
+		indirectBuffer!,
+		indirectSlot * INDIRECT_BYTES_PER_DRAW,
+	);
+	writeIndirectArgs(state, allocation.base, faceCount);
 
 	addToScene(scene, mesh);
 	meshState.set(mesh, state);
@@ -1790,15 +1748,6 @@ export function updatePackedChunkMesh(
 		return mesh;
 	}
 
-	if (faceCount * INSTANCE_FLOATS > MAX_INSTANCE_DATA_ELEMENTS) {
-		console.warn(
-			`[PackedChunkMesh] skipping mesh update: ${faceCount} faces ` +
-				`exceeds the safe per-mesh limit of ` +
-				`${MAX_INSTANCE_DATA_ELEMENTS / INSTANCE_FLOATS}.`,
-		);
-		return mesh;
-	}
-
 	// `allocFaces` may compact an arena before returning. Keep these mutable so
 	// the old block is always released at its post-compaction coordinates. Using
 	// the coordinates captured before allocFaces() can release a different mesh's
@@ -1806,24 +1755,14 @@ export function updatePackedChunkMesh(
 	let oldArenaIndex = state.faceArena;
 	let oldBase = state.faceBase;
 	const oldCount = state.faceCount;
-	const oldMatrices = state.instanceMatrices;
-	const oldValid = state.instanceLanesValid ?? oldCount;
 
 	/*
 	 * SHRINK fast path — keep the existing block, release only its tail.
 	 *
 	 * Shrinkage is routine (LOD changes, occlusion, block edits) and the
-	 * generic path below reallocates the block, which changes `faceBase` and
-	 * therefore forces a full [0, faceCount) thin-instance rewrite. That
-	 * rewrite is the single largest `writeBuffer` cost in the frame: DevTools
-	 * showed 51 ms of a 56 ms frame inside it.
-	 *
-	 * Every lane of a packed mesh holds the SAME (faceBase, arena,
-	 * offsetBase) — see buildInstanceData — so the instance buffer only needs
-	 * rewriting when one of those three changes. Keeping the block head in
-	 * place leaves all three untouched: the existing lanes are already
-	 * correct, so only the DRAW COUNT has to move and the instance upload
-	 * disappears entirely.
+	 * generic path below reallocates the block, which changes `faceBase`.
+	 * Keeping the block head in place leaves the position stream untouched,
+	 * so only the indirect draw's instance count has to move.
 	 *
 	 * The freed tail becomes an ordinary hole, so a later regrow finds it via
 	 * tryExtendFaces and stays in place too.
@@ -1839,7 +1778,6 @@ export function updatePackedChunkMesh(
 		) {
 			freeFaces(oldArenaIndex, tailBase, tailCount);
 			state.faceCount = faceCount;
-			state.instanceLanesValid = faceCount;
 
 			if (dirtyRanges) {
 				packFaceRanges(state, input, dirtyRanges);
@@ -1850,16 +1788,10 @@ export function updatePackedChunkMesh(
 			}
 
 			/*
-			 * Count-only: bump _version so Lite's sync notices the new draw
-			 * count, but deliberately leave _dirtyMin/_dirtyMax untouched so
-			 * syncThinInstanceGpuData computes an EMPTY upload range. A
-			 * previously pending range is preserved rather than clobbered.
+			 * Count-only: the block head is unchanged, so the position stream
+			 * still carries the right constants. Only the draw arguments move.
 			 */
-			const ti = (mesh as PackedMesh).thinInstances;
-			if (ti) {
-				ti.count = faceCount;
-				ti._version++;
-			}
+			writeIndirectArgs(state, oldBase, faceCount);
 
 			applyMeshMeta(mesh, state, input);
 			return mesh;
@@ -1870,19 +1802,6 @@ export function updatePackedChunkMesh(
 	 * Fast path for tail growth or growth into an adjacent free interval.
 	 */
 	if (faceCount > oldCount) {
-		const candidateMatrices = buildInstanceData(
-			oldMatrices,
-			oldArenaIndex,
-			oldBase,
-			state.offsetBase,
-			faceCount,
-			oldValid,
-		);
-
-		if (!candidateMatrices) {
-			return mesh;
-		}
-
 		const arena = faceArenas[oldArenaIndex];
 
 		if (
@@ -1899,45 +1818,12 @@ export function updatePackedChunkMesh(
 				uploadFaceRange(oldArenaIndex, oldBase, faceCount);
 			}
 
-			const bufferChanged = candidateMatrices !== oldMatrices;
-
-			state.instanceMatrices = candidateMatrices;
-			state.instanceLanesValid = faceCount;
-
-			setThinInstancesRange(
-				mesh,
-				candidateMatrices,
-				faceCount,
-				bufferChanged ? 0 : oldValid,
-				faceCount,
-			);
+			// The block head is unchanged; only the instance count moved.
+			writeIndirectArgs(state, oldBase, faceCount);
 
 			applyMeshMeta(mesh, state, input);
 			return mesh;
 		}
-	}
-
-	/*
-	 * Build or resize instance memory before freeing the current face block.
-	 * This makes an allocation failure leave the old mesh fully intact.
-	 *
-	 * The arena constants are patched after the new face allocation succeeds.
-	 */
-	const candidateMatrices = buildInstanceData(
-		oldMatrices,
-		oldArenaIndex,
-		oldBase,
-		state.offsetBase,
-		faceCount,
-		0,
-	);
-
-	if (!candidateMatrices) {
-		console.warn(
-			`[PackedChunkMesh] skipping update for ${faceCount}-face mesh: ` +
-				`instance allocation failed.`,
-		);
-		return mesh;
 	}
 
 	let allocation = allocFaces(faceCount);
@@ -1945,8 +1831,8 @@ export function updatePackedChunkMesh(
 	/*
 	 * allocFaces() can have moved this mesh while defragmenting. Refresh the
 	 * source block coordinates before any free/snapshot below. The compacted
-	 * metadata was already patched by compactArena(), and candidateMatrices is
-	 * the same retained array, so only the coordinates need to be re-read here.
+	 * draw constants were already patched by compactArena(), so only the
+	 * coordinates need to be re-read here.
 	 */
 	oldArenaIndex = state.faceArena;
 	oldBase = state.faceBase;
@@ -1979,7 +1865,6 @@ export function updatePackedChunkMesh(
 		 * and copy data out of the block that was just freed.
 		 */
 		state.faceCount = 0;
-		state.instanceLanesValid = 0;
 		allocation = allocFaces(faceCount);
 
 		if (allocation.arena < 0) {
@@ -1997,28 +1882,8 @@ export function updatePackedChunkMesh(
 				uploadFaceRange(restore.arena, restore.base, oldCount);
 
 				if (restore.arena !== oldArenaIndex || restore.base !== oldBase) {
-					const restoredMatrices = buildInstanceData(
-						oldMatrices,
-						restore.arena,
-						restore.base,
-						state.offsetBase,
-						oldCount,
-						0,
-					);
-
-					if (restoredMatrices) {
-						state.instanceMatrices = restoredMatrices;
-						state.instanceLanesValid = oldCount;
-						setThinInstancesRange(
-							mesh,
-							restoredMatrices,
-							oldCount,
-							0,
-							oldCount,
-						);
-					} else {
-						setMeshBaseVisible(mesh, false);
-					}
+					writeParams(state.paramsBuffer, restore.arena, state.offsetBase);
+					writeIndirectArgs(state, restore.base, oldCount);
 				}
 
 				console.warn(
@@ -2048,17 +1913,6 @@ export function updatePackedChunkMesh(
 		return mesh;
 	}
 
-	/*
-	 * Patch the retained instance buffer before committing state. This
-	 * performs no allocations.
-	 */
-	writeConstantInstanceMetadata(
-		candidateMatrices,
-		allocation.arena,
-		allocation.base,
-		state.offsetBase,
-	);
-
 	if (!oldBlockFreed) {
 		freeFaces(oldArenaIndex, oldBase, oldCount);
 	}
@@ -2066,8 +1920,6 @@ export function updatePackedChunkMesh(
 	state.faceArena = allocation.arena;
 	state.faceBase = allocation.base;
 	state.faceCount = faceCount;
-	state.instanceMatrices = candidateMatrices;
-	state.instanceLanesValid = faceCount;
 
 	packFaces(state, input);
 
@@ -2078,7 +1930,8 @@ export function updatePackedChunkMesh(
 
 	uploadFaceRange(allocation.arena, allocation.base, faceCount);
 
-	setThinInstancesRange(mesh, candidateMatrices, faceCount, 0, faceCount);
+	writeParams(state.paramsBuffer, allocation.arena, state.offsetBase);
+	writeIndirectArgs(state, allocation.base, faceCount);
 
 	applyMeshMeta(mesh, state, input);
 	return mesh;
@@ -2091,8 +1944,6 @@ function applyMeshMeta(
 	state: PackedMeshState,
 	input: PackedMeshInput,
 ): void {
-	const anyMesh = mesh as PackedMesh;
-
 	/*
 	 * Revision-gated, aspect by aspect.
 	 *
@@ -2127,8 +1978,8 @@ function applyMeshMeta(
 			state.boundMax = boundMax;
 		}
 
-		anyMesh.boundMin = boundMin;
-		anyMesh.boundMax = boundMax;
+		mesh.boundMin = boundMin;
+		mesh.boundMax = boundMax;
 
 		// Respect the F7 diagnostic override: a rebuild must not silently
 		// re-show geometry the operator has switched off. This only re-asserts
@@ -2193,17 +2044,27 @@ export function setChunkMeshesVisible(visible: boolean): boolean {
 export function disposePackedMesh(mesh: Mesh): void {
 	const state = meshState.get(mesh);
 
+	livePackedMeshes.delete(mesh);
+
+	if (sceneRef && mesh) {
+		removeFromScene(sceneRef, mesh);
+	}
+
 	if (state) {
 		meshState.delete(mesh);
 
 		freeFaces(state.faceArena, state.faceBase, state.faceCount);
 		freeOffsetBlock(state.offsetBase);
-	}
 
-	livePackedMeshes.delete(mesh);
-
-	if (sceneRef && mesh) {
-		removeFromScene(sceneRef, mesh);
+		/*
+		 * Zero the draw record before the slot can be reused, so a stale
+		 * recorded draw executes as a no-op. The borrow itself is dropped by
+		 * Lite's retirement observer when the mesh is disposed; the position
+		 * stream is retired behind the shared GPU fence.
+		 */
+		clearIndirectArgs(state.indirectSlot);
+		releaseIndirectSlot(state.indirectSlot);
+		GPU_RETIREMENT_QUEUE.retireStorageBuffer(state.paramsBuffer);
 	}
 
 	scheduleDeferredDisposal(mesh);
@@ -2216,6 +2077,10 @@ export function destroyPackedArenas(): void {
 		}
 
 		scheduleDeferredDisposal(mesh);
+	}
+
+	for (const state of meshState.values()) {
+		GPU_RETIREMENT_QUEUE.retireStorageBuffer(state.paramsBuffer);
 	}
 
 	meshState.clear();
@@ -2239,11 +2104,25 @@ export function destroyPackedArenas(): void {
 		GPU_RETIREMENT_QUEUE.retireStorageBuffer(offsets);
 	}
 
+	if (indirectBuffer) {
+		GPU_RETIREMENT_QUEUE.retireStorageBuffer(indirectBuffer);
+	}
+
+	if (sharedQuadIndexBuffer) {
+		GPU_RETIREMENT_QUEUE.retireStorageBuffer(sharedQuadIndexBuffer);
+	}
+
 	faceArenas = [];
 	offsetBuffer = null;
 	offsetCpu = new Float32Array(0);
 	offsetCapacityGroups = 0;
 	offsetUsedGroups = 0;
+	indirectBuffer = null;
+	indirectCpu = new Uint32Array(0);
+	indirectCapacity = 0;
+	indirectHighWater = 0;
+	indirectFreeSlots.length = 0;
+	sharedQuadIndexBuffer = null;
 
 	offsetFree.length = 0;
 	_freeIntervalPool.length = 0;
@@ -2263,8 +2142,9 @@ export function destroyPackedArenas(): void {
 	sceneRef = null;
 }
 
-// Diagnostics: packed-mesh memory footprint (bytes). Instance buffers count
-// the COMPACT stride (16 B/face); arenas count CPU copy + GPU mirror.
+// Diagnostics: packed-mesh memory footprint (bytes). Instance bytes count the
+// per-mesh params streams plus the shared indirect-arguments allocation;
+// arenas count CPU copy + GPU mirror.
 export function getPackedMeshMemoryStats(): {
 	meshes: number;
 	instanceBytes: number;
@@ -2278,11 +2158,13 @@ export function getPackedMeshMemoryStats(): {
 
 	for (const state of meshState.values()) {
 		meshes++;
-
-		if (state.instanceMatrices) {
-			instanceBytes += state.instanceMatrices.byteLength;
-		}
+		// Per-mesh position-stream (params) allocation.
+		instanceBytes += PARAMS_BYTES;
 	}
+
+	// Shared indirect-argument records (allocated capacity, CPU mirror not
+	// double-counted: the mirror is one word array over the same records).
+	instanceBytes += indirectCapacity * INDIRECT_BYTES_PER_DRAW;
 
 	let arenaCapacityFaces = 0;
 	let arenaUsedFaces = 0;
