@@ -5,8 +5,9 @@
  * (4 vertices / 6 indices). Packed face data lives in a global storage buffer
  * (faceData) and per-group chunk origins in a second global buffer
  * (chunkOffsets). The vertex shader selects the face with
- * `@builtin(instance_index)`, which WebGPU starts at the draw's
- * `firstInstance`; that word is the mesh's face base.
+ * `@builtin(instance_index)` plus a per-mesh face base carried in the
+ * position stream (see writeIndirectArgs for why `firstInstance` is not
+ * used for this).
  *
  * Each face is 3 u32 words (12 bytes — see QuadBuffer.ts for the bit layout);
  * the per-face local chunk index (0..63) is OR'd into word2 byte 3 during
@@ -73,7 +74,7 @@ const SHARED_QUAD_INDICES = new Uint32Array([0, 2, 1, 0, 3, 2]);
 const INDIRECT_WORDS_PER_DRAW = 5;
 const INDIRECT_BYTES_PER_DRAW = INDIRECT_WORDS_PER_DRAW * 4;
 
-// Position stream layout: four vertices of (arena, offsetBase, 0). The vertex
+// Position stream layout: four vertices of (arena, offsetBase, faceBase). The vertex
 // shader reads the two constants from it (see VertexShaderOptions
 // `vertexParams`), which is what lets the draw stay indexed-indirect without a
 // thin-instance attribute.
@@ -95,7 +96,7 @@ interface PackedMeshState {
 	offsetBase: number;
 
 	/**
-	 * Four-vertex position stream carrying (arena, offsetBase, 0). Replaces the
+	 * Four-vertex position stream carrying (arena, offsetBase, faceBase). Replaces the
 	 * thin-instance metadata buffer: the constants are per mesh, not per face.
 	 */
 	paramsBuffer: StorageBuffer;
@@ -325,14 +326,16 @@ function releaseIndirectSlot(slot: number): void {
 }
 
 /**
- * Publish one mesh's draw arguments. Only the instance count and face base
- * vary; the indexed topology prefix is constant.
+ * Publish one mesh's draw arguments. Only the instance count varies.
+ *
+ * `firstInstance` is deliberately always zero: the face base rides in the
+ * params stream instead (see writeParams). Empirically on this driver +
+ * Lite's render-bundle path, any nonzero firstInstance suppresses the draw
+ * entirely (verified by sweeping firstInstance 1..4M vs 0 in-page), while
+ * the ordinal-only arithmetic (faceBase + instance_index in the shader) is
+ * exactly what the previous thin-instance path used successfully.
  */
-function writeIndirectArgs(
-	state: PackedMeshState,
-	faceBase: number,
-	faceCount: number,
-): void {
+function writeIndirectArgs(state: PackedMeshState, faceCount: number): void {
 	const engine = engineRef;
 	const buffer = indirectBuffer;
 
@@ -351,7 +354,7 @@ function writeIndirectArgs(
 	words[word + 1] = faceCount; // instanceCount
 	words[word + 2] = 0; // firstIndex
 	words[word + 3] = 0; // baseVertex
-	words[word + 4] = faceBase; // firstInstance
+	words[word + 4] = 0; // firstInstance (face base rides in params instead)
 
 	updateStorageBuffer(
 		engine,
@@ -391,11 +394,12 @@ function clearIndirectArgs(slot: number): void {
 	);
 }
 
-/** Write (arena, offsetBase) into a mesh's four-vertex position stream. */
+/** Write (arena, offsetBase, faceBase) into a mesh's position stream. */
 function writeParams(
 	buffer: StorageBuffer,
 	arena: number,
 	offsetBase: number,
+	faceBase: number,
 ): void {
 	const engine = engineRef;
 
@@ -410,19 +414,23 @@ function writeParams(
 		const base = vertex * PARAMS_VERTEX_FLOATS;
 		data[base] = arena;
 		data[base + 1] = offsetBase;
-		data[base + 2] = 0;
+		data[base + 2] = faceBase;
 	}
 
 	updateStorageBuffer(engine, buffer, data);
 }
 
-function createParamsBuffer(arena: number, offsetBase: number): StorageBuffer {
+function createParamsBuffer(
+	arena: number,
+	offsetBase: number,
+	faceBase: number,
+): StorageBuffer {
 	const buffer = createStorageBuffer(engineRef!, PARAMS_BYTES, {
 		label: "packed-face-params",
 		vertex: true,
 	});
 
-	writeParams(buffer, arena, offsetBase);
+	writeParams(buffer, arena, offsetBase, faceBase);
 	return buffer;
 }
 
@@ -1105,8 +1113,13 @@ function compactArena(index: number): boolean {
 
 			state._compactMoved = false;
 
-			writeParams(state.paramsBuffer, state.faceArena, state.offsetBase);
-			writeIndirectArgs(state, state.faceBase, state.faceCount);
+			writeParams(
+				state.paramsBuffer,
+				state.faceArena,
+				state.offsetBase,
+				state.faceBase,
+			);
+			writeIndirectArgs(state, state.faceCount);
 		}
 
 		console.warn(
@@ -1622,7 +1635,11 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 
 	const offsetBase = allocOffsetBlock();
 
-	const paramsBuffer = createParamsBuffer(allocation.arena, offsetBase);
+	const paramsBuffer = createParamsBuffer(
+		allocation.arena,
+		offsetBase,
+		allocation.base,
+	);
 	const indirectSlot = allocIndirectSlot();
 
 	const state: PackedMeshState = {
@@ -1686,7 +1703,7 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 		indirectBuffer!,
 		indirectSlot * INDIRECT_BYTES_PER_DRAW,
 	);
-	writeIndirectArgs(state, allocation.base, faceCount);
+	writeIndirectArgs(state, faceCount);
 
 	addToScene(scene, mesh);
 	meshState.set(mesh, state);
@@ -1791,7 +1808,7 @@ export function updatePackedChunkMesh(
 			 * Count-only: the block head is unchanged, so the position stream
 			 * still carries the right constants. Only the draw arguments move.
 			 */
-			writeIndirectArgs(state, oldBase, faceCount);
+			writeIndirectArgs(state, faceCount);
 
 			applyMeshMeta(mesh, state, input);
 			return mesh;
@@ -1819,7 +1836,7 @@ export function updatePackedChunkMesh(
 			}
 
 			// The block head is unchanged; only the instance count moved.
-			writeIndirectArgs(state, oldBase, faceCount);
+			writeIndirectArgs(state, faceCount);
 
 			applyMeshMeta(mesh, state, input);
 			return mesh;
@@ -1882,8 +1899,13 @@ export function updatePackedChunkMesh(
 				uploadFaceRange(restore.arena, restore.base, oldCount);
 
 				if (restore.arena !== oldArenaIndex || restore.base !== oldBase) {
-					writeParams(state.paramsBuffer, restore.arena, state.offsetBase);
-					writeIndirectArgs(state, restore.base, oldCount);
+					writeParams(
+						state.paramsBuffer,
+						restore.arena,
+						state.offsetBase,
+						restore.base,
+					);
+					writeIndirectArgs(state, oldCount);
 				}
 
 				console.warn(
@@ -1930,8 +1952,13 @@ export function updatePackedChunkMesh(
 
 	uploadFaceRange(allocation.arena, allocation.base, faceCount);
 
-	writeParams(state.paramsBuffer, allocation.arena, state.offsetBase);
-	writeIndirectArgs(state, allocation.base, faceCount);
+	writeParams(
+		state.paramsBuffer,
+		allocation.arena,
+		state.offsetBase,
+		allocation.base,
+	);
+	writeIndirectArgs(state, faceCount);
 
 	applyMeshMeta(mesh, state, input);
 	return mesh;
