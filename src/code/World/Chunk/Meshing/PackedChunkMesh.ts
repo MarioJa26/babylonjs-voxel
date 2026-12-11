@@ -239,6 +239,79 @@ let indirectCapacity = 0;
 let indirectHighWater = 0;
 const indirectFreeSlots: number[] = [];
 
+// Dirty-slot coalescing for indirect-argument uploads. writeIndirectArgs/
+// clearIndirectArgs update the CPU mirror synchronously and mark the slot;
+// a microtask flushes merged runs (gap <= INDIRECT_MERGE_GAP_SLOTS) with a
+// handful of writeBuffer calls instead of one 20-byte call per mesh update
+// (thousands per streaming burst). The microtask runs before the next
+// rendered frame, and queue ordering keeps writes ahead of draws.
+let indirectDirtyFlags = new Uint8Array(0);
+const indirectDirtyList: number[] = [];
+let indirectFlushQueued = false;
+const INDIRECT_MERGE_GAP_SLOTS = 16;
+
+function markIndirectDirty(slot: number): void {
+	if (slot >= indirectDirtyFlags.length) return;
+	if (indirectDirtyFlags[slot]) return;
+	indirectDirtyFlags[slot] = 1;
+	indirectDirtyList.push(slot);
+
+	if (!indirectFlushQueued) {
+		indirectFlushQueued = true;
+		queueMicrotask(flushIndirectArgs);
+	}
+}
+
+/** Upload all dirty indirect records as merged runs. Safe to call anytime. */
+export function flushIndirectArgs(): void {
+	indirectFlushQueued = false;
+
+	const list = indirectDirtyList;
+	const n = list.length;
+
+	if (n === 0) return;
+
+	list.sort((a, b) => a - b);
+
+	const engine = engineRef;
+	const buffer = indirectBuffer;
+
+	const emit = (from: number, to: number): void => {
+		if (!engine || !buffer) return;
+
+		updateStorageBuffer(
+			engine,
+			buffer,
+			indirectCpu.subarray(
+				from * INDIRECT_WORDS_PER_DRAW,
+				(to + 1) * INDIRECT_WORDS_PER_DRAW,
+			),
+			from * INDIRECT_BYTES_PER_DRAW,
+		);
+
+		_instanceUploadBytes += (to - from + 1) * INDIRECT_BYTES_PER_DRAW;
+		_instanceUploadCalls++;
+	};
+
+	let runStart = list[0];
+	let prev = runStart;
+
+	for (let i = 0; i < n; i++) {
+		const slot = list[i];
+		indirectDirtyFlags[slot] = 0;
+
+		if (slot - prev > INDIRECT_MERGE_GAP_SLOTS) {
+			emit(runStart, prev);
+			runStart = slot;
+		}
+
+		prev = slot;
+	}
+
+	emit(runStart, prev);
+	list.length = 0;
+}
+
 // Initial slot count. Sized so normal streaming never grows the allocation:
 // growth rebinds every live mesh, and any render bundle recorded against the
 // previous allocation keeps reading it until the next bundle rebuild, so a
@@ -281,6 +354,12 @@ function ensureIndirectCapacity(slots: number): void {
 	indirectBuffer = buffer;
 	indirectCpu = cpu;
 	indirectCapacity = capacity;
+
+	// The full mirror was just uploaded to the new allocation, so pending
+	// dirty marks are already satisfied.
+	indirectDirtyFlags = new Uint8Array(capacity);
+	indirectDirtyList.length = 0;
+	indirectFlushQueued = false;
 
 	if (previous) {
 		console.warn(
@@ -329,10 +408,7 @@ function releaseIndirectSlot(slot: number): void {
  * exactly what the previous thin-instance path used successfully.
  */
 function writeIndirectArgs(state: PackedMeshState, faceCount: number): void {
-	const engine = engineRef;
-	const buffer = indirectBuffer;
-
-	if (!engine || !buffer) {
+	if (!indirectBuffer) {
 		console.error(
 			"[PackedChunkMesh] indirect arguments written before buffer init.",
 		);
@@ -349,15 +425,7 @@ function writeIndirectArgs(state: PackedMeshState, faceCount: number): void {
 	words[word + 3] = 0; // baseVertex
 	words[word + 4] = 0; // firstInstance (face base rides in params instead)
 
-	updateStorageBuffer(
-		engine,
-		buffer,
-		words.subarray(word, word + INDIRECT_WORDS_PER_DRAW),
-		slot * INDIRECT_BYTES_PER_DRAW,
-	);
-
-	_instanceUploadBytes += INDIRECT_BYTES_PER_DRAW;
-	_instanceUploadCalls++;
+	markIndirectDirty(slot);
 }
 
 /**
@@ -365,10 +433,7 @@ function writeIndirectArgs(state: PackedMeshState, faceCount: number): void {
  * next bundle rebuild) draws nothing instead of another mesh's faces.
  */
 function clearIndirectArgs(slot: number): void {
-	const engine = engineRef;
-	const buffer = indirectBuffer;
-
-	if (!engine || !buffer) return;
+	if (!indirectBuffer) return;
 
 	const word = slot * INDIRECT_WORDS_PER_DRAW;
 	const words = indirectCpu;
@@ -379,12 +444,7 @@ function clearIndirectArgs(slot: number): void {
 	words[word + 3] = 0;
 	words[word + 4] = 0;
 
-	updateStorageBuffer(
-		engine,
-		buffer,
-		words.subarray(word, word + INDIRECT_WORDS_PER_DRAW),
-		slot * INDIRECT_BYTES_PER_DRAW,
-	);
+	markIndirectDirty(slot);
 }
 
 /** Write (arena, offsetBase, faceBase) into a mesh's position stream. */
@@ -2537,6 +2597,9 @@ export function destroyPackedArenas(): void {
 	indirectCapacity = 0;
 	indirectHighWater = 0;
 	indirectFreeSlots.length = 0;
+	indirectDirtyFlags = new Uint8Array(0);
+	indirectDirtyList.length = 0;
+	indirectFlushQueued = false;
 	sharedQuadIndexBuffer = null;
 	_viewBuf = null;
 	_viewWords = null;

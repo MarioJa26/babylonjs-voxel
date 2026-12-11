@@ -20,6 +20,7 @@ import { packCoords } from "../DataStructures/ChunkCoords";
 import type { MeshData } from "../DataStructures/MeshData";
 import {
 	disposePackedMesh,
+	flushIndirectArgs,
 	getTotalFaceUploadBytes,
 	maxFacesPerArena,
 } from "./PackedChunkMesh.js";
@@ -1988,6 +1989,10 @@ export function flushDirtyMergedGroups(
 	// cost visible to the other subsystems that share the frame, which is what
 	// bounds the SUM rather than each part.
 	FRAME_WORK_BUDGET.record(FrameWorkKind.Meshing, elapsed);
+
+	// Deterministic flush of coalesced indirect-argument writes (the
+	// microtask fallback covers writes from other call sites).
+	flushIndirectArgs();
 }
 
 export function disposeAll(): void {
