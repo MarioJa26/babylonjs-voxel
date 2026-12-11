@@ -1559,9 +1559,6 @@ export class PlayerLoopController {
 			`face:${mib(uploadStats.faceBytes)}M/${uploadStats.faceCalls}c ` +
 				`rng:${uploadStats.faceRangeCalls} peak:${mib(uploadStats.peakFaceUploadBytes)}M ` +
 				`inst:${mib(uploadStats.instanceBytes)}M/${uploadStats.instanceCalls}c ` +
-				`ifull:${uploadStats.instanceFullUploads} ` +
-				`irng:${uploadStats.instanceRangedUploads} ` +
-				`ipeak:${mib(uploadStats.peakInstanceUploadBytes)}M ` +
 				`dirty:${slotStats.dirtyFaces}f full:${slotStats.fullExtentUploads} ` +
 				`grow:${uploadStats.arenaGrows}` +
 				`/${uploadStats.arenaCompactions}`,

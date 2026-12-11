@@ -145,6 +145,16 @@ export function noteRemotePlayers(rendered: number, culled: number): void {
 	stats.remotePlayersCulled += culled;
 }
 
+/**
+ * Allocation-free face-upload accounting for the per-range upload hot path
+ * (same rationale as noteRemotePlayers: notePipelineWork's Partial forces
+ * a throwaway object literal per call).
+ */
+export function noteFaceUpload(bytes: number, calls: number): void {
+	stats.faceUploadBytes += bytes;
+	stats.faceUploadCalls += calls;
+}
+
 /** Snapshot. Callers must not mutate the returned object. */
 export function getPipelineStats(): Readonly<FramePipelineStats> {
 	return stats;

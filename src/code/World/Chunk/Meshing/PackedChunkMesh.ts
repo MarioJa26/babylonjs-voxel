@@ -40,7 +40,7 @@ import {
 	updateStorageBuffer,
 } from "@/code/Engine";
 import { GPU_RETIREMENT_QUEUE } from "@/code/Lib/GpuRetirementQueue";
-import { notePipelineWork } from "@/code/Lib/PipelineStats";
+import { noteFaceUpload } from "@/code/Lib/PipelineStats";
 import {
 	ChunkPipelineStage,
 	noteChunkStage,
@@ -112,7 +112,6 @@ interface PackedMeshState {
 	boundMin?: [number, number, number];
 	boundMax?: [number, number, number];
 
-	faceWords?: Uint32Array;
 	_compactMoved?: boolean;
 
 	/**
@@ -209,13 +208,7 @@ function releaseInterval(node: FreeInterval): void {
 }
 function removeIntervalAt(free: FreeInterval[], index: number): FreeInterval {
 	const node = free[index];
-	const newLength = free.length - 1;
-
-	for (let i = index; i < newLength; i++) {
-		free[i] = free[i + 1];
-	}
-
-	free.length = newLength;
+	free.splice(index, 1);
 	return node;
 }
 function insertIntervalAt(
@@ -223,14 +216,7 @@ function insertIntervalAt(
 	index: number,
 	node: FreeInterval,
 ): void {
-	const oldLength = free.length;
-	free.length = oldLength + 1;
-
-	for (let i = oldLength; i > index; i--) {
-		free[i] = free[i - 1];
-	}
-
-	free[index] = node;
+	free.splice(index, 0, node);
 }
 
 let offsetCpu = new Float32Array(0);
@@ -241,9 +227,10 @@ const offsetFree: number[] = []; // free block indices
 // ── Indirect draw arguments ─────────────────────────────────────────────────
 // One shared allocation holds every packed mesh's `drawIndexedIndirect`
 // record, and one shared index allocation holds the quad topology for all
-// meshes. This replaces per-mesh thin-instance metadata entirely: the draw's
-// `firstInstance` selects the face block and the vertex shader reads
-// (arena, offsetBase) from the mesh's position stream.
+// meshes. This replaces per-mesh thin-instance metadata entirely: the
+// vertex shader reads (arena, offsetBase, faceBase) from the mesh's
+// position stream and selects faces via instance_index (firstInstance is
+// always zero — see writeIndirectArgs).
 let sharedQuadIndexBuffer: StorageBuffer | null = null;
 
 let indirectBuffer: StorageBuffer | null = null;
@@ -466,9 +453,6 @@ let _peakFaceUploadBytes = 0;
 // layout is unchanged; the values now measure draw-argument writes.
 let _instanceUploadBytes = 0;
 let _instanceUploadCalls = 0;
-let _instanceFullUploads = 0;
-let _instanceRangedUploads = 0;
-let _peakInstanceUploadBytes = 0;
 
 // Monotonic, never-reset face-upload total. The merged-group flush loop
 // samples this to apply a per-flush GPU byte budget: a CPU-time budget alone
@@ -555,16 +539,6 @@ function pushDiffRange(start: number, count: number): void {
 	_diffRanges.push(node);
 }
 
-function tagUploadPath<T>(path: UploadPath, fn: () => T): T {
-	const previous = _uploadPath;
-	_uploadPath = path;
-	try {
-		return fn();
-	} finally {
-		_uploadPath = previous;
-	}
-}
-
 // Maximum size (bytes) a single storage-buffer BINDING may have. WebGPU's
 // default `maxStorageBufferBindingSize` is 128 MiB, and a storage buffer
 // larger than this fails validation *silently* when the bind group is built —
@@ -583,7 +557,6 @@ let maxStorageBindingBytes = 128 * 1024 * 1024;
 // 4th word — that cut the arena stride from 16 to 12 bytes per face.
 const FACE_BYTES = 12;
 const FACE_WORDS = 3;
-const FACE_WORD_BYTES = 12;
 
 const OFFSET_WORDS = 4;
 const OFFSET_ENTRY_BYTES = 16;
@@ -695,7 +668,7 @@ function ensureArenas(): void {
 // exceeds maxStorageBindingBytes — an oversized buffer silently fails to bind
 // and blackscreens the world.
 function createFaceArena(initialCapacity: number): FaceArena {
-	const maxFaces = Math.floor(maxStorageBindingBytes / FACE_BYTES);
+	const maxFaces = maxFacesPerArena();
 	let capacity = initialCapacity;
 	if (capacity < 1) capacity = 1;
 	if (capacity > maxFaces) capacity = maxFaces;
@@ -768,7 +741,7 @@ function desiredCapacity(count: number): number {
 // The buffer identity changes, so materials re-bind; the group-build path
 // keeps the instanced pipeline, so this is safe.
 function growArena(arena: FaceArena, index: number): void {
-	const maxFaces = Math.floor(maxStorageBindingBytes / FACE_BYTES);
+	const maxFaces = maxFacesPerArena();
 	// 4x steps: each grow is expensive (full CPU copy + new GPU storage
 	// buffer + material rebinds), so halve the number of events during
 	// wide-ring streaming even at the cost of extra VRAM slack.
@@ -819,7 +792,11 @@ function growArena(arena: FaceArena, index: number): void {
 // Exported so MergedMeshManager can clamp merged-group capacity to what a
 // single arena block can actually hold.
 export function maxFacesPerArena(): number {
-	return Math.floor(maxStorageBindingBytes / FACE_BYTES);
+	// Clamped to 2^24: faceBase travels through a Float32Array params stream,
+	// which represents integers exactly only up to 2^24. Devices reporting a
+	// maxStorageBufferBindingSize above ~192 MiB would otherwise silently
+	// get wrong face indices past that point.
+	return Math.min(Math.floor(maxStorageBindingBytes / FACE_BYTES), 1 << 24);
 }
 
 // Aggregate cap on face storage across ALL arenas (CPU copy AND GPU mirror).
@@ -1226,9 +1203,15 @@ function compactArena(index: number): boolean {
 			return false;
 		}
 
-		tagUploadPath("compact", () =>
-			uploadFaceRanges(index, 0, writeFace, _diffRanges),
-		);
+		{
+			const previous = _uploadPath;
+			_uploadPath = "compact";
+			try {
+				uploadFaceRanges(index, 0, writeFace, _diffRanges);
+			} finally {
+				_uploadPath = previous;
+			}
+		}
 
 		_arenaCompactionCount++;
 		arena.used = writeFace;
@@ -1382,12 +1365,12 @@ function uploadFaceRange(arena: number, base: number, count: number): void {
 	_pathCalls[_uploadPath]++;
 	if (bytes > _peakFaceUploadBytes) _peakFaceUploadBytes = bytes;
 
-	notePipelineWork({ faceUploadBytes: bytes, faceUploadCalls: 1 });
+	noteFaceUpload(bytes, 1);
 
 	writeBufferChunked(
 		a.buffer,
 		a.cpu,
-		base * FACE_WORD_BYTES,
+		base * FACE_BYTES,
 		base * FACE_WORDS,
 		count * FACE_WORDS,
 	);
@@ -1414,18 +1397,6 @@ function uploadFaceRanges(
 
 	let activeStart = -1;
 	let activeEnd = -1;
-
-	const flushActive = (): void => {
-		if (activeStart < 0 || activeEnd <= activeStart) {
-			return;
-		}
-
-		_faceRangeCalls++;
-		uploadFaceRange(arena, faceBase + activeStart, activeEnd - activeStart);
-
-		activeStart = -1;
-		activeEnd = -1;
-	};
 
 	for (let i = 0; i < ranges.length; i++) {
 		const range = ranges[i];
@@ -1461,12 +1432,19 @@ function uploadFaceRanges(
 			continue;
 		}
 
-		flushActive();
+		if (activeStart >= 0 && activeEnd > activeStart) {
+			_faceRangeCalls++;
+			uploadFaceRange(arena, faceBase + activeStart, activeEnd - activeStart);
+		}
+
 		activeStart = start;
 		activeEnd = end;
 	}
 
-	flushActive();
+	if (activeStart >= 0 && activeEnd > activeStart) {
+		_faceRangeCalls++;
+		uploadFaceRange(arena, faceBase + activeStart, activeEnd - activeStart);
+	}
 }
 
 /**
@@ -1481,13 +1459,17 @@ function uploadDiffOrFull(
 	faceCount: number,
 	diff: readonly MergedFaceRange[] | null,
 ): void {
-	tagUploadPath(path, () => {
+	const previous = _uploadPath;
+	_uploadPath = path;
+	try {
 		if (diff) {
 			uploadFaceRanges(arena, faceBase, faceCount, diff);
 		} else {
 			uploadFaceRange(arena, faceBase, faceCount);
 		}
-	});
+	} finally {
+		_uploadPath = previous;
+	}
 }
 
 function uploadOffsetRange(base: number): void {
@@ -1638,27 +1620,41 @@ export interface PackedMeshInput {
 	offsetRevision?: number;
 }
 
-function ensureFaceWordViews(
-	state: PackedMeshState,
-	input: PackedMeshInput,
-): Uint32Array {
+// Single-entry module cache for face-data word views. Previously each mesh
+// state cached its own view, pinning the merged group's whole ArrayBuffer
+// until that mesh's next update (a stale second retention path on top of
+// the group's own cache). One shared entry retains at most one buffer, and
+// cleared on arena teardown. Views are consumed synchronously by the pack
+// functions, so sharing one entry is safe.
+let _viewBuf: ArrayBufferLike | null = null;
+let _viewOff = -1;
+let _viewLen = -1;
+let _viewWords: Uint32Array | null = null;
+
+function ensureFaceWordViews(input: PackedMeshInput): Uint32Array {
 	const bytes = input.faceData;
 	const wordLength = bytes.byteLength >>> 2;
-	const cached = state.faceWords;
 
 	if (
-		cached &&
-		cached.buffer === bytes.buffer &&
-		cached.byteOffset === bytes.byteOffset &&
-		cached.length === wordLength
+		_viewWords !== null &&
+		_viewBuf === bytes.buffer &&
+		_viewOff === bytes.byteOffset &&
+		_viewLen === wordLength
 	) {
-		return cached;
+		return _viewWords;
 	}
 
-	const words = new Uint32Array(bytes.buffer, bytes.byteOffset, wordLength);
+	if ((bytes.byteOffset & 3) !== 0) {
+		throw new Error(
+			`[PackedChunkMesh] faceData byteOffset ${bytes.byteOffset} is not 4-byte aligned`,
+		);
+	}
 
-	state.faceWords = words;
-	return words;
+	_viewBuf = bytes.buffer;
+	_viewOff = bytes.byteOffset;
+	_viewLen = wordLength;
+	_viewWords = new Uint32Array(bytes.buffer, bytes.byteOffset, wordLength);
+	return _viewWords;
 }
 
 /**
@@ -1687,7 +1683,7 @@ function packFaceRanges(
 	const faceCount = input.faceData.byteLength / FACE_BYTES;
 	if (faceCount <= 0) return ranges;
 
-	const words = ensureFaceWordViews(state, input);
+	const words = ensureFaceWordViews(input);
 	const destination = arena.cpu;
 	const destinationBase = state.faceBase * FACE_WORDS;
 
@@ -1773,7 +1769,7 @@ function packFaces(
 	const faceCount = input.faceData.byteLength / FACE_BYTES;
 	if (faceCount <= 0) return null;
 
-	const words = ensureFaceWordViews(state, input);
+	const words = ensureFaceWordViews(input);
 	const requiredWords = faceCount * FACE_WORDS;
 
 	if (words.length < requiredWords) {
@@ -1971,9 +1967,15 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 	}
 
 	_meshCreateCount++;
-	tagUploadPath("create", () =>
-		uploadFaceRange(allocation.arena, allocation.base, faceCount),
-	);
+	{
+		const previous = _uploadPath;
+		_uploadPath = "create";
+		try {
+			uploadFaceRange(allocation.arena, allocation.base, faceCount);
+		} finally {
+			_uploadPath = previous;
+		}
+	}
 
 	let mesh: Mesh;
 
@@ -2262,9 +2264,15 @@ export function updatePackedChunkMesh(
 				state.faceCount = oldCount;
 				state.blockCapacity = restore.capacity;
 
-				tagUploadPath("restore", () =>
-					uploadFaceRange(restore.arena, restore.base, oldCount),
-				);
+				{
+					const previous = _uploadPath;
+					_uploadPath = "restore";
+					try {
+						uploadFaceRange(restore.arena, restore.base, oldCount);
+					} finally {
+						_uploadPath = previous;
+					}
+				}
 
 				if (restore.arena !== oldArenaIndex || restore.base !== oldBase) {
 					writeParams(
@@ -2312,7 +2320,12 @@ export function updatePackedChunkMesh(
 	state.faceCount = faceCount;
 	state.blockCapacity = allocation.capacity;
 
-	const reallocDiff = packFaces(state, input, true);
+	// No diff on realloc: the destination is a fresh/stale hole whose
+	// contents are unrelated to the new faces, so diffing is a JS loop that
+	// finds ~everything dirty. Native bulk copy + full upload instead
+	// (diff stays for same-count/shrink/extend, where the block already
+	// holds this mesh's previous geometry).
+	const reallocDiff = packFaces(state, input);
 
 	/*
 	 * offsetBase does not change during remeshing, but chunkOffsets may.
@@ -2525,6 +2538,10 @@ export function destroyPackedArenas(): void {
 	indirectHighWater = 0;
 	indirectFreeSlots.length = 0;
 	sharedQuadIndexBuffer = null;
+	_viewBuf = null;
+	_viewWords = null;
+	_viewOff = -1;
+	_viewLen = -1;
 
 	offsetFree.length = 0;
 	_freeIntervalPool.length = 0;
@@ -2555,14 +2572,9 @@ export function getPackedMeshMemoryStats(): {
 	arenaBytes: number;
 	offsetBytes: number;
 } {
-	let meshes = 0;
-	let instanceBytes = 0;
-
-	for (const state of meshState.values()) {
-		meshes++;
-		// Per-mesh position-stream (params) allocation.
-		instanceBytes += PARAMS_BYTES;
-	}
+	const meshes = meshState.size;
+	// Per-mesh position-stream (params) allocations.
+	let instanceBytes = meshes * PARAMS_BYTES;
 
 	// Shared indirect-argument records (allocated capacity, CPU mirror not
 	// double-counted: the mirror is one word array over the same records).
@@ -2606,9 +2618,6 @@ export function getPackedUploadStats(): {
 	peakFaceUploadBytes: number;
 	instanceBytes: number;
 	instanceCalls: number;
-	instanceFullUploads: number;
-	instanceRangedUploads: number;
-	peakInstanceUploadBytes: number;
 	offsetBytes: number;
 	offsetCalls: number;
 	arenaGrows: number;
@@ -2636,9 +2645,6 @@ export function getPackedUploadStats(): {
 		peakFaceUploadBytes: _peakFaceUploadBytes,
 		instanceBytes: _instanceUploadBytes,
 		instanceCalls: _instanceUploadCalls,
-		instanceFullUploads: _instanceFullUploads,
-		instanceRangedUploads: _instanceRangedUploads,
-		peakInstanceUploadBytes: _peakInstanceUploadBytes,
 		offsetBytes: _offsetUploadBytes,
 		offsetCalls: _offsetUploadCalls,
 		arenaGrows: _arenaGrowCount,
@@ -2675,9 +2681,6 @@ export function resetPackedUploadStats(): void {
 	_peakFaceUploadBytes = 0;
 	_instanceUploadBytes = 0;
 	_instanceUploadCalls = 0;
-	_instanceFullUploads = 0;
-	_instanceRangedUploads = 0;
-	_peakInstanceUploadBytes = 0;
 	_arenaGrowCount = 0;
 	_arenaCompactionCount = 0;
 	_offsetGrowCount = 0;
