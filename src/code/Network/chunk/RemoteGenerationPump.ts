@@ -1,4 +1,4 @@
-﻿import { getChunkFast } from "@/code/World/Chunk/Runtime/ChunkRegistry";
+﻿import { peekChunk } from "@/code/World/Chunk/Runtime/ChunkRegistry";
 import { frameProfiler } from "../../Lib/FrameProfiler";
 import { yieldToEventLoop } from "../../Lib/yieldToEventLoop";
 import { Chunk } from "../../World/Chunk/Chunk";
@@ -488,7 +488,11 @@ export class RemoteGenerationPump {
 		return (
 			chunk !== undefined &&
 			!chunk.isBoatChunk &&
-			getChunkFast(chunk.chunkX, chunk.chunkY, chunk.chunkZ) === chunk
+			// peekChunk, not getChunkFast: this is a scan over the request
+			// queue probing mostly-dead coordinates. getChunkFast would
+			// evict/write a cache slot (incl. Map ops in writeFastSlot) per
+			// probe and flush entries hot paths depend on.
+			peekChunk(chunk.chunkX, chunk.chunkY, chunk.chunkZ) === chunk
 		);
 	}
 
@@ -503,33 +507,46 @@ export class RemoteGenerationPump {
 		const queueSet = this.remoteTaskQueueSet;
 		const pending = this.remotePendingChunks;
 
+		// Dead slots (selected or invalidated entries nulled in place) are
+		// skipped by every iteration below; only this method reads the
+		// array directly (all other queue logic goes through queueSet).
+		const DEAD = null as unknown as Chunk;
+
 		let anchorX = 0;
 		let anchorZ = 0;
 		let hasAnchor = false;
-		let write = 0;
+		let scannedAll = true;
 
 		/*
-		 * First pass:
-		 * - clean invalid queue entries
-		 * - choose the first eligible chunk as the anchor
-		 * - prefer other chunks in the same X/Z column
-		 * - compact non-selected survivors in place
+		 * Selection scan — no compaction here. Stops as soon as the batch
+		 * is full (possible only via anchor-column selections; remaining
+		 * entries stay queued unscanned until a later cycle, and the
+		 * dispatch path revalidates everything it actually sends).
+		 * Previously this scanned and compacted the entire queue on every
+		 * pump cycle to select a 32-chunk batch from thousands queued.
 		 */
 		for (let read = 0; read < queue.length; read++) {
 			const chunk = queue[read];
 
+			if (chunk === DEAD) {
+				continue;
+			}
+
 			if (!queueSet.has(chunk)) {
+				queue[read] = DEAD;
 				continue;
 			}
 
 			if (!this.isLiveRemoteRequestChunk(chunk) || chunk.isLoaded) {
 				queueSet.delete(chunk);
 				chunk.isTerrainScheduled = false;
+				queue[read] = DEAD;
 				continue;
 			}
 
 			if (pending.has(chunk.id)) {
 				queueSet.delete(chunk);
+				queue[read] = DEAD;
 				continue;
 			}
 
@@ -540,6 +557,13 @@ export class RemoteGenerationPump {
 
 				result.push(chunk);
 				queueSet.delete(chunk);
+				queue[read] = DEAD;
+
+				if (result.length >= maxCount) {
+					scannedAll = false;
+					break;
+				}
+
 				continue;
 			}
 
@@ -550,40 +574,55 @@ export class RemoteGenerationPump {
 			) {
 				result.push(chunk);
 				queueSet.delete(chunk);
-				continue;
+				queue[read] = DEAD;
+
+				if (result.length >= maxCount) {
+					scannedAll = false;
+					break;
+				}
 			}
-
-			queue[write++] = chunk;
-		}
-
-		if (!hasAnchor) {
-			queue.length = 0;
-			return result;
 		}
 
 		/*
-		 * If the preferred column did not fill the batch, consume additional
-		 * chunks from the compacted survivor prefix without disturbing the
-		 * relative order of chunks that remain queued.
+		 * If the preferred column did not fill the batch (only possible
+		 * after a full scan), consume additional chunks from the earliest
+		 * survivors without disturbing the relative order of the rest.
 		 */
-		if (result.length < maxCount && write > 0) {
-			const additionalCount = Math.min(maxCount - result.length, write);
-
-			for (let i = 0; i < additionalCount; i++) {
+		if (result.length < maxCount && scannedAll) {
+			for (let i = 0; i < queue.length && result.length < maxCount; i++) {
 				const chunk = queue[i];
+
+				if (chunk === DEAD) {
+					continue;
+				}
 
 				result.push(chunk);
 				queueSet.delete(chunk);
+				queue[i] = DEAD;
 			}
-
-			if (additionalCount < write) {
-				queue.copyWithin(0, additionalCount, write);
-			}
-
-			write -= additionalCount;
 		}
 
-		queue.length = write;
+		/*
+		 * Amortized compaction: only when dead slots have accumulated
+		 * beyond a threshold, or when the scan completed (queue draining —
+		 * keeps the array tight exactly when it is about to empty).
+		 */
+		const deadSlots = queue.length - queueSet.size;
+
+		if (scannedAll || deadSlots > 1024) {
+			let write = 0;
+
+			for (let read = 0; read < queue.length; read++) {
+				const chunk = queue[read];
+
+				if (chunk !== DEAD) {
+					queue[write++] = chunk;
+				}
+			}
+
+			queue.length = write;
+		}
+
 		return result;
 	}
 
