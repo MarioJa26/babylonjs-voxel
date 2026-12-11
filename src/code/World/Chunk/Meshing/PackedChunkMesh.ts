@@ -477,6 +477,88 @@ let _arenaGrowCount = 0;
 let _arenaCompactionCount = 0;
 let _offsetGrowCount = 0;
 
+// Per-path face-upload attribution. `_uploadPath` tags the update path whose
+// uploads are in flight; uploadFaceRange credits bytes to it. This separates
+// create / same-count / shrink / extend / realloc / restore / compact costs
+// so streaming upload spikes can be attributed before optimizing.
+type UploadPath =
+	| "create"
+	| "sameCountRanged"
+	| "sameCountFull"
+	| "shrinkRanged"
+	| "shrinkFull"
+	| "extendRanged"
+	| "extendFull"
+	| "realloc"
+	| "restore"
+	| "compact"
+	| "other";
+let _uploadPath: UploadPath = "other";
+const _pathBytes: Record<UploadPath, number> = {
+	create: 0,
+	sameCountRanged: 0,
+	sameCountFull: 0,
+	shrinkRanged: 0,
+	shrinkFull: 0,
+	extendRanged: 0,
+	extendFull: 0,
+	realloc: 0,
+	restore: 0,
+	compact: 0,
+	other: 0,
+};
+const _pathCalls: Record<UploadPath, number> = {
+	create: 0,
+	sameCountRanged: 0,
+	sameCountFull: 0,
+	shrinkRanged: 0,
+	shrinkFull: 0,
+	extendRanged: 0,
+	extendFull: 0,
+	realloc: 0,
+	restore: 0,
+	compact: 0,
+	other: 0,
+};
+// Bytes uploaded by arena growth's initial full-buffer upload (the mapped
+// creation upload in growArena, not counted by uploadFaceRange).
+let _growthUploadBytes = 0;
+let _meshCreateCount = 0;
+
+// Face-level diff collection for packFaceRanges/packFaces. Ranges are
+// collected into a reused scratch array of pooled nodes (released back to
+// the pool at the start of the next pack call; uploads consume them
+// synchronously before then).
+const _diffRanges: MergedFaceRange[] = [];
+const _diffRangePool: MergedFaceRange[] = [];
+let _diffRangeFaces = 0;
+let _diffDirtyFaces = 0;
+let _packDiffMs = 0;
+
+function resetDiffRanges(): void {
+	for (let i = 0; i < _diffRanges.length; i++) {
+		_diffRangePool.push(_diffRanges[i]);
+	}
+	_diffRanges.length = 0;
+}
+
+function pushDiffRange(start: number, count: number): void {
+	const node = _diffRangePool.pop() ?? { start: 0, count: 0 };
+	node.start = start;
+	node.count = count;
+	_diffRanges.push(node);
+}
+
+function tagUploadPath<T>(path: UploadPath, fn: () => T): T {
+	const previous = _uploadPath;
+	_uploadPath = path;
+	try {
+		return fn();
+	} finally {
+		_uploadPath = previous;
+	}
+}
+
 // Maximum size (bytes) a single storage-buffer BINDING may have. WebGPU's
 // default `maxStorageBufferBindingSize` is 128 MiB, and a storage buffer
 // larger than this fails validation *silently* when the bind group is built —
@@ -694,6 +776,8 @@ function growArena(arena: FaceArena, index: number): void {
 	arena.cpu = newCpu;
 	arena.capacity = newCapacity;
 	_arenaGrowCount++;
+	// The mapped creation upload below transfers the whole new capacity.
+	_growthUploadBytes += newCapacity * FACE_BYTES;
 	const old = arena.buffer;
 	arena.buffer = createStorageBuffer(engineRef!, arena.cpu, {
 		cpuShadow: "source",
@@ -1036,6 +1120,12 @@ function compactArena(index: number): boolean {
 		entries.length = entryCount;
 		entries.sort(compactEntryCompare);
 
+		// Destination ranges touched by run copies below. Only these ranges
+		// diverge between the CPU mirror and GPU after compaction, so only
+		// they need uploading (previously the whole used prefix was
+		// re-uploaded — up to ~134 MB per compaction).
+		resetDiffRanges();
+
 		const cpu = arena.cpu;
 		let writeFace = 0;
 		let runDestination = 0;
@@ -1057,6 +1147,7 @@ function compactArena(index: number): boolean {
 				(runDestination + runLength !== writeFace ||
 					runSource + runLength !== sourceFace)
 			) {
+				pushDiffRange(runDestination, runLength);
 				cpu.copyWithin(
 					runDestination * FACE_WORDS,
 					runSource * FACE_WORDS,
@@ -1078,6 +1169,7 @@ function compactArena(index: number): boolean {
 		}
 
 		if (runLength > 0) {
+			pushDiffRange(runDestination, runLength);
 			cpu.copyWithin(
 				runDestination * FACE_WORDS,
 				runSource * FACE_WORDS,
@@ -1089,7 +1181,9 @@ function compactArena(index: number): boolean {
 			return false;
 		}
 
-		uploadFaceRange(index, 0, writeFace);
+		tagUploadPath("compact", () =>
+			uploadFaceRanges(index, 0, writeFace, _diffRanges),
+		);
 
 		_arenaCompactionCount++;
 		arena.used = writeFace;
@@ -1233,6 +1327,8 @@ function uploadFaceRange(arena: number, base: number, count: number): void {
 	_faceUploadBytes += bytes;
 	_totalFaceUploadBytes += bytes;
 	_faceUploadCalls++;
+	_pathBytes[_uploadPath] += bytes;
+	_pathCalls[_uploadPath]++;
 	if (bytes > _peakFaceUploadBytes) _peakFaceUploadBytes = bytes;
 
 	notePipelineWork({ faceUploadBytes: bytes, faceUploadCalls: 1 });
@@ -1320,6 +1416,27 @@ function uploadFaceRanges(
 	}
 
 	flushActive();
+}
+
+/**
+ * Upload a mesh's packed faces: only the diff-collected ranges when
+ * available, otherwise the full range (previous behavior when no copy —
+ * and therefore no diff — happened).
+ */
+function uploadDiffOrFull(
+	path: UploadPath,
+	arena: number,
+	faceBase: number,
+	faceCount: number,
+	diff: readonly MergedFaceRange[] | null,
+): void {
+	tagUploadPath(path, () => {
+		if (diff) {
+			uploadFaceRanges(arena, faceBase, faceCount, diff);
+		} else {
+			uploadFaceRange(arena, faceBase, faceCount);
+		}
+	});
 }
 
 function uploadOffsetRange(base: number): void {
@@ -1493,22 +1610,42 @@ function ensureFaceWordViews(
 	return words;
 }
 
+/**
+ * Copy the given ranges into the arena mirror, collecting the sub-ranges
+ * whose words actually changed. Dirty ranges from the merged-mesh manager
+ * are member-slot granularity; within a slot most faces are usually
+ * identical after a remesh, so uploading only differing faces cuts upload
+ * bytes substantially. Returns ranges in the reused scratch buffer (valid
+ * until the next pack call) — or the caller's ranges unchanged when no copy
+ * happened (missing arena / empty input), preserving previous behavior.
+ * Runs tolerate clean gaps up to FACE_UPLOAD_MERGE_GAP_FACES, mirroring the
+ * merge uploadFaceRanges would do anyway.
+ */
 function packFaceRanges(
 	state: PackedMeshState,
 	input: PackedMeshInput,
 	ranges: readonly MergedFaceRange[],
-): void {
-	if (ranges.length === 0) return;
+): readonly MergedFaceRange[] {
+	resetDiffRanges();
+
+	if (ranges.length === 0) return _diffRanges;
 
 	const arena = faceArenas[state.faceArena];
-	if (!arena) return;
+	if (!arena) return ranges;
 
 	const faceCount = input.faceData.byteLength / FACE_BYTES;
-	if (faceCount <= 0) return;
+	if (faceCount <= 0) return ranges;
 
 	const words = ensureFaceWordViews(state, input);
 	const destination = arena.cpu;
 	const destinationBase = state.faceBase * FACE_WORDS;
+
+	const diffT0 = performance.now();
+	let runStart = -1;
+	let runEnd = -1;
+	let cleanStreak = 0;
+	let examined = 0;
+	let dirty = 0;
 
 	for (let i = 0; i < ranges.length; i++) {
 		const range = ranges[i];
@@ -1526,27 +1663,64 @@ function packFaceRanges(
 
 		const end = start + count > faceCount ? faceCount : start + count;
 
-		const sourceWordStart = start * FACE_WORDS;
-		const sourceWordEnd = end * FACE_WORDS;
+		for (let face = start; face < end; face++) {
+			examined++;
+			const dw = destinationBase + face * FACE_WORDS;
+			const sw = face * FACE_WORDS;
 
-		/*
-		 * TypedArray.set requires an array-like source. This subarray view is
-		 * a small JavaScript object, not a copy of the underlying face bytes.
-		 * No large temporary face buffer is created.
-		 */
-		destination.set(
-			words.subarray(sourceWordStart, sourceWordEnd),
-			destinationBase + sourceWordStart,
-		);
+			if (
+				destination[dw] !== words[sw] ||
+				destination[dw + 1] !== words[sw + 1] ||
+				destination[dw + 2] !== words[sw + 2]
+			) {
+				destination[dw] = words[sw];
+				destination[dw + 1] = words[sw + 1];
+				destination[dw + 2] = words[sw + 2];
+				dirty++;
+
+				if (runStart < 0) runStart = face;
+				runEnd = face + 1;
+				cleanStreak = 0;
+			} else if (runStart >= 0) {
+				cleanStreak++;
+				if (cleanStreak > FACE_UPLOAD_MERGE_GAP_FACES) {
+					pushDiffRange(runStart, runEnd - runStart);
+					runStart = -1;
+					cleanStreak = 0;
+				}
+			}
+		}
 	}
+
+	if (runStart >= 0) {
+		pushDiffRange(runStart, runEnd - runStart);
+	}
+
+	_packDiffMs += performance.now() - diffT0;
+	_diffRangeFaces += examined;
+	_diffDirtyFaces += dirty;
+
+	return _diffRanges;
 }
 
-function packFaces(state: PackedMeshState, input: PackedMeshInput): void {
+/**
+ * Copy all faces into the arena mirror. With `collectDiff`, compares each
+ * face against the mirror's current contents (which equal the GPU's) and
+ * returns the differing ranges in the reused scratch buffer; without it,
+ * uses the native bulk copy and returns null. Null also means "no copy
+ * happened" (missing arena / short view) — callers fall back to a full
+ * upload, preserving previous behavior.
+ */
+function packFaces(
+	state: PackedMeshState,
+	input: PackedMeshInput,
+	collectDiff = false,
+): readonly MergedFaceRange[] | null {
 	const arena = faceArenas[state.faceArena];
-	if (!arena) return;
+	if (!arena) return null;
 
 	const faceCount = input.faceData.byteLength / FACE_BYTES;
-	if (faceCount <= 0) return;
+	if (faceCount <= 0) return null;
 
 	const words = ensureFaceWordViews(state, input);
 	const requiredWords = faceCount * FACE_WORDS;
@@ -1556,10 +1730,60 @@ function packFaces(state: PackedMeshState, input: PackedMeshInput): void {
 			`[PackedChunkMesh] face-data view is shorter than expected: ` +
 				`${words.length} words for ${faceCount} faces.`,
 		);
-		return;
+		return null;
 	}
 
-	arena.cpu.set(words, state.faceBase * FACE_WORDS);
+	const destination = arena.cpu;
+	const destinationBase = state.faceBase * FACE_WORDS;
+
+	if (!collectDiff) {
+		destination.set(words.subarray(0, requiredWords), destinationBase);
+		return null;
+	}
+
+	resetDiffRanges();
+	const diffT0 = performance.now();
+	let runStart = -1;
+	let runEnd = -1;
+	let cleanStreak = 0;
+	let dirty = 0;
+
+	for (let face = 0; face < faceCount; face++) {
+		const dw = destinationBase + face * FACE_WORDS;
+		const sw = face * FACE_WORDS;
+
+		if (
+			destination[dw] !== words[sw] ||
+			destination[dw + 1] !== words[sw + 1] ||
+			destination[dw + 2] !== words[sw + 2]
+		) {
+			destination[dw] = words[sw];
+			destination[dw + 1] = words[sw + 1];
+			destination[dw + 2] = words[sw + 2];
+			dirty++;
+
+			if (runStart < 0) runStart = face;
+			runEnd = face + 1;
+			cleanStreak = 0;
+		} else if (runStart >= 0) {
+			cleanStreak++;
+			if (cleanStreak > FACE_UPLOAD_MERGE_GAP_FACES) {
+				pushDiffRange(runStart, runEnd - runStart);
+				runStart = -1;
+				cleanStreak = 0;
+			}
+		}
+	}
+
+	if (runStart >= 0) {
+		pushDiffRange(runStart, runEnd - runStart);
+	}
+
+	_packDiffMs += performance.now() - diffT0;
+	_diffRangeFaces += faceCount;
+	_diffDirtyFaces += dirty;
+
+	return _diffRanges;
 }
 
 /**
@@ -1661,7 +1885,10 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 	packFaces(state, input);
 	packOffsets(state, input);
 
-	uploadFaceRange(allocation.arena, allocation.base, faceCount);
+	_meshCreateCount++;
+	tagUploadPath("create", () =>
+		uploadFaceRange(allocation.arena, allocation.base, faceCount),
+	);
 	uploadOffsetRange(offsetBase);
 
 	let mesh: Mesh;
@@ -1750,11 +1977,21 @@ export function updatePackedChunkMesh(
 		}
 
 		if (dirtyRanges && dirtyRanges.length > 0) {
-			packFaceRanges(state, input, dirtyRanges);
-			uploadFaceRanges(state.faceArena, state.faceBase, faceCount, dirtyRanges);
+			uploadDiffOrFull(
+				"sameCountRanged",
+				state.faceArena,
+				state.faceBase,
+				faceCount,
+				packFaceRanges(state, input, dirtyRanges),
+			);
 		} else {
-			packFaces(state, input);
-			uploadFaceRange(state.faceArena, state.faceBase, faceCount);
+			uploadDiffOrFull(
+				"sameCountFull",
+				state.faceArena,
+				state.faceBase,
+				faceCount,
+				packFaces(state, input, true),
+			);
 		}
 
 		/*
@@ -1797,11 +2034,21 @@ export function updatePackedChunkMesh(
 			state.faceCount = faceCount;
 
 			if (dirtyRanges) {
-				packFaceRanges(state, input, dirtyRanges);
-				uploadFaceRanges(oldArenaIndex, oldBase, faceCount, dirtyRanges);
+				uploadDiffOrFull(
+					"shrinkRanged",
+					oldArenaIndex,
+					oldBase,
+					faceCount,
+					packFaceRanges(state, input, dirtyRanges),
+				);
 			} else {
-				packFaces(state, input);
-				uploadFaceRange(oldArenaIndex, oldBase, faceCount);
+				uploadDiffOrFull(
+					"shrinkFull",
+					oldArenaIndex,
+					oldBase,
+					faceCount,
+					packFaces(state, input, true),
+				);
 			}
 
 			/*
@@ -1828,11 +2075,21 @@ export function updatePackedChunkMesh(
 			state.faceCount = faceCount;
 
 			if (dirtyRanges) {
-				packFaceRanges(state, input, dirtyRanges);
-				uploadFaceRanges(oldArenaIndex, oldBase, faceCount, dirtyRanges);
+				uploadDiffOrFull(
+					"extendRanged",
+					oldArenaIndex,
+					oldBase,
+					faceCount,
+					packFaceRanges(state, input, dirtyRanges),
+				);
 			} else {
-				packFaces(state, input);
-				uploadFaceRange(oldArenaIndex, oldBase, faceCount);
+				uploadDiffOrFull(
+					"extendFull",
+					oldArenaIndex,
+					oldBase,
+					faceCount,
+					packFaces(state, input, true),
+				);
 			}
 
 			// The block head is unchanged; only the instance count moved.
@@ -1896,7 +2153,9 @@ export function updatePackedChunkMesh(
 				state.faceBase = restore.base;
 				state.faceCount = oldCount;
 
-				uploadFaceRange(restore.arena, restore.base, oldCount);
+				tagUploadPath("restore", () =>
+					uploadFaceRange(restore.arena, restore.base, oldCount),
+				);
 
 				if (restore.arena !== oldArenaIndex || restore.base !== oldBase) {
 					writeParams(
@@ -1943,14 +2202,20 @@ export function updatePackedChunkMesh(
 	state.faceBase = allocation.base;
 	state.faceCount = faceCount;
 
-	packFaces(state, input);
+	const reallocDiff = packFaces(state, input, true);
 
 	/*
 	 * offsetBase does not change during remeshing, but chunkOffsets may.
 	 */
 	updateOffsetsIfNeeded(state, input);
 
-	uploadFaceRange(allocation.arena, allocation.base, faceCount);
+	uploadDiffOrFull(
+		"realloc",
+		allocation.arena,
+		allocation.base,
+		faceCount,
+		reallocDiff,
+	);
 
 	writeParams(
 		state.paramsBuffer,
@@ -2239,6 +2504,20 @@ export function getPackedUploadStats(): {
 	arenaGrows: number;
 	arenaCompactions: number;
 	offsetGrows: number;
+	/** Face-upload bytes attributed to each update path. */
+	faceBytesByPath: Record<UploadPath, number>;
+	/** uploadFaceRange calls attributed to each update path. */
+	faceCallsByPath: Record<UploadPath, number>;
+	/** Bytes uploaded by arena-growth mapped creation uploads. */
+	growthUploadBytes: number;
+	/** Successful packed mesh creations since reset. */
+	meshCreates: number;
+	/** Faces examined by pack diffing since reset. */
+	diffRangeFaces: number;
+	/** Of those, faces whose words actually changed. */
+	diffDirtyFaces: number;
+	/** Cumulative milliseconds spent in pack diff loops since reset. */
+	packDiffMs: number;
 } {
 	return {
 		faceBytes: _faceUploadBytes,
@@ -2255,6 +2534,13 @@ export function getPackedUploadStats(): {
 		arenaGrows: _arenaGrowCount,
 		arenaCompactions: _arenaCompactionCount,
 		offsetGrows: _offsetGrowCount,
+		faceBytesByPath: { ..._pathBytes },
+		faceCallsByPath: { ..._pathCalls },
+		growthUploadBytes: _growthUploadBytes,
+		meshCreates: _meshCreateCount,
+		diffRangeFaces: _diffRangeFaces,
+		diffDirtyFaces: _diffDirtyFaces,
+		packDiffMs: _packDiffMs,
 	};
 }
 
@@ -2285,4 +2571,13 @@ export function resetPackedUploadStats(): void {
 	_arenaGrowCount = 0;
 	_arenaCompactionCount = 0;
 	_offsetGrowCount = 0;
+	for (const key of Object.keys(_pathBytes) as UploadPath[]) {
+		_pathBytes[key] = 0;
+		_pathCalls[key] = 0;
+	}
+	_growthUploadBytes = 0;
+	_meshCreateCount = 0;
+	_diffRangeFaces = 0;
+	_diffDirtyFaces = 0;
+	_packDiffMs = 0;
 }
