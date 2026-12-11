@@ -1276,13 +1276,14 @@ export class ChunkWorkerPool {
 	// -------------------------------------------------------------------------
 
 	private clearChunkMeshIfPresent(chunk: Chunk): void {
+		// Mesh data itself is no longer retained on the chunk (see
+		// ChunkMesher.createMeshFromData); group membership + boat mesh
+		// refs are the presence signal.
 		if (
 			chunk.mesh ||
 			chunk.waterMesh ||
 			chunk.cutoutMesh ||
-			chunk.opaqueMeshData ||
-			chunk.waterMeshData ||
-			chunk.cutoutMeshData
+			chunk.mergedGroupKey !== null
 		) {
 			createMeshFromData(chunk, null, null, null, -1);
 		}

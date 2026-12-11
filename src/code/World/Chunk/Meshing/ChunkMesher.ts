@@ -16,7 +16,7 @@ import {
 	WATER_LIQUID,
 } from "@/code/World/Liquid/LiquidRegistry";
 
-import { carryMeshCulled, setMeshCulled } from "../../Occlusion/MeshVisibility";
+import { setMeshCulled } from "../../Occlusion/MeshVisibility";
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import {
 	createLod2CutoutMaterial,
@@ -72,6 +72,10 @@ const MAX_LOD_BUCKET = 4;
 
 const TRANSPARENT_TIME_UPDATE_INTERVAL = 3;
 const UNIFORM_EPSILON = 1e-5;
+// Sun direction moves slowly; 1e-4 is visually indistinguishable for a
+// normalized direction and avoids re-pushing sun uniforms nearly every
+// frame at the tighter epsilon (1e-5 kept for intensity/wetness/brightness).
+const SUN_DIRECTION_EPSILON = 1e-4;
 
 // O(1) LOD -> bucket mapping (clamped 0..4)
 const LOD_BUCKET_LUT = new Uint8Array([0, 0, 2, 3, 4]);
@@ -158,6 +162,14 @@ let fogCachedColorG = Number.NaN;
 let fogCachedColorB = Number.NaN;
 let fogCachedUnderwater = false;
 
+// getEyeLiquid result cached per camera block cell (recomputed only when
+// the camera crosses into a new cell).
+let fogCellX = Number.NaN;
+let fogCellY = Number.NaN;
+let fogCellZ = Number.NaN;
+let fogCellLiquid: LiquidDefinition | null = null;
+let fogCellValid = false;
+
 const LOD_TINT_LUT = new Float32Array([
 	1.0, 1.0, 1.0, 1.0, 0.96, 0.98, 1.02, 0.88, 1.04, 1.0, 0.92, 0.9, 0.92, 1.06,
 	0.92, 1.05, 0.9, 0.98, 1.08, 0.9, 1.05, 0.97, 0.9, 0.95,
@@ -179,6 +191,10 @@ const packedInput: PackedMeshInput = {
 
 function nearlyEqual(a: number, b: number): boolean {
 	return Math.abs(a - b) <= UNIFORM_EPSILON;
+}
+
+function nearlyEqualSun(a: number, b: number): boolean {
+	return Math.abs(a - b) <= SUN_DIRECTION_EPSILON;
 }
 
 function normalizeLodBucket(lod: number): number {
@@ -203,6 +219,8 @@ function rebuildMaterialTables(): void {
 	cutoutMaterialByLod[1] = cutoutMaterial;
 	cutoutMaterialByLod[2] = lod2CutoutMaterial;
 	cutoutMaterialByLod[3] = lod3CutoutMaterial;
+	// No dedicated LOD4 cutout material exists; cutout faces at LOD4 use the
+	// transparent material (intentional, not a typo).
 	cutoutMaterialByLod[4] = lod4TransparentMaterial;
 
 	transparentMaterialByLod[0] = transparentMaterial;
@@ -292,20 +310,34 @@ function rebuildMaterialTables(): void {
 	}
 }
 
-function pushStaticLightingUniforms(): void {
+function pushSunUniforms(): void {
 	const uniforms = cachedUniforms;
-	const sunIntensity = uniforms.sunLightIntensity;
-	const brightness = uniforms.brightness;
-	const wetness = uniforms.wetness;
-	const shadeSunScale = uniforms.shadeSunScale;
-	const shadeWetBright = uniforms.shadeWetBright;
 
 	for (let i = 0, len = allMaterials.length; i < len; i++) {
 		const mat = allMaterials[i];
 		setShaderUniform(mat, "lightDirection", lightDirArray);
-		setShaderUniform(mat, "sunLightIntensity", sunIntensity);
-		setShaderUniform(mat, "brightness", brightness);
+		setShaderUniform(mat, "sunLightIntensity", uniforms.sunLightIntensity);
 	}
+
+	for (let i = 0, len = bakeShadeMaterials.length; i < len; i++) {
+		setShaderUniform(
+			bakeShadeMaterials[i],
+			"shadeSunScale",
+			uniforms.shadeSunScale,
+		);
+	}
+}
+
+function pushBrightnessUniforms(): void {
+	const brightness = cachedUniforms.brightness;
+
+	for (let i = 0, len = allMaterials.length; i < len; i++) {
+		setShaderUniform(allMaterials[i], "brightness", brightness);
+	}
+}
+
+function pushWetnessUniforms(): void {
+	const wetness = cachedUniforms.wetness;
 
 	for (let i = 0, len = wetnessMaterials.length; i < len; i++) {
 		setShaderUniform(wetnessMaterials[i], "wetness", wetness);
@@ -314,12 +346,22 @@ function pushStaticLightingUniforms(): void {
 	if (cutoutMaterial) {
 		setShaderUniform(cutoutMaterial, "cutoutWetDiffuseMul", 1 - 0.35 * wetness);
 	}
+}
+
+function pushShadeWetBrightUniforms(): void {
+	const shadeWetBright = cachedUniforms.shadeWetBright;
 
 	for (let i = 0, len = bakeShadeMaterials.length; i < len; i++) {
-		const mat = bakeShadeMaterials[i];
-		setShaderUniform(mat, "shadeSunScale", shadeSunScale);
-		setShaderUniform(mat, "shadeWetBright", shadeWetBright);
+		setShaderUniform(bakeShadeMaterials[i], "shadeWetBright", shadeWetBright);
 	}
+}
+
+/** Push every lighting uniform group (initial sync at atlas init). */
+function pushStaticLightingUniforms(): void {
+	pushSunUniforms();
+	pushBrightnessUniforms();
+	pushWetnessUniforms();
+	pushShadeWetBrightUniforms();
 }
 
 function setTransparentTimeUniform(time: number): void {
@@ -334,7 +376,24 @@ function pushFogUniforms(): void {
 
 	if (scene?.camera) {
 		const position = getCameraPosition(scene.camera);
-		liquid = getEyeLiquid(position.x, position.y, position.z);
+		const cellX = Math.floor(position.x);
+		const cellY = Math.floor(position.y);
+		const cellZ = Math.floor(position.z);
+
+		if (
+			!fogCellValid ||
+			cellX !== fogCellX ||
+			cellY !== fogCellY ||
+			cellZ !== fogCellZ
+		) {
+			fogCellX = cellX;
+			fogCellY = cellY;
+			fogCellZ = cellZ;
+			fogCellValid = true;
+			fogCellLiquid = getEyeLiquid(position.x, position.y, position.z);
+		}
+
+		liquid = fogCellLiquid;
 	}
 
 	const underwater = liquid !== null;
@@ -390,10 +449,23 @@ function preparePackedInput(
 	y: number,
 	z: number,
 	boundsSize: number,
+	metaRevision: number,
+	materialRevision: number,
 ): PackedMeshInput {
 	packedInput.material = material;
 	packedInput.faceData = faceData;
 	packedInput.chunkOffsets = chunkOffsets;
+
+	// Revision stamps gate applyMeshMeta/updateOffsetsIfNeeded in
+	// PackedChunkMesh. Callers must always set all four: packedInput is a
+	// reused singleton, and stale stamps would leak between meshes.
+	// Group origins/materials/offsets are immutable per group (groups are
+	// created per grid key and never reassigned), so callers pass constant
+	// stamps — the gates then only ever skip work after the first write.
+	packedInput.boundsRevision = metaRevision;
+	packedInput.positionRevision = metaRevision;
+	packedInput.offsetRevision = metaRevision;
+	packedInput.materialRevision = materialRevision;
 
 	packedInputPosition[0] = x;
 	packedInputPosition[1] = y;
@@ -408,6 +480,13 @@ function preparePackedInput(
 	packedInputBoundsMax[2] = z + boundsSize;
 
 	return packedInput;
+}
+
+/** Drop buffer/material references retained by the packedInput singleton. */
+function clearPackedInput(): void {
+	packedInput.faceData = null as unknown as Uint8Array;
+	packedInput.chunkOffsets = null as unknown as Float32Array;
+	packedInput.material = null as unknown as ShaderMaterial;
 }
 
 function createOrUpdatePackedMesh(
@@ -443,8 +522,8 @@ function syncGroupLayer(
 	originY: number,
 	originZ: number,
 	dirtyRanges: readonly MergedFaceRange[] | null,
-	cullReference: Mesh | null,
 	renderOrder: number,
+	lodBucket: number,
 ): Mesh | null {
 	if (!mergedData || mergedData.faceCount <= 0) {
 		if (existingMesh) {
@@ -453,6 +532,8 @@ function syncGroupLayer(
 		return null;
 	}
 
+	// Constant revision stamps: group origin, offsets and (per-layer)
+	// material never change for a group's lifetime (see preparePackedInput).
 	const input = preparePackedInput(
 		material,
 		mergedData.faceData,
@@ -461,20 +542,11 @@ function syncGroupLayer(
 		originY,
 		originZ,
 		GROUP_WORLD_SIZE,
+		1,
+		lodBucket,
 	);
 
-	const mesh = createOrUpdatePackedMesh(
-		existingMesh,
-		input,
-		dirtyRanges,
-		renderOrder,
-	);
-
-	if (mesh) {
-		carryMeshCulled(cullReference, mesh);
-	}
-
-	return mesh;
+	return createOrUpdatePackedMesh(existingMesh, input, dirtyRanges, renderOrder);
 }
 
 function updateBoatMesh(
@@ -490,6 +562,10 @@ function updateBoatMesh(
 		return null;
 	}
 
+	// Constant stamps: boat position/material never change for a mesh.
+	// Bounds are a generous boat-local box (position stays at the origin;
+	// faces are boat-local) so transparent sorting uses a sane center
+	// instead of a zero-volume box at the world origin.
 	const input = preparePackedInput(
 		material,
 		data.faceData,
@@ -498,7 +574,16 @@ function updateBoatMesh(
 		0,
 		0,
 		0,
+		1,
+		1,
 	);
+
+	packedInputBoundsMin[0] = -128;
+	packedInputBoundsMin[1] = -128;
+	packedInputBoundsMin[2] = -128;
+	packedInputBoundsMax[0] = 128;
+	packedInputBoundsMax[1] = 128;
+	packedInputBoundsMax[2] = 128;
 
 	return createOrUpdatePackedMesh(existingMesh, input, null, renderOrder);
 }
@@ -534,9 +619,9 @@ function createBoatChunkMesh(
 		1,
 	);
 
-	chunk.opaqueMeshData = validOpaque;
-	chunk.waterMeshData = validWater;
-	chunk.cutoutMeshData = validCutout;
+	// No chunk.*MeshData retention: boat rebuilds always arrive with fresh
+	// worker data; the arena mirror + diffing hold the uploaded copy.
+	clearPackedInput();
 }
 
 export async function initAtlas(): Promise<void> {
@@ -660,9 +745,6 @@ setOnGroupMeshNeedsRebuild((group) => {
 	const originY = group.gridY * GROUP_WORLD_SIZE;
 	const originZ = group.gridZ * GROUP_WORLD_SIZE;
 
-	const cullReference =
-		group.opaqueMeshRef ?? group.cutoutMeshRef ?? group.waterMeshRef;
-
 	group.opaqueMeshRef = syncGroupLayer(
 		group,
 		group.opaqueMeshRef,
@@ -672,8 +754,8 @@ setOnGroupMeshNeedsRebuild((group) => {
 		originY,
 		originZ,
 		group.dirtyOpaqueRanges,
-		cullReference,
 		0,
+		lodBucket,
 	);
 
 	group.cutoutMeshRef = syncGroupLayer(
@@ -685,8 +767,8 @@ setOnGroupMeshNeedsRebuild((group) => {
 		originY,
 		originZ,
 		group.dirtyCutoutRanges,
-		cullReference,
 		0,
+		lodBucket,
 	);
 
 	group.waterMeshRef = syncGroupLayer(
@@ -698,22 +780,23 @@ setOnGroupMeshNeedsRebuild((group) => {
 		originY,
 		originZ,
 		group.dirtyWaterRanges,
-		cullReference,
 		1,
+		lodBucket,
 	);
 
 	/*
-	 * carryMeshCulled only covers a REPLACEMENT of an existing mesh (the old
-	 * reference hands its cull state to the new one). A layer that is created
-	 * for the FIRST time here (or a water/cutout layer that appears after the
-	 * opaque one) starts visible while group.lastCulled already says "culled",
-	 * and the culler's lastCulled cache will skip re-applying it. Force the
-	 * group's current cull decision onto every ref that was just assigned.
+	 * Force the group's current cull decision onto every ref just assigned:
+	 * a layer created for the first time here (or appearing after the opaque
+	 * one) starts visible while group.lastCulled may already say "culled",
+	 * and the culler's lastCulled cache would skip re-applying it. This is
+	 * authoritative for replacements too (no carry-over needed).
 	 * Cheap: setMeshCulled returns early when the bit is unchanged.
 	 */
 	setMeshCulled(group.opaqueMeshRef, group.lastCulled);
 	setMeshCulled(group.waterMeshRef, group.lastCulled);
 	setMeshCulled(group.cutoutMeshRef, group.lastCulled);
+
+	clearPackedInput();
 });
 
 export function createMeshFromData(
@@ -737,15 +820,10 @@ export function createMeshFromData(
 		return;
 	}
 
-	if ((chunk.lodLevel ?? 0) === 0 && chunk.isModified) {
-		chunk.opaqueMeshData = opaqueMeshData;
-		chunk.waterMeshData = waterMeshData;
-		chunk.cutoutMeshData = cutoutMeshData;
-	} else {
-		chunk.opaqueMeshData = null;
-		chunk.waterMeshData = null;
-		chunk.cutoutMeshData = null;
-	}
+	// No chunk.*MeshData retention (previously kept for modified LOD0
+	// chunks): rebuilds read member/group caches in MergedMeshManager and
+	// the arena CPU mirror, never the chunk fields. Retaining them pinned
+	// a second CPU copy of every modified chunk's faces for its lifetime.
 
 	assignChunkToGroup(chunk, opaqueMeshData, waterMeshData, cutoutMeshData);
 }
@@ -771,37 +849,56 @@ export function updateGlobalUniforms(
 	const wetness = Map1.environment?.effectiveWetness ?? 0;
 	const brightness = SETTING_PARAMS.BRIGHTNESS;
 
-	const lightingChanged =
-		!nearlyEqual(sun.x, lastLX) ||
-		!nearlyEqual(sun.y, lastLY) ||
-		!nearlyEqual(sun.z, lastLZ) ||
-		!nearlyEqual(sun.intensity, lastSun) ||
-		!nearlyEqual(wetness, lastWet) ||
-		!nearlyEqual(brightness, lastBrightness);
+	// Push only the uniform groups whose inputs actually changed. During
+	// rain wetness drifts continuously while sun/brightness are steady, so
+	// the bundled push re-wrote every material's sun+brightness uniforms
+	// every frame for a wetness-only change.
+	const sunChanged =
+		!nearlyEqualSun(sun.x, lastLX) ||
+		!nearlyEqualSun(sun.y, lastLY) ||
+		!nearlyEqualSun(sun.z, lastLZ) ||
+		!nearlyEqual(sun.intensity, lastSun);
+	const wetChanged = !nearlyEqual(wetness, lastWet);
+	const brightChanged = !nearlyEqual(brightness, lastBrightness);
 
-	if (lightingChanged) {
-		lastLX = sun.x;
-		lastLY = sun.y;
-		lastLZ = sun.z;
-		lastSun = sun.intensity;
-		lastWet = wetness;
-		lastBrightness = brightness;
-
+	if (sunChanged || wetChanged || brightChanged) {
 		const uniforms = cachedUniforms;
-		uniforms.lightDirection.x = sun.x;
-		uniforms.lightDirection.y = sun.y;
-		uniforms.lightDirection.z = sun.z;
-		uniforms.sunLightIntensity = sun.intensity;
-		uniforms.wetness = wetness;
-		uniforms.brightness = brightness;
-		uniforms.shadeSunScale = 0.8 * (sun.intensity + 0.2);
-		uniforms.shadeWetBright = (1 - 0.35 * wetness) * brightness;
 
-		lightDirArray[0] = sun.x;
-		lightDirArray[1] = sun.y;
-		lightDirArray[2] = sun.z;
+		if (sunChanged) {
+			lastLX = sun.x;
+			lastLY = sun.y;
+			lastLZ = sun.z;
+			lastSun = sun.intensity;
 
-		pushStaticLightingUniforms();
+			uniforms.lightDirection.x = sun.x;
+			uniforms.lightDirection.y = sun.y;
+			uniforms.lightDirection.z = sun.z;
+			uniforms.sunLightIntensity = sun.intensity;
+			uniforms.shadeSunScale = 0.8 * (sun.intensity + 0.2);
+
+			lightDirArray[0] = sun.x;
+			lightDirArray[1] = sun.y;
+			lightDirArray[2] = sun.z;
+
+			pushSunUniforms();
+		}
+
+		if (wetChanged) {
+			lastWet = wetness;
+			uniforms.wetness = wetness;
+			pushWetnessUniforms();
+		}
+
+		if (brightChanged) {
+			lastBrightness = brightness;
+			uniforms.brightness = brightness;
+			pushBrightnessUniforms();
+		}
+
+		if (wetChanged || brightChanged) {
+			uniforms.shadeWetBright = (1 - 0.35 * wetness) * brightness;
+			pushShadeWetBrightUniforms();
+		}
 
 		timeFrameCounter = 1;
 		if (timeMaterials.length > 0) {
@@ -868,4 +965,6 @@ export function disposeSharedResources(): void {
 	fogCachedColorG = Number.NaN;
 	fogCachedColorB = Number.NaN;
 	fogCachedUnderwater = false;
+	fogCellValid = false;
+	fogCellLiquid = null;
 }

@@ -93,7 +93,7 @@ function dumpChunkTable(pcx: number, pcy: number, pcz: number): void {
 			(c.mesh ? "mesh" : "") +
 			(c.waterMesh ? "+water" : "") +
 			(c.cutoutMesh ? "+cutout" : "") +
-			(c.opaqueMeshData || c.waterMeshData || c.cutoutMeshData ? "+data" : "");
+			(c.mergedGroupKey !== null ? "+data" : "");
 		lines.push(
 			`  (${dx > 0 ? "+" : ""}${dx},${dy > 0 ? "+" : ""}${dy},${dz > 0 ? "+" : ""}${dz}) ` +
 				`chunk(${c.chunkX}, ${c.chunkY}, ${c.chunkZ}) id=${c.id} ` +
