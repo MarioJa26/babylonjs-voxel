@@ -93,6 +93,12 @@ interface PackedMeshState {
 	faceArena: number;
 	faceBase: number;
 	faceCount: number;
+	/**
+	 * Allocated block size in faces (≥ faceCount; includes slack from
+	 * desiredCapacity). The block is freed at this size on realloc/dispose;
+	 * shrink keeps it, growth within it updates in place.
+	 */
+	blockCapacity: number;
 	offsetBase: number;
 
 	/**
@@ -668,7 +674,11 @@ function ensureArenas(): void {
 	}
 
 	const maxFaces = maxFacesPerArena();
-	const primaryCapacity = Math.max(1, Math.min(262_144, maxFaces));
+	// Allocate the primary arena at full binding capacity up front. Growing
+	// it later re-uploads the whole capacity at every doubling step
+	// (262k -> 1M -> 4M -> cap faces) plus a full CPU array copy per growth.
+	// The aggregate budget gate in growArena still bounds total memory.
+	const primaryCapacity = Math.max(1, Math.min(maxFaces, arenaBudgetFaces()));
 
 	if (faceArenas.length === 0) {
 		createFaceArena(primaryCapacity);
@@ -730,11 +740,27 @@ function totalFaceCapacity(): number {
 }
 
 // Result of a face allocation: which arena plus the base within that arena.
+// `capacity` is the allocated block size in faces, which may exceed the
+// requested count (slack for in-place growth — see desiredCapacity).
 // arena < 0 means allocation failed (all arenas full and no new arena could
 // be created — e.g. maxFaceArenas reached).
 interface FaceAlloc {
 	arena: number;
 	base: number;
+	capacity: number;
+}
+
+/**
+ * Allocation size for a `count`-face block. Slack capacity was measured
+ * (12.5% and 50%) against realloc churn during streaming bursts and showed
+ * no reliable reduction — LOD-step growths (2-4x) dwarf any reasonable
+ * slack, and held tails remove the adjacent holes other meshes extend
+ * into. Allocation is therefore exact-size; this helper remains the single
+ * knob if that ever changes. (Block capacity tracking in PackedMeshState
+ * still applies: capacity == faceCount outside transient states.)
+ */
+function desiredCapacity(count: number): number {
+	return count;
 }
 
 // Grow an existing arena in place up to the binding cap: reallocate its CPU
@@ -801,8 +827,9 @@ export function maxFacesPerArena(): number {
 // 6 arenas that permits ~0.8 GB of face data — and heap snapshots showed
 // exactly that: several full-capacity 134 MB arena buffers for what is
 // typically tens of MB of live geometry. The budget gates GROWTH only: the
-// initial 6 × 262k-face (~3 MiB) arenas always fit, and when growth is
-// refused allocFaces returns arena:-1, which every caller already handles
+// primary arena starts at the binding cap (within budget) and the other
+// arenas start as 1-face placeholders, and when growth is refused
+// allocFaces returns arena:-1, which every caller already handles
 // by skipping the mesh update with a warning.
 const _arenaBudgetBytes = SETTING_PARAMS.ARENA_BUDGET_MB * 1024 * 1024;
 let _arenaBudgetWarned = false;
@@ -813,10 +840,11 @@ function arenaBudgetFaces(): number {
 
 function allocFaces(count: number): FaceAlloc {
 	if (count <= 0) {
-		return { arena: 0, base: 0 };
+		return { arena: 0, base: 0, capacity: 0 };
 	}
 
 	const maxFaces = maxFacesPerArena();
+	const desired = desiredCapacity(count);
 
 	// Pass 0 may trigger defragmentation when free faces exist but no
 	// contiguous hole fits; pass 1 rescans the normalized free lists.
@@ -838,39 +866,56 @@ function allocFaces(count: number): FaceAlloc {
 
 				if (node.count >= count) {
 					const base = node.base;
-					const leftover = node.count - count;
+					// Take up to `desired` faces of slack; a hole smaller
+					// than desired is taken whole (capacity = hole size).
+					const take = Math.min(node.count, desired);
+					const leftover = node.count - take;
 
 					if (leftover > 0) {
-						node.base = base + count;
+						node.base = base + take;
 						node.count = leftover;
 					} else {
 						free.splice(i, 1);
 						releaseInterval(node);
 					}
 
-					arena.freeCount -= count;
-					return { arena: ai, base };
+					arena.freeCount -= take;
+					return { arena: ai, base, capacity: take };
 				}
 			}
 		}
 
 		// 2) Append to an arena tail, growing that arena first if possible.
+		// Prefer allocating `desired` (with slack); fall back to exact
+		// `count` when the tail cannot hold the slack.
 		for (let ai = 0; ai < faceArenas.length; ai++) {
 			const arena = faceArenas[ai];
+
+			if (arena.used + desired <= arena.capacity) {
+				const base = arena.used;
+				arena.used += desired;
+				return { arena: ai, base, capacity: desired };
+			}
 
 			if (arena.used + count <= arena.capacity) {
 				const base = arena.used;
 				arena.used += count;
-				return { arena: ai, base };
+				return { arena: ai, base, capacity: count };
 			}
 
 			if (arena.capacity < maxFaces) {
 				growArena(arena, ai);
 
+				if (arena.used + desired <= arena.capacity) {
+					const base = arena.used;
+					arena.used += desired;
+					return { arena: ai, base, capacity: desired };
+				}
+
 				if (arena.used + count <= arena.capacity) {
 					const base = arena.used;
 					arena.used += count;
-					return { arena: ai, base };
+					return { arena: ai, base, capacity: count };
 				}
 			}
 		}
@@ -879,7 +924,7 @@ function allocFaces(count: number): FaceAlloc {
 	}
 
 	reportArenaExhaustion(count);
-	return { arena: -1, base: -1 };
+	return { arena: -1, base: -1, capacity: 0 };
 }
 
 // Grow an existing face block in place from `oldCount` to `newCount` faces,
@@ -1200,6 +1245,12 @@ function compactArena(index: number): boolean {
 		for (let i = 0; i < entryCount; i++) {
 			const entry = entries[i];
 			const state = entry.state;
+
+			// Compaction lays blocks out densely by faceCount: slack
+			// capacity is surrendered for every mesh in the arena (moved
+			// or not), otherwise unmoved meshes' tails would overlap the
+			// next mesh's new home.
+			state.blockCapacity = state.faceCount;
 
 			if (!state._compactMoved) {
 				continue;
@@ -1807,6 +1858,33 @@ function packOffsets(state: PackedMeshState, input: PackedMeshInput): void {
 	}
 }
 
+/**
+ * True when the mirror block already holds exactly `input.chunkOffsets`
+ * (and the GPU mirror invariant makes the GPU copy identical). Group-slot
+ * offsets are constant per group, so most realloc updates would otherwise
+ * re-pack and re-upload an unchanged 1 KB block.
+ */
+function offsetsMatch(state: PackedMeshState, input: PackedMeshInput): boolean {
+	const source = input.chunkOffsets;
+	const destinationBase = state.offsetBase * OFFSET_WORDS;
+
+	for (let local = 0; local < MAX_LOCAL; local++) {
+		const src = local * 3;
+		const dst = destinationBase + local * OFFSET_WORDS;
+
+		if (
+			offsetCpu[dst] !== source[src] ||
+			offsetCpu[dst + 1] !== source[src + 1] ||
+			offsetCpu[dst + 2] !== source[src + 2] ||
+			offsetCpu[dst + 3] !== 0
+		) {
+			return false;
+		}
+	}
+
+	return true;
+}
+
 function updateOffsetsIfNeeded(
 	state: PackedMeshState,
 	input: PackedMeshInput,
@@ -1820,8 +1898,10 @@ function updateOffsetsIfNeeded(
 		return;
 	}
 
-	packOffsets(state, input);
-	uploadOffsetRange(state.offsetBase);
+	if (!offsetsMatch(state, input)) {
+		packOffsets(state, input);
+		uploadOffsetRange(state.offsetBase);
+	}
 
 	state.offsetRevision = revision ?? Number.NaN;
 }
@@ -1870,6 +1950,7 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 		faceArena: allocation.arena,
 		faceBase: allocation.base,
 		faceCount,
+		blockCapacity: allocation.capacity,
 		offsetBase,
 		paramsBuffer,
 		indirectSlot,
@@ -1883,13 +1964,16 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 	};
 
 	packFaces(state, input);
-	packOffsets(state, input);
+
+	if (!offsetsMatch(state, input)) {
+		packOffsets(state, input);
+		uploadOffsetRange(offsetBase);
+	}
 
 	_meshCreateCount++;
 	tagUploadPath("create", () =>
 		uploadFaceRange(allocation.arena, allocation.base, faceCount),
 	);
-	uploadOffsetRange(offsetBase);
 
 	let mesh: Mesh;
 
@@ -1905,7 +1989,7 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 			boundMax: input.boundsMax,
 		});
 	} catch (error) {
-		freeFaces(allocation.arena, allocation.base, faceCount);
+		freeFaces(allocation.arena, allocation.base, allocation.capacity);
 		freeOffsetBlock(offsetBase);
 		releaseIndirectSlot(indirectSlot);
 		GPU_RETIREMENT_QUEUE.retireStorageBuffer(paramsBuffer);
@@ -2011,7 +2095,7 @@ export function updatePackedChunkMesh(
 	const oldCount = state.faceCount;
 
 	/*
-	 * SHRINK fast path — keep the existing block, release only its tail.
+	 * SHRINK fast path — keep the existing block head, release only its tail.
 	 *
 	 * Shrinkage is routine (LOD changes, occlusion, block edits) and the
 	 * generic path below reallocates the block, which changes `faceBase`.
@@ -2032,6 +2116,7 @@ export function updatePackedChunkMesh(
 		) {
 			freeFaces(oldArenaIndex, tailBase, tailCount);
 			state.faceCount = faceCount;
+			state.blockCapacity = faceCount;
 
 			if (dirtyRanges) {
 				uploadDiffOrFull(
@@ -2063,15 +2148,35 @@ export function updatePackedChunkMesh(
 	}
 
 	/*
-	 * Fast path for tail growth or growth into an adjacent free interval.
+	 * Fast path: growth within the block's allocated capacity, or extension
+	 * into the arena tail / an adjacent free interval (with slack).
 	 */
 	if (faceCount > oldCount) {
 		const arena = faceArenas[oldArenaIndex];
+		let inPlace = false;
 
-		if (
-			arena &&
-			tryExtendFaces(arena, oldArenaIndex, oldBase, oldCount, faceCount)
-		) {
+		if (arena) {
+			if (faceCount <= state.blockCapacity) {
+				inPlace = true;
+			} else {
+				const targetCapacity = desiredCapacity(faceCount);
+
+				if (
+					tryExtendFaces(
+						arena,
+						oldArenaIndex,
+						oldBase,
+						state.blockCapacity,
+						targetCapacity,
+					)
+				) {
+					state.blockCapacity = targetCapacity;
+					inPlace = true;
+				}
+			}
+		}
+
+		if (inPlace) {
 			state.faceCount = faceCount;
 
 			if (dirtyRanges) {
@@ -2130,7 +2235,7 @@ export function updatePackedChunkMesh(
 			);
 		}
 
-		freeFaces(oldArenaIndex, oldBase, oldCount);
+		freeFaces(oldArenaIndex, oldBase, state.blockCapacity);
 		oldBlockFreed = true;
 
 		/*
@@ -2139,11 +2244,14 @@ export function updatePackedChunkMesh(
 		 * and copy data out of the block that was just freed.
 		 */
 		state.faceCount = 0;
+		state.blockCapacity = 0;
 		allocation = allocFaces(faceCount);
 
 		if (allocation.arena < 0) {
 			const restore =
-				snapshot === null ? { arena: -1, base: -1 } : allocFaces(oldCount);
+				snapshot === null
+					? { arena: -1, base: -1, capacity: 0 }
+					: allocFaces(oldCount);
 
 			if (restore.arena >= 0 && snapshot !== null) {
 				const restoreArena = faceArenas[restore.arena];
@@ -2152,6 +2260,7 @@ export function updatePackedChunkMesh(
 				state.faceArena = restore.arena;
 				state.faceBase = restore.base;
 				state.faceCount = oldCount;
+				state.blockCapacity = restore.capacity;
 
 				tagUploadPath("restore", () =>
 					uploadFaceRange(restore.arena, restore.base, oldCount),
@@ -2195,12 +2304,13 @@ export function updatePackedChunkMesh(
 	}
 
 	if (!oldBlockFreed) {
-		freeFaces(oldArenaIndex, oldBase, oldCount);
+		freeFaces(oldArenaIndex, oldBase, state.blockCapacity);
 	}
 
 	state.faceArena = allocation.arena;
 	state.faceBase = allocation.base;
 	state.faceCount = faceCount;
+	state.blockCapacity = allocation.capacity;
 
 	const reallocDiff = packFaces(state, input, true);
 
@@ -2345,7 +2455,7 @@ export function disposePackedMesh(mesh: Mesh): void {
 	if (state) {
 		meshState.delete(mesh);
 
-		freeFaces(state.faceArena, state.faceBase, state.faceCount);
+		freeFaces(state.faceArena, state.faceBase, state.blockCapacity);
 		freeOffsetBlock(state.offsetBase);
 
 		/*
