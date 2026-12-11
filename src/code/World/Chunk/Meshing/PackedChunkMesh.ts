@@ -82,6 +82,11 @@ const PARAMS_VERTEX_COUNT = 4;
 const PARAMS_VERTEX_FLOATS = 3;
 const PARAMS_BYTES = PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS * 4;
 
+// Shared params arena capacity in slots (one slot per mesh, indexed by the
+// indirect slot). Sized to cover any realistic live mesh count; meshes
+// beyond it fall back to per-mesh buffers.
+const PARAMS_SHARED_SLOTS = 1 << 15;
+
 const MAX_FREE_INTERVAL_POOL_SIZE = 4096;
 
 interface FreeInterval {
@@ -102,11 +107,13 @@ interface PackedMeshState {
 	offsetBase: number;
 
 	/**
-	 * Four-vertex position stream carrying (arena, offsetBase, faceBase). Replaces the
-	 * thin-instance metadata buffer: the constants are per mesh, not per face.
+	 * Four-vertex position stream carrying (arena, offsetBase, faceBase).
+	 * Null in shared mode: the stream lives in the shared params buffer at
+	 * slot `indirectSlot` (baseVertex = indirectSlot * PARAMS_VERTEX_COUNT).
+	 * Non-null only for fallback meshes beyond shared capacity.
 	 */
-	paramsBuffer: StorageBuffer;
-	/** Slot in the shared indirect-arguments buffer. */
+	paramsBuffer: StorageBuffer | null;
+	/** Slot in the shared indirect-arguments buffer (also the params slot). */
 	indirectSlot: number;
 
 	boundMin?: [number, number, number];
@@ -232,6 +239,7 @@ const offsetFree: number[] = []; // free block indices
 // position stream and selects faces via instance_index (firstInstance is
 // always zero — see writeIndirectArgs).
 let sharedQuadIndexBuffer: StorageBuffer | null = null;
+let sharedParamsBuffer: StorageBuffer | null = null;
 
 let indirectBuffer: StorageBuffer | null = null;
 let indirectCpu = new Uint32Array(0);
@@ -422,7 +430,10 @@ function writeIndirectArgs(state: PackedMeshState, faceCount: number): void {
 	words[word] = SHARED_QUAD_INDICES.length; // indexCount
 	words[word + 1] = faceCount; // instanceCount
 	words[word + 2] = 0; // firstIndex
-	words[word + 3] = 0; // baseVertex
+	// baseVertex: shared-params slot offset (0 for per-mesh fallback buffers).
+	words[word + 3] = state.paramsBuffer
+		? 0
+		: state.indirectSlot * PARAMS_VERTEX_COUNT;
 	words[word + 4] = 0; // firstInstance (face base rides in params instead)
 
 	markIndirectDirty(slot);
@@ -449,7 +460,7 @@ function clearIndirectArgs(slot: number): void {
 
 /** Write (arena, offsetBase, faceBase) into a mesh's position stream. */
 function writeParams(
-	buffer: StorageBuffer,
+	state: PackedMeshState,
 	arena: number,
 	offsetBase: number,
 	faceBase: number,
@@ -470,21 +481,24 @@ function writeParams(
 		data[base + 2] = faceBase;
 	}
 
-	updateStorageBuffer(engine, buffer, data);
+	if (state.paramsBuffer) {
+		updateStorageBuffer(engine, state.paramsBuffer, data);
+	} else if (sharedParamsBuffer) {
+		updateStorageBuffer(
+			engine,
+			sharedParamsBuffer,
+			data,
+			state.indirectSlot * PARAMS_BYTES,
+		);
+	}
 }
 
-function createParamsBuffer(
-	arena: number,
-	offsetBase: number,
-	faceBase: number,
-): StorageBuffer {
-	const buffer = createStorageBuffer(engineRef!, PARAMS_BYTES, {
+/** Per-mesh params buffer for meshes beyond shared-arena capacity. */
+function createFallbackParamsBuffer(): StorageBuffer {
+	return createStorageBuffer(engineRef!, PARAMS_BYTES, {
 		label: "packed-face-params",
 		vertex: true,
 	});
-
-	writeParams(buffer, arena, offsetBase, faceBase);
-	return buffer;
 }
 
 // WebGPU writeBuffer size cap (bytes). Cached from the device at init; falls
@@ -678,6 +692,16 @@ export function initPackedChunkArenas(
 			label: "shared-quad-indices",
 			index: true,
 		});
+	}
+
+	// One shared params arena: slot i holds mesh i's (arena, offsetBase,
+	// faceBase) quad, addressed via the indirect record's baseVertex.
+	if (!sharedParamsBuffer) {
+		sharedParamsBuffer = createStorageBuffer(
+			engine,
+			PARAMS_SHARED_SLOTS * PARAMS_BYTES,
+			{ label: "packed-face-params-shared", vertex: true },
+		);
 	}
 
 	ensureArenas();
@@ -1302,7 +1326,7 @@ function compactArena(index: number): boolean {
 			state._compactMoved = false;
 
 			writeParams(
-				state.paramsBuffer,
+				state,
 				state.faceArena,
 				state.offsetBase,
 				state.faceBase,
@@ -1995,12 +2019,10 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 
 	const offsetBase = allocOffsetBlock();
 
-	const paramsBuffer = createParamsBuffer(
-		allocation.arena,
-		offsetBase,
-		allocation.base,
-	);
 	const indirectSlot = allocIndirectSlot();
+	const sharedParams =
+		sharedParamsBuffer !== null && indirectSlot < PARAMS_SHARED_SLOTS;
+	const paramsBuffer = sharedParams ? null : createFallbackParamsBuffer();
 
 	const state: PackedMeshState = {
 		faceArena: allocation.arena,
@@ -2018,6 +2040,8 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 		positionRevision: Number.NaN,
 		offsetRevision: input.offsetRevision ?? Number.NaN,
 	};
+
+	writeParams(state, allocation.arena, offsetBase, allocation.base);
 
 	packFaces(state, input);
 
@@ -2041,12 +2065,13 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 
 	try {
 		mesh = createMeshFromStorageBuffer(engine, input.name, {
-			storage: paramsBuffer,
+			storage: sharedParams ? sharedParamsBuffer! : paramsBuffer!,
 			indices: sharedQuadIndexBuffer!,
 			indexFormat: "uint32",
 			indexCount: SHARED_QUAD_INDICES.length,
 			vertexCount: PARAMS_VERTEX_COUNT,
 			arrayStride: PARAMS_VERTEX_FLOATS * 4,
+			baseVertex: sharedParams ? indirectSlot * PARAMS_VERTEX_COUNT : 0,
 			boundMin: input.boundsMin,
 			boundMax: input.boundsMax,
 		});
@@ -2054,7 +2079,9 @@ export function createPackedChunkMesh(input: PackedMeshInput): Mesh | null {
 		freeFaces(allocation.arena, allocation.base, allocation.capacity);
 		freeOffsetBlock(offsetBase);
 		releaseIndirectSlot(indirectSlot);
-		GPU_RETIREMENT_QUEUE.retireStorageBuffer(paramsBuffer);
+		if (paramsBuffer) {
+			GPU_RETIREMENT_QUEUE.retireStorageBuffer(paramsBuffer);
+		}
 		throw error;
 	}
 
@@ -2336,7 +2363,7 @@ export function updatePackedChunkMesh(
 
 				if (restore.arena !== oldArenaIndex || restore.base !== oldBase) {
 					writeParams(
-						state.paramsBuffer,
+						state,
 						restore.arena,
 						state.offsetBase,
 						restore.base,
@@ -2401,7 +2428,7 @@ export function updatePackedChunkMesh(
 	);
 
 	writeParams(
-		state.paramsBuffer,
+		state,
 		allocation.arena,
 		state.offsetBase,
 		allocation.base,
@@ -2539,7 +2566,9 @@ export function disposePackedMesh(mesh: Mesh): void {
 		 */
 		clearIndirectArgs(state.indirectSlot);
 		releaseIndirectSlot(state.indirectSlot);
-		GPU_RETIREMENT_QUEUE.retireStorageBuffer(state.paramsBuffer);
+		if (state.paramsBuffer) {
+			GPU_RETIREMENT_QUEUE.retireStorageBuffer(state.paramsBuffer);
+		}
 	}
 
 	scheduleDeferredDisposal(mesh);
@@ -2555,7 +2584,9 @@ export function destroyPackedArenas(): void {
 	}
 
 	for (const state of meshState.values()) {
-		GPU_RETIREMENT_QUEUE.retireStorageBuffer(state.paramsBuffer);
+		if (state.paramsBuffer) {
+			GPU_RETIREMENT_QUEUE.retireStorageBuffer(state.paramsBuffer);
+		}
 	}
 
 	meshState.clear();
@@ -2587,6 +2618,10 @@ export function destroyPackedArenas(): void {
 		GPU_RETIREMENT_QUEUE.retireStorageBuffer(sharedQuadIndexBuffer);
 	}
 
+	if (sharedParamsBuffer) {
+		GPU_RETIREMENT_QUEUE.retireStorageBuffer(sharedParamsBuffer);
+	}
+
 	faceArenas = [];
 	offsetBuffer = null;
 	offsetCpu = new Float32Array(0);
@@ -2601,6 +2636,7 @@ export function destroyPackedArenas(): void {
 	indirectDirtyList.length = 0;
 	indirectFlushQueued = false;
 	sharedQuadIndexBuffer = null;
+	sharedParamsBuffer = null;
 	_viewBuf = null;
 	_viewWords = null;
 	_viewOff = -1;
