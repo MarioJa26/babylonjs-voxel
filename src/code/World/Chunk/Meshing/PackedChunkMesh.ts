@@ -14,15 +14,13 @@
  * merged-group assembly.
  *
  * Draw arguments live in one shared `drawIndexedIndirect` allocation
- * (`setMeshIndexedIndirect`), so a compute pass can later rewrite
- * `instanceCount`/`firstInstance` on the GPU with no CPU readback. The two
- * remaining per-draw constants (arena index, chunkOffsets base) ride in the
- * mesh's four-vertex position stream, which the vertex shader reads as
+ * (`setMeshIndexedIndirect`). The per-draw constants (arena index,
+ * chunkOffsets base, face base) ride in a shared params arena addressed by
+ * the indirect record's `baseVertex`; the vertex shader reads them as
  * ordinary vertex data. There is no thin-instance metadata buffer.
  *
  * Because `setShaderStorageBuffer` is material-wide, all meshes share ONE
- * arena set; each mesh only carries its integer face base in the indirect
- * record.
+ * arena set.
  */
 import {
 	addToScene,
@@ -30,6 +28,7 @@ import {
 	createStorageBuffer,
 	type EngineContext,
 	type Mesh,
+	onBeforeRender,
 	rebuildSceneRenderables,
 	removeFromScene,
 	type SceneContext,
@@ -68,9 +67,9 @@ const SHARED_QUAD_INDICES = new Uint32Array([0, 2, 1, 0, 3, 2]);
 
 // Indirect draw arguments (WebGPU `drawIndexedIndirect` layout), one record
 // per packed mesh: indexCount, instanceCount, firstIndex, baseVertex,
-// firstInstance. `firstInstance` is the mesh's face base, so the vertex shader
-// selects faces with `@builtin(instance_index)` and no per-face metadata
-// buffer exists at all.
+// firstInstance. firstInstance is always zero (see writeIndirectArgs);
+// baseVertex addresses the mesh's slot in the shared params arena, and the
+// vertex shader selects faces with `faceBase + @builtin(instance_index)`.
 const INDIRECT_WORDS_PER_DRAW = 5;
 const INDIRECT_BYTES_PER_DRAW = INDIRECT_WORDS_PER_DRAW * 4;
 
@@ -255,25 +254,55 @@ const indirectFreeSlots: number[] = [];
 // rendered frame, and queue ordering keeps writes ahead of draws.
 let indirectDirtyFlags = new Uint8Array(0);
 const indirectDirtyList: number[] = [];
-let indirectFlushQueued = false;
-const INDIRECT_MERGE_GAP_SLOTS = 16;
+// CPU mirror of the shared params arena (slot = indirect slot).
+let paramsCpu = new Float32Array(0);
+let paramsDirtyFlags = new Uint8Array(0);
+const paramsDirtyList: number[] = [];
+let drawFlushQueued = false;
+let drawFlushScene: SceneContext | null = null;
+const DRAW_FLUSH_MERGE_GAP_SLOTS = 16;
 
 function markIndirectDirty(slot: number): void {
 	if (slot >= indirectDirtyFlags.length) return;
 	if (indirectDirtyFlags[slot]) return;
 	indirectDirtyFlags[slot] = 1;
 	indirectDirtyList.push(slot);
+	queueDrawFlush();
+}
 
-	if (!indirectFlushQueued) {
-		indirectFlushQueued = true;
-		queueMicrotask(flushIndirectArgs);
+function markParamsDirty(slot: number): void {
+	if (slot >= paramsDirtyFlags.length) return;
+	if (paramsDirtyFlags[slot]) return;
+	paramsDirtyFlags[slot] = 1;
+	paramsDirtyList.push(slot);
+	queueDrawFlush();
+}
+
+function queueDrawFlush(): void {
+	if (!drawFlushQueued) {
+		drawFlushQueued = true;
+		queueMicrotask(flushDrawState);
 	}
 }
 
-/** Upload all dirty indirect records as merged runs. Safe to call anytime. */
-export function flushIndirectArgs(): void {
-	indirectFlushQueued = false;
+/**
+ * Flush coalesced indirect + params writes together. Deterministic call
+ * sites (onBeforeRender hook, end of merged-group flush) run this before
+ * render so a frame never pairs new faces/params with a stale
+ * instanceCount; the microtask is the fallback for other call sites.
+ */
+function flushDrawState(): void {
+	drawFlushQueued = false;
+	flushIndirectRuns();
+	flushParamsRuns();
+}
 
+/** Upload all dirty indirect + params records as merged runs. */
+export function flushIndirectArgs(): void {
+	flushDrawState();
+}
+
+function flushIndirectRuns(): void {
 	const list = indirectDirtyList;
 	const n = list.length;
 
@@ -308,7 +337,54 @@ export function flushIndirectArgs(): void {
 		const slot = list[i];
 		indirectDirtyFlags[slot] = 0;
 
-		if (slot - prev > INDIRECT_MERGE_GAP_SLOTS) {
+		if (slot - prev > DRAW_FLUSH_MERGE_GAP_SLOTS) {
+			emit(runStart, prev);
+			runStart = slot;
+		}
+
+		prev = slot;
+	}
+
+	emit(runStart, prev);
+	list.length = 0;
+}
+
+function flushParamsRuns(): void {
+	const list = paramsDirtyList;
+	const n = list.length;
+
+	if (n === 0) return;
+
+	list.sort((a, b) => a - b);
+
+	const engine = engineRef;
+	const buffer = sharedParamsBuffer;
+
+	const emit = (from: number, to: number): void => {
+		if (!engine || !buffer) return;
+
+		updateStorageBuffer(
+			engine,
+			buffer,
+			paramsCpu.subarray(
+				from * PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS,
+				(to + 1) * PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS,
+			),
+			from * PARAMS_BYTES,
+		);
+
+		_instanceUploadBytes += (to - from + 1) * PARAMS_BYTES;
+		_instanceUploadCalls++;
+	};
+
+	let runStart = list[0];
+	let prev = runStart;
+
+	for (let i = 0; i < n; i++) {
+		const slot = list[i];
+		paramsDirtyFlags[slot] = 0;
+
+		if (slot - prev > DRAW_FLUSH_MERGE_GAP_SLOTS) {
 			emit(runStart, prev);
 			runStart = slot;
 		}
@@ -367,7 +443,6 @@ function ensureIndirectCapacity(slots: number): void {
 	// dirty marks are already satisfied.
 	indirectDirtyFlags = new Uint8Array(capacity);
 	indirectDirtyList.length = 0;
-	indirectFlushQueued = false;
 
 	if (previous) {
 		console.warn(
@@ -469,27 +544,33 @@ function writeParams(
 
 	if (!engine) return;
 
-	// Fresh array per call: writeParams runs on mesh creation and compaction
-	// moves only, never per frame for all meshes, so the allocation is cheap
-	// and removes any aliasing doubt about reused upload scratch.
-	const data = new Float32Array(PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS);
-
-	for (let vertex = 0; vertex < PARAMS_VERTEX_COUNT; vertex++) {
-		const base = vertex * PARAMS_VERTEX_FLOATS;
-		data[base] = arena;
-		data[base + 1] = offsetBase;
-		data[base + 2] = faceBase;
-	}
-
 	if (state.paramsBuffer) {
+		// Fallback per-mesh buffer (beyond shared capacity): immediate write.
+		// Fresh array per call removes any aliasing doubt about reused
+		// upload scratch; this path is rare.
+		const data = new Float32Array(PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS);
+
+		for (let vertex = 0; vertex < PARAMS_VERTEX_COUNT; vertex++) {
+			const base = vertex * PARAMS_VERTEX_FLOATS;
+			data[base] = arena;
+			data[base + 1] = offsetBase;
+			data[base + 2] = faceBase;
+		}
+
 		updateStorageBuffer(engine, state.paramsBuffer, data);
-	} else if (sharedParamsBuffer) {
-		updateStorageBuffer(
-			engine,
-			sharedParamsBuffer,
-			data,
-			state.indirectSlot * PARAMS_BYTES,
-		);
+	} else if (sharedParamsBuffer && paramsCpu.length > 0) {
+		// Shared mode: update the CPU mirror synchronously and defer the GPU
+		// write to the coalesced draw-state flush (with indirect records).
+		const base = state.indirectSlot * PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS;
+
+		for (let vertex = 0; vertex < PARAMS_VERTEX_COUNT; vertex++) {
+			const at = base + vertex * PARAMS_VERTEX_FLOATS;
+			paramsCpu[at] = arena;
+			paramsCpu[at + 1] = offsetBase;
+			paramsCpu[at + 2] = faceBase;
+		}
+
+		markParamsDirty(state.indirectSlot);
 	}
 }
 
@@ -702,6 +783,17 @@ export function initPackedChunkArenas(
 			PARAMS_SHARED_SLOTS * PARAMS_BYTES,
 			{ label: "packed-face-params-shared", vertex: true },
 		);
+		paramsCpu = new Float32Array(
+			PARAMS_SHARED_SLOTS * PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS,
+		);
+		paramsDirtyFlags = new Uint8Array(PARAMS_SHARED_SLOTS);
+	}
+
+	// Flush coalesced draw-state (indirect + params) immediately before
+	// render so a frame never pairs new faces/params with stale counts.
+	if (drawFlushScene !== scene) {
+		drawFlushScene = scene;
+		onBeforeRender(scene, flushDrawState);
 	}
 
 	ensureArenas();
@@ -2634,7 +2726,11 @@ export function destroyPackedArenas(): void {
 	indirectFreeSlots.length = 0;
 	indirectDirtyFlags = new Uint8Array(0);
 	indirectDirtyList.length = 0;
-	indirectFlushQueued = false;
+	paramsCpu = new Float32Array(0);
+	paramsDirtyFlags = new Uint8Array(0);
+	paramsDirtyList.length = 0;
+	drawFlushQueued = false;
+	drawFlushScene = null;
 	sharedQuadIndexBuffer = null;
 	sharedParamsBuffer = null;
 	_viewBuf = null;
@@ -2672,8 +2768,19 @@ export function getPackedMeshMemoryStats(): {
 	offsetBytes: number;
 } {
 	const meshes = meshState.size;
-	// Per-mesh position-stream (params) allocations.
-	let instanceBytes = meshes * PARAMS_BYTES;
+
+	// Params: fixed shared arena (when allocated) plus per-mesh fallback
+	// buffers for meshes beyond shared capacity.
+	let fallbackParams = 0;
+	for (const state of meshState.values()) {
+		if (state.paramsBuffer) fallbackParams++;
+	}
+
+	let instanceBytes = fallbackParams * PARAMS_BYTES;
+
+	if (sharedParamsBuffer) {
+		instanceBytes += PARAMS_SHARED_SLOTS * PARAMS_BYTES;
+	}
 
 	// Shared indirect-argument records (allocated capacity, CPU mirror not
 	// double-counted: the mirror is one word array over the same records).
