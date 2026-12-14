@@ -2621,6 +2621,31 @@ export function setChunkMeshesVisible(visible: boolean): boolean {
 	return visible;
 }
 
+/**
+ * Point every live packed mesh using `from` at `to`, for a hot shader-variant
+ * swap (e.g. toggling normal maps/reflections). Lite rebuilds each mesh's
+ * renderable on the next material-swap drain. Returns the number swapped.
+ */
+export function replacePackedMeshMaterial(
+	from: ShaderMaterial,
+	to: ShaderMaterial,
+): number {
+	if (from === to) {
+		return 0;
+	}
+
+	let swapped = 0;
+
+	for (const mesh of livePackedMeshes) {
+		if (mesh.material === from) {
+			mesh.material = to;
+			swapped++;
+		}
+	}
+
+	return swapped;
+}
+
 export function disposePackedMesh(mesh: Mesh): void {
 	const state = meshState.get(mesh);
 

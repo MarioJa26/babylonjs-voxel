@@ -11,6 +11,7 @@ import {
 	getHeldItemBobAmplitude,
 	setHeldItemBobAmplitude,
 } from "@/code/Player/Inventory/HeldItemBob";
+import { refreshHeldItemLightingMaterials } from "@/code/Player/Inventory/HeldItemView";
 import {
 	type GameSettings,
 	loadGameSettings,
@@ -25,6 +26,7 @@ import {
 	flushChunkBoundEntities,
 	updateChunksAround,
 } from "../../World/Chunk/ChunkLoadingSystem";
+import { setNormalMapsEnabled } from "../../World/Chunk/Meshing/ChunkMesher";
 import { WorldStorage } from "../../World/Core/WorldStorage";
 import type { Player } from "../Player";
 import type { Crosshair } from "./Crosshair/Crosshair";
@@ -509,6 +511,17 @@ export class PauseMenu {
 					resizeEngine(engine);
 				}
 				this.persistSetting("renderScale", scale);
+			},
+		});
+
+		this.createToggle(graphicsPanel, {
+			label: "Reflections & Normal Maps",
+			initialValue: SETTING_PARAMS.ENABLE_NORMAL_MAPS,
+			onInput: (value) => {
+				// Swaps prebuilt shader variants on live meshes; no reload.
+				setNormalMapsEnabled(value);
+				refreshHeldItemLightingMaterials();
+				this.persistSetting("normalMapsEnabled", value);
 			},
 		});
 

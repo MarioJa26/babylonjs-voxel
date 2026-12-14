@@ -25,8 +25,9 @@
  *    range + MAX_DEPTH), because the flood never rises above its seed.
  */
 
+import { BIOME_ID } from "../Biome/BiomeTypes";
 import { GenerationParams } from "../NoiseAndParameters/GenerationParams";
-import { getFinalTerrainHeight, getTerrainSeedAsInt } from "./TerrainHeightMap";
+import { getBiome, getFinalTerrainHeight, getTerrainSeedAsInt } from "./TerrainHeightMap";
 
 export type HeightSampler = (x: number, z: number) => number;
 
@@ -88,6 +89,16 @@ export function isLakeShoreGuarded(lakeLevel: number, worldY: number): boolean {
 const REGION_CACHE_MAX = 48;
 
 const SEA_LEVEL = GenerationParams.SEA_LEVEL;
+
+// Bogs sit at (or barely above) sea level and are nearly flat, so the generic
+// basin filters reject almost every pool. Wetland biomes get a much wider
+// acceptance: every hash seed counts, shallow pools are allowed, and the
+// sea-level margin is dropped (the surface still has to clear the ocean).
+const BOG_EXTRA_LAKES = 2;
+
+function isBogBiome(biomeId: number): boolean {
+	return biomeId === BIOME_ID.PEAT_BOG || biomeId === BIOME_ID.PERMAFROST_BOG;
+}
 
 // ---------------------------------------------------------------------------
 // True-surface sampler (injected)
@@ -161,6 +172,9 @@ export function extractLakeBasin(
 	maxDepth: number,
 	maxArea: number,
 	maxExplored: number,
+	minDepth: number = MIN_DEPTH,
+	seaMargin: number = SEA_MARGIN,
+	minArea: number = MIN_AREA,
 ): LakeBasin | null {
 	const h0 = sample(seedX, seedZ);
 	const cap = h0 + maxDepth;
@@ -276,19 +290,19 @@ export function extractLakeBasin(
 	if (rejected || spill === Number.POSITIVE_INFINITY) return null;
 
 	let level = Math.min(spill - 1, cap);
-	if (level - h0 < MIN_DEPTH) return null;
-	if (level <= SEA_LEVEL + SEA_MARGIN) return null;
+	if (level - h0 < minDepth) return null;
+	if (level <= SEA_LEVEL + seaMargin) return null;
 
 	// Popped cells are ordered by non-decreasing reach, so the cells at or
 	// below `level` form a prefix. Truncate oversized basins to maxArea.
 	let count = 0;
 	while (count < poppedCount && _reach[_popped[count]] <= level) count++;
-	if (count < MIN_AREA) return null;
+	if (count < minArea) return null;
 	if (count > maxArea) {
 		level = _reach[_popped[maxArea - 1]];
 		count = maxArea;
 		while (count < poppedCount && _reach[_popped[count]] <= level) count++;
-		if (level - h0 < MIN_DEPTH) return null;
+		if (level - h0 < minDepth) return null;
 	}
 
 	return { level, cells: _popped, cellCount: count };
@@ -443,13 +457,15 @@ function buildRegion(regionX: number, regionZ: number): LakeRegion {
 	const map = new Uint8Array(PADDED_AREA);
 	const levels: number[] = [];
 	const bounds: number[] = [];
-	const candidates: { level: number; cells: Int32Array }[] = [];
+	const candidates: { level: number; cells: Int32Array; bog: boolean }[] = [];
 
 	for (const seed of getSeedPoints(regionX, regionZ)) {
 		const minX = Math.max(baseX, seed.x - LAKE_RADIUS);
 		const maxX = Math.min(baseX + PADDED - 1, seed.x + LAKE_RADIUS);
 		const minZ = Math.max(baseZ, seed.z - LAKE_RADIUS);
 		const maxZ = Math.min(baseZ + PADDED - 1, seed.z + LAKE_RADIUS);
+
+		const bog = isBogBiome(getBiome(seed.x, seed.z).id);
 
 		const min = descendToLocalMin(
 			sample,
@@ -460,11 +476,12 @@ function buildRegion(regionX: number, regionZ: number): LakeRegion {
 			minZ,
 			maxZ,
 			// Below the ocean it can never become an inland lake; stop early.
-			SEA_LEVEL + SEA_MARGIN,
+			bog ? SEA_LEVEL : SEA_LEVEL + SEA_MARGIN,
 		);
 		// A basin whose lowest point is at/below the ocean can't become an
-		// inland lake above sea level.
-		if (min.height <= SEA_LEVEL + SEA_MARGIN) continue;
+		// inland lake. Bogs sit at sea level, so they only need to clear it.
+		const minFloor = bog ? SEA_LEVEL : SEA_LEVEL + SEA_MARGIN + 1;
+		if (min.height < minFloor) continue;
 
 		const basin = extractLakeBasin(
 			sample,
@@ -477,11 +494,15 @@ function buildRegion(regionX: number, regionZ: number): LakeRegion {
 			MAX_DEPTH,
 			MAX_AREA,
 			MAX_EXPLORED,
+			bog ? 1 : MIN_DEPTH,
+			bog ? 0 : SEA_MARGIN,
+			bog ? 8 : MIN_AREA,
 		);
 		if (!basin) continue;
 		candidates.push({
 			level: basin.level,
 			cells: basin.cells.slice(0, basin.cellCount),
+			bog,
 		});
 	}
 
@@ -489,8 +510,16 @@ function buildRegion(regionX: number, regionZ: number): LakeRegion {
 	// overlaps an accepted one is skipped (it would be submerged anyway).
 	candidates.sort((a, b) => b.level - a.level);
 
+	let maxLakes = MAX_LAKES_PER_REGION;
+	for (let i = 0; i < candidates.length; i++) {
+		if (candidates[i].bog) {
+			maxLakes = MAX_LAKES_PER_REGION + BOG_EXTRA_LAKES;
+			break;
+		}
+	}
+
 	for (const candidate of candidates) {
-		if (levels.length >= MAX_LAKES_PER_REGION) break;
+		if (levels.length >= maxLakes) break;
 		let overlaps = false;
 		for (let i = 0; i < candidate.cells.length; i++) {
 			if (map[candidate.cells[i]] !== 0) {

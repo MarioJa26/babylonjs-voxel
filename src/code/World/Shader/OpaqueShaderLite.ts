@@ -62,7 +62,52 @@ fn chunkLightMix(skyLight : f32, blockLight : f32, sunIntensity : f32, minLight 
 }
 `;
 
-export const opaqueChunkFragmentWGSL = /* wgsl */ `
+/**
+ * Tangent-space normal used when normal maps are disabled: the geometric
+ * face normal. Keeps the lighting math identical to the normal-mapped path
+ * without the extra texture fetch.
+ */
+const FLAT_NORMAL_WGSL = /* wgsl */ `
+  let normalTS = vec3<f32>(0.0, 0.0, 1.0);
+`;
+
+const SAMPLE_NORMAL_MAP_WGSL = /* wgsl */ `
+  let sampledNormal = textureSampleGrad(
+    normalTexture,
+    normalTextureSampler,
+    singleTileUV,
+    in.vTileLayer,
+    dx,
+    dy
+  ).rgb;
+
+  let normalTS = normalize(sampledNormal * 2.0 - 1.0);
+`;
+
+const OPAQUE_REFLECTION_WGSL = /* wgsl */ `
+    let viewDirectionTS = normalize(in.vViewDirTS);
+    let halfwayDirectionTS = normalize(viewDirectionTS + lightDirectionTS);
+    let normalHalf = max(dot(normalTS, halfwayDirectionTS), 0.0);
+
+    let shininess = 16.0 + wetness * 112.0;
+    let specularPower = exp2(max(shininess * 1.4427 * (normalHalf - 1.0), -126.0));
+    let specularIntensity = (0.03 + wetness * 0.67) * skyLight * max(sunIntensity - 0.1, 0.0);
+
+    specular = specularIntensity * specularPower;
+`;
+
+/**
+ * Opaque chunk fragment stage.
+ *
+ * `useDetailedLighting` selects the normal-mapped + reflective or the
+ * flat-normal, reflection-free variant when the shader is built, so the
+ * choice is baked into the pipeline rather than evaluated per fragment or
+ * per frame.
+ */
+export function buildOpaqueChunkFragmentWGSL(
+	useDetailedLighting: boolean,
+): string {
+	return /* wgsl */ `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -110,30 +155,14 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
   var specular = 0.0;
 
   if (sunSky > 0.0) {
-    let sampledNormal = textureSampleGrad(
-      normalTexture,
-      normalTextureSampler,
-      singleTileUV,
-      in.vTileLayer,
-      dx,
-      dy
-    ).rgb;
+    ${useDetailedLighting ? SAMPLE_NORMAL_MAP_WGSL : FLAT_NORMAL_WGSL}
 
-    let normalTS = normalize(sampledNormal * 2.0 - 1.0);
     let lightDirectionTS = in.vLightDirTS;
-    let viewDirectionTS = normalize(in.vViewDirTS);
 
     let normalMapDiffuse = max(0.0, dot(normalTS, lightDirectionTS));
     directLight = 1.0 + in.vDiffuse * normalMapDiffuse * sunSky;
 
-    let halfwayDirectionTS = normalize(viewDirectionTS + lightDirectionTS);
-    let normalHalf = max(dot(normalTS, halfwayDirectionTS), 0.0);
-
-    let shininess = 16.0 + wetness * 112.0;
-    let specularPower = exp2(max(shininess * 1.4427 * (normalHalf - 1.0), -126.0));
-    let specularIntensity = (0.03 + wetness * 0.67) * skyLight * max(sunIntensity - 0.1, 0.0);
-
-    specular = specularIntensity * specularPower;
+    ${useDetailedLighting ? OPAQUE_REFLECTION_WGSL : ""}
   }
 
   let lightMix = chunkLightMix(skyLight, blockLight, sunIntensity, 0.2);
@@ -147,6 +176,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
   return vec4<f32>(color, 1.0);
 }
 `;
+}
 
 /**
  * Water-only transparent fragment shader. The transparent bucket carries only
@@ -480,7 +510,10 @@ function buildChunkMaterial(
 		fragmentSource,
 		attributes: ["position"],
 		uniforms: buildMaterialUniforms(kind, useFog),
-		samplers: isOpaque ? DIFFUSE_AND_NORMAL_SAMPLERS : DIFFUSE_ONLY_SAMPLERS,
+		samplers:
+			isOpaque && opts.normalTexture
+				? DIFFUSE_AND_NORMAL_SAMPLERS
+				: DIFFUSE_ONLY_SAMPLERS,
 		storageBuffers,
 
 		// Only opaque culls back faces. Cutout stays double-sided for
@@ -509,7 +542,9 @@ function buildChunkMaterial(
 	setShaderTexture(material, "diffuseTexture", opts.diffuseTexture);
 
 	if (isOpaque) {
-		setShaderTexture(material, "normalTexture", opts.normalTexture);
+		if (opts.normalTexture) {
+			setShaderTexture(material, "normalTexture", opts.normalTexture);
+		}
 		setShaderUniform(material, "wetness", 0);
 	}
 
@@ -541,7 +576,7 @@ export function createChunkOpaqueMaterial(
 ): ShaderMaterial {
 	return buildChunkMaterial(
 		"chunkOpaqueLite",
-		opaqueChunkFragmentWGSL,
+		buildOpaqueChunkFragmentWGSL(opts.normalTexture !== null),
 		"opaque",
 		OPAQUE_VERTEX_OPTIONS,
 		opts,

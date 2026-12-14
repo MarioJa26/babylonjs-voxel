@@ -257,6 +257,10 @@ export async function packAtlas(engine: EngineContext): Promise<{
 	normal: Texture2DArray;
 	transparent: Texture2DArray;
 }> {
+	// The normal atlas is always loaded: the graphics toggle can be flipped at
+	// runtime, so the flat shader variant must be able to switch back without
+	// a page reload. The toggle still removes every normal-map sample and
+	// reflection term from the fragment stage while it is off.
 	const [diffuse, normal] = await Promise.all([
 		loadDiffuseTilesIntoArray(engine, DIFFUSE_URL),
 		loadNormalTilesIntoArray(engine, NORMAL_URL),

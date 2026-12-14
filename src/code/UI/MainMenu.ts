@@ -137,6 +137,7 @@ export class MainMenu {
 	private optVertDist!: { row: HTMLElement; getValue: () => number };
 	private optRenderScale!: { row: HTMLElement; getValue: () => number };
 	private optMsaa!: { row: HTMLElement; getValue: () => boolean };
+	private optNormalMaps!: { row: HTMLElement; getValue: () => boolean };
 	private optVolume!: { row: HTMLElement; getValue: () => number };
 	private optMuted!: { row: HTMLElement; getValue: () => boolean };
 	private optCrosshairSize!: { row: HTMLElement; getValue: () => number };
@@ -508,6 +509,11 @@ export class MainMenu {
 			settings.msaaEnabled,
 			() => "",
 		);
+		this.optNormalMaps = this.makeOptionToggle(
+			"Reflections & Normal Maps",
+			settings.normalMapsEnabled,
+			() => "",
+		);
 		this.optVolume = this.makeOptionSlider(
 			"Master Volume",
 			0,
@@ -550,6 +556,7 @@ export class MainMenu {
 				this.optVertDist.row,
 				this.optRenderScale.row,
 				this.optMsaa.row,
+				this.optNormalMaps.row,
 			);
 
 		tabs.panel("audio").append(this.optVolume.row, this.optMuted.row);
@@ -575,6 +582,7 @@ export class MainMenu {
 			next.verticalRenderDistance = this.optVertDist.getValue();
 			next.renderScale = this.optRenderScale.getValue() / 100;
 			next.msaaEnabled = this.optMsaa.getValue();
+			next.normalMapsEnabled = this.optNormalMaps.getValue();
 			next.masterVolume = this.optVolume.getValue() / 100;
 			next.muted = this.optMuted.getValue();
 			next.crosshairId = normalizeCrosshairId(this.crosshairId);

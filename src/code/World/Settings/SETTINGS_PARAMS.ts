@@ -104,6 +104,11 @@ export const SETTING_PARAMS = {
 	// load, which is exactly the part that was dragging frame times down as
 	// render distance grew. Still fully player-toggleable in the options menu.
 	ENABLE_MSAA: false,
+	// Normal-map sampling plus the specular reflection term for terrain,
+	// held blocks and inventory icons. Never checked per frame: the affected
+	// shaders are generated as separate detailed/flat variants and the world
+	// swaps prebuilt materials when this changes.
+	ENABLE_NORMAL_MAPS: true,
 	// --- Frame pacing ---
 	// There is deliberately no frame-rate cap. Capping an uncapped rAF loop
 	// has to be done by *skipping* rAF callbacks, and a skipped callback

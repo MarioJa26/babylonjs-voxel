@@ -63,6 +63,7 @@ import {
 	getFaceArenaCount,
 	initPackedChunkArenas,
 	type PackedMeshInput,
+	replacePackedMeshMaterial,
 	updatePackedChunkMesh,
 } from "./PackedChunkMesh";
 
@@ -81,6 +82,11 @@ const SUN_DIRECTION_EPSILON = 1e-4;
 const LOD_BUCKET_LUT = new Uint8Array([0, 0, 2, 3, 4]);
 
 let atlasMaterial: ShaderMaterial | null = null;
+// Prebuilt opaque variants so the graphics toggle can swap live instead of
+// recompiling a shader: detailed = normal map + specular reflection, flat =
+// no normal sample and no reflection term.
+let atlasMaterialDetailed: ShaderMaterial | null = null;
+let atlasMaterialFlat: ShaderMaterial | null = null;
 let transparentMaterial: ShaderMaterial | null = null;
 let cutoutMaterial: ShaderMaterial | null = null;
 
@@ -662,11 +668,21 @@ export async function initAtlas(): Promise<void> {
 			faceArenaCount: getFaceArenaCount(),
 		};
 
-		atlasMaterial = createChunkOpaqueMaterial({
+		atlasMaterialDetailed = createChunkOpaqueMaterial({
 			...baseOptions,
 			diffuseTexture: diffuse,
 			normalTexture: normal,
 		});
+
+		atlasMaterialFlat = createChunkOpaqueMaterial({
+			...baseOptions,
+			diffuseTexture: diffuse,
+			normalTexture: null,
+		});
+
+		atlasMaterial = SETTING_PARAMS.ENABLE_NORMAL_MAPS
+			? atlasMaterialDetailed
+			: atlasMaterialFlat;
 
 		transparentMaterial = createChunkTransparentMaterial({
 			...baseOptions,
@@ -740,6 +756,38 @@ export async function initAtlas(): Promise<void> {
 	pushStaticLightingUniforms();
 	setTransparentTimeUniform(performance.now() * 0.001);
 	pushFogUniforms();
+}
+
+/**
+ * Switch normal-map + reflection shading live.
+ *
+ * Both shader variants are built at atlas init, so this only repoints every
+ * packed chunk mesh at the other prebuilt material and Lite rebuilds the
+ * affected renderables on its next material-swap drain. There is no
+ * per-frame check anywhere: the choice lives entirely in which material a
+ * mesh references.
+ */
+export function setNormalMapsEnabled(enabled: boolean): void {
+	SETTING_PARAMS.ENABLE_NORMAL_MAPS = enabled;
+
+	const next = enabled ? atlasMaterialDetailed : atlasMaterialFlat;
+
+	if (!next || next === atlasMaterial) {
+		return;
+	}
+
+	const previous = atlasMaterial;
+
+	atlasMaterial = next;
+
+	rebuildMaterialTables();
+
+	if (previous) {
+		replacePackedMeshMaterial(previous, next);
+	}
+
+	// The newly active material missed uniform pushes while it was inactive.
+	pushStaticLightingUniforms();
 }
 
 setOnGroupMeshNeedsRebuild((group) => {
@@ -923,6 +971,8 @@ export function disposeSharedResources(): void {
 	disposeAll();
 
 	atlasMaterial = null;
+	atlasMaterialDetailed = null;
+	atlasMaterialFlat = null;
 	transparentMaterial = null;
 	cutoutMaterial = null;
 

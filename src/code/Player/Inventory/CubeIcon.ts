@@ -1,3 +1,4 @@
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import {
 	FACE_ALL,
 	FACE_PX,
@@ -29,8 +30,10 @@ const TILE = 25;
 const TILE_SQ = TILE * TILE;
 const TILE_BYTES = TILE_SQ << 2;
 
-// ─── Normal map state (globally enabled; pipeline reads this constant flag) ───
-const _normalMapEnabled = true;
+// ─── Normal map state (graphics setting, read when icons are built) ───
+function _isNormalMapEnabled(): boolean {
+	return SETTING_PARAMS.ENABLE_NORMAL_MAPS;
+}
 
 // ─── Atlas URLs ───
 const NORMAL_ATLAS_URL = "/texture/normal_atlas.png";
@@ -134,7 +137,7 @@ export const iconAtlasesReadyPromise: Promise<void> = new Promise<void>(
 
 function _notifyAtlasesReady(): void {
 	if (!_diffuseReady && !_diffuseFailed) return;
-	if (_normalMapEnabled && !_normalReady && !_normalFailed) return;
+	if (_isNormalMapEnabled() && !_normalReady && !_normalFailed) return;
 
 	_atlasesReadyResolve?.();
 	_atlasesReadyResolve = null;
@@ -175,7 +178,7 @@ function _ensureAtlases(): void {
 		_diffuseImg.src = DIFFUSE_ATLAS_URL;
 	}
 
-	if (_normalMapEnabled && _normalImg === null) {
+	if (_isNormalMapEnabled() && _normalImg === null) {
 		_normalImg = new Image();
 		_normalImg.onload = _onNormalLoad;
 		_normalImg.onerror = () => {
@@ -214,7 +217,7 @@ function _mulClamp255(value: number, brightness: number): number {
 }
 
 function _buildLitTile(srcX: number, srcY: number): HTMLCanvasElement | null {
-	if (!_diffuseReady || !_normalReady || !_normalMapEnabled) return null;
+	if (!_diffuseReady || !_normalReady || !_isNormalMapEnabled()) return null;
 
 	const key = _getTileCacheKey(srcX, srcY);
 	if (key < 0) return null;
@@ -311,7 +314,7 @@ function _getShadedTile(
 	if (hit !== undefined) return hit;
 
 	const base =
-		_normalMapEnabled && _normalReady ? _buildLitTile(srcX, srcY) : null;
+		_isNormalMapEnabled() && _normalReady ? _buildLitTile(srcX, srcY) : null;
 
 	const tile = document.createElement("canvas");
 	tile.width = TILE;

@@ -514,7 +514,62 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const heldBlockFragmentWGSL = /* wgsl */ `
+const HELD_FLAT_NORMAL_WGSL = /* wgsl */ `
+  let normalTS = vec3<f32>(0.0, 0.0, 1.0);
+`;
+
+const HELD_SAMPLE_NORMAL_MAP_WGSL = /* wgsl */ `
+  let sampledNormal = textureSampleGrad(
+    normalTexture,
+    normalTextureSampler,
+    singleTileUV,
+    in.vTileLayer,
+    dx,
+    dy
+  ).rgb;
+
+  let normalTS = normalize(sampledNormal * 2.0 - 1.0);
+`;
+
+const HELD_REFLECTION_WGSL = /* wgsl */ `
+  let viewDirectionTS = normalize(in.vViewDirTS);
+
+  let halfwayDirectionTS = normalize(
+    viewDirectionTS + lightDirectionTS
+  );
+
+  let normalHalf = max(
+    dot(normalTS, halfwayDirectionTS),
+    0.0
+  );
+
+  let shininess = 32.0 + wetness * 96.0;
+
+  let specularPower = exp2(
+    clamp(
+      shininess * 1.4427 * (normalHalf - 1.0),
+      -126.0,
+      0.0
+    )
+  );
+
+  let specularIntensity =
+    0.25 + wetness * 0.45;
+
+  specularTerm =
+    vec3<f32>(specularIntensity) *
+      specularPower *
+      localSunIntensity;
+`;
+
+/**
+ * Held-block fragment stage. `useDetailedLighting` selects the normal-mapped
+ * + reflective or the flat-normal, reflection-free variant when the material
+ * is created, so the choice is baked into the pipeline instead of branching
+ * per fragment.
+ */
+function buildHeldBlockFragmentWGSL(useDetailedLighting: boolean): string {
+	return /* wgsl */ `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -555,42 +610,13 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
     shaderUniforms.sunLightIntensity *
     shaderUniforms.skyLightLevel;
 
-  let sampledNormal = textureSampleGrad(
-    normalTexture,
-    normalTextureSampler,
-    singleTileUV,
-    in.vTileLayer,
-    dx,
-    dy
-  ).rgb;
-
-  let normalTS = normalize(sampledNormal * 2.0 - 1.0);
+  ${useDetailedLighting ? HELD_SAMPLE_NORMAL_MAP_WGSL : HELD_FLAT_NORMAL_WGSL}
 
   let lightDirectionTS = in.vLightDirTS;
-  let viewDirectionTS = normalize(in.vViewDirTS);
 
   let normalMapDiffuse = max(
     dot(normalTS, lightDirectionTS),
     0.0
-  );
-
-  let halfwayDirectionTS = normalize(
-    viewDirectionTS + lightDirectionTS
-  );
-
-  let normalHalf = max(
-    dot(normalTS, halfwayDirectionTS),
-    0.0
-  );
-
-  let shininess = 32.0 + wetness * 96.0;
-
-  let specularPower = exp2(
-    clamp(
-      shininess * 1.4427 * (normalHalf - 1.0),
-      -126.0,
-      0.0
-    )
   );
 
   let diffuseRGB =
@@ -609,14 +635,13 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
     1.0 +
     normalMapDiffuse * localSunIntensity * 0.5;
 
-  let specularIntensity =
-    0.25 + wetness * 0.45;
+  var specularTerm = vec3<f32>(0.0);
+
+  ${useDetailedLighting ? HELD_REFLECTION_WGSL : ""}
 
   let litColor =
     diffuseRGB * lightMix * directLight +
-    vec3<f32>(specularIntensity) *
-      specularPower *
-      localSunIntensity;
+    specularTerm;
 
   return vec4<f32>(
     litColor * shaderUniforms.brightness,
@@ -624,6 +649,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
   );
 }
 `;
+}
 
 function createHeldItemMaterial(name: string): ShaderMaterial {
 	return createShaderMaterial({
@@ -655,10 +681,12 @@ function createHeldItemMaterial(name: string): ShaderMaterial {
  * tile it was assigned, never the neighbouring tile.
  */
 function createHeldBlockMaterial(name: string): ShaderMaterial {
+	const useDetailedLighting = SETTING_PARAMS.ENABLE_NORMAL_MAPS;
+
 	return createShaderMaterial({
 		name,
 		vertexSource: heldBlockVertexWGSL,
-		fragmentSource: heldBlockFragmentWGSL,
+		fragmentSource: buildHeldBlockFragmentWGSL(useDetailedLighting),
 		attributes: ["position", "normal", "uv", "uv2"],
 		uniforms: [
 			"world",
@@ -670,10 +698,12 @@ function createHeldBlockMaterial(name: string): ShaderMaterial {
 			{ name: "skyLightLevel", type: "f32" },
 			{ name: "wetness", type: "f32" },
 		],
-		samplers: [
-			{ name: "diffuseTexture", viewDimension: "2d-array" },
-			{ name: "normalTexture", viewDimension: "2d-array" },
-		],
+		samplers: useDetailedLighting
+			? [
+					{ name: "diffuseTexture", viewDimension: "2d-array" },
+					{ name: "normalTexture", viewDimension: "2d-array" },
+				]
+			: [{ name: "diffuseTexture", viewDimension: "2d-array" }],
 		backFaceCulling: true,
 	});
 }
@@ -1450,11 +1480,13 @@ export class HeldItemView {
 			getWhiteFallbackArray(Map1.engine),
 		);
 
-		setShaderTexture(
-			material,
-			"normalTexture",
-			getFlatNormalFallbackArray(Map1.engine),
-		);
+		if (SETTING_PARAMS.ENABLE_NORMAL_MAPS) {
+			setShaderTexture(
+				material,
+				"normalTexture",
+				getFlatNormalFallbackArray(Map1.engine),
+			);
+		}
 
 		const entry = createEntry(mesh, material, "cube");
 
@@ -1493,14 +1525,19 @@ export class HeldItemView {
 		}
 
 		const diffuse = getDiffuseArray();
-		const normal = getNormalArray();
+		if (!diffuse) {
+			return;
+		}
 
-		if (!diffuse || !normal) {
+		const normal = getNormalArray();
+		if (SETTING_PARAMS.ENABLE_NORMAL_MAPS && !normal) {
 			return;
 		}
 
 		setShaderTexture(entry.material, "diffuseTexture", diffuse);
-		setShaderTexture(entry.material, "normalTexture", normal);
+		if (normal && SETTING_PARAMS.ENABLE_NORMAL_MAPS) {
+			setShaderTexture(entry.material, "normalTexture", normal);
+		}
 
 		entry.atlasBound = true;
 	}
@@ -1524,6 +1561,19 @@ export class HeldItemView {
 			}
 
 			this._retire(victim);
+		}
+	}
+
+	/**
+	 * Drops cached block entries so their materials are rebuilt with the
+	 * current normal-map/reflection shader variant. Sprites are unaffected
+	 * (their shader has no normal map).
+	 */
+	public rebuildBlockMaterials(): void {
+		for (const [key, entry] of this._entries) {
+			if (entry.kind === "cube") {
+				this._retire(key);
+			}
 		}
 	}
 
@@ -1609,4 +1659,12 @@ export function updateHeldItemView(player: Player, dt: number): void {
  */
 export function swingHeldItemView(): void {
 	instance?.swing();
+}
+
+/**
+ * Rebuilds cached held-block materials after the normal-map/reflection
+ * graphics setting changes. The active block is recreated on the next update.
+ */
+export function refreshHeldItemLightingMaterials(): void {
+	instance?.rebuildBlockMaterials();
 }
