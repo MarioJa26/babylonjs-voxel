@@ -121,7 +121,10 @@ export class Map1 {
 		if (!environment) return;
 
 		if (Map1.#rainIsServerDriven) {
-			const step = deltaMs / WEATHER_RAMP_SEC;
+			// deltaMs is milliseconds; WEATHER_RAMP_SEC is seconds. Convert
+			// before dividing, or the step exceeds the whole 0..1 range in a
+			// single frame and the rain snaps instead of easing.
+			const step = (deltaMs * 0.001) / WEATHER_RAMP_SEC;
 			const target = Map1.#serverRain;
 
 			if (Map1.#serverRainSmoothed < target) {
@@ -151,28 +154,20 @@ export class Map1 {
 	 * Apply the server's rain intensity (multiplayer).
 	 *
 	 * The server is authoritative over the weather, so the local cycle stops
-	 * driving the rain from here on.
-	 *
-	 * `force` marks the value as a deliberate jump — a weather command
-	 * rather than a point on the weather curve. The eased copy is there to
-	 * smooth the server's broadcast cadence, so a forced value snaps
-	 * straight to it: the command has to land at once.
+	 * driving the rain from here on. The value is only a target: the eased
+	 * copy walks towards it, so a new broadcast never makes the rain jump.
 	 */
-	public static setServerRain(intensity: number, force = false): void {
+	public static setServerRain(intensity: number): void {
 		Map1.#rainIsServerDriven = true;
 		Map1.#serverRain = clamp01(intensity);
-
-		if (force) {
-			Map1.#serverRainSmoothed = Map1.#serverRain;
-		}
 	}
 
 	/**
 	 * Force the local weather.
 	 *
 	 * Used by the weather command in singleplayer, where the local cycle
-	 * owns the rain. The cycle jumps straight to the new state, so the
-	 * change is visible immediately rather than easing in.
+	 * owns the rain. Only the phase target changes; the intensity eases to
+	 * it over the normal ramp, so the rain never cuts in or out.
 	 */
 	public static setWeather(raining: boolean): void {
 		Map1.#weather.force(raining ? WeatherPhase.Raining : WeatherPhase.Clear);

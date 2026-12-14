@@ -371,11 +371,11 @@ export class NetworkManager {
 				console.log(`[${chat.name}]: ${chat.message}`);
 				this.hud.addChatMessage(chat.name, chat.message);
 			},
-			onWorldTime: (timeOfDay, rainIntensity, forceRain) => {
+			onWorldTime: (timeOfDay, rainIntensity) => {
 				Map1.environment?.syncWithServer(timeOfDay);
 				// The server owns the weather in multiplayer � this hands
 				// the rain over from the local cycle to the server value.
-				Map1.setServerRain(rainIntensity, forceRain);
+				Map1.setServerRain(rainIntensity);
 			},
 			onWorldConfig: (config) => {
 				console.log(

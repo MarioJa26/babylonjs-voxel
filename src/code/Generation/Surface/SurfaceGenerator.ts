@@ -14,6 +14,12 @@ import {
 } from "../NoiseAndParameters/GenerationParams";
 import type { IWorldFeature } from "../Structure/IWorldFeature";
 import { createWorldFeatures } from "../WorldFeatures";
+import {
+	configureLakeGeneration,
+	getLakeShoreLevelAt,
+	getLakeWaterLevelAt,
+	isLakeShoreGuarded,
+} from "./LakeGeneration";
 import { RiverGenerator } from "./RiverGeneration";
 import { generateStructures } from "./StructurePlacer";
 import {
@@ -68,6 +74,12 @@ export type ColumnPrepassCacheEntry = {
 	// in the prepass and reused by every chunkY layer's slow path, which
 	// otherwise re-samples it per layer.
 	cliffNoiseMap: Float32Array;
+	// Per-column lake water surface (0 = dry land). Resolved once per column
+	// so the 32 chunkY layers of a chunk don't each query the lake regions.
+	lakeLevelMap: Int16Array;
+	// Per-column lake cave-seal level (0 = unsealed). Caves are suppressed in
+	// a band around it so they can't undermine the rim containing the lake.
+	lakeSealMap: Int16Array;
 	minSurfaceY: number;
 	maxSurfaceY: number;
 };
@@ -148,6 +160,8 @@ function allocPrepassArrays(
 	topSurfaceYMap: Int16Array;
 	isBeachMap: Uint8Array;
 	cliffNoiseMap: Float32Array;
+	lakeLevelMap: Int16Array;
+	lakeSealMap: Int16Array;
 } {
 	const terrainBytes = full ? area * 2 : 0;
 	const topBytes = area * 2;
@@ -164,7 +178,17 @@ function allocPrepassArrays(
 	const isBeachMap = new Uint8Array(buffer, offset, area);
 	offset += beachBytes;
 	const cliffNoiseMap = new Float32Array(buffer, offset, full ? area : 0);
-	return { terrainHeightMap, topSurfaceYMap, isBeachMap, cliffNoiseMap };
+	// Separate allocation: keeps the shared prepass buffer layout untouched.
+	const lakeLevelMap = new Int16Array(full ? area : 0);
+	const lakeSealMap = new Int16Array(full ? area : 0);
+	return {
+		terrainHeightMap,
+		topSurfaceYMap,
+		isBeachMap,
+		cliffNoiseMap,
+		lakeLevelMap,
+		lakeSealMap,
+	};
 }
 
 // PERF: Module-level scratch for generateTerrain's per-chunk result arrays.
@@ -415,6 +439,37 @@ export class SurfaceGenerator {
 					f.maxAboveSurface ?? SurfaceGenerator.MAX_STRUCTURE_ABOVE_SURFACE,
 			),
 		);
+
+		// Lakes are basins of the TRUE surface (3D density sign flip), which
+		// only this class can sample. The guard on the main thread uses a
+		// conservative bound instead (see LakeGeneration).
+		configureLakeGeneration(
+			(x, z) => this.sampleTrueSurface(x, z),
+			SurfaceGenerator.DENSITY_INFLUENCE_RANGE,
+		);
+	}
+
+	/**
+	 * Top solid Y of the generated surface at (x, z): the same value the
+	 * column prepass stores in topSurfaceYMap. Used only by lake extraction.
+	 */
+	private sampleTrueSurface(x: number, z: number): number {
+		const chunkX = Math.floor(x / CHUNK_SIZE);
+		const chunkZ = Math.floor(z / CHUNK_SIZE);
+		const yFreq =
+			0.04 +
+			SurfaceGenerator.treeNoise(
+				chunkX * CHUNK_SIZE * 0.00001,
+				chunkZ * CHUNK_SIZE * 0.00001,
+			) *
+				0.02;
+		const base = getFinalTerrainHeight(x, z);
+		const top = this.findTopSurfaceY(x, z, base, yFreq);
+		// No sign flip inside the influence band: the column is open through
+		// the whole scan, so its floor is at most base - influence.
+		return top === CAVE_NO_SURFACE_Y
+			? base - SurfaceGenerator.DENSITY_INFLUENCE_RANGE
+			: top;
 	}
 
 	private packXZKey(x: number, z: number): XZCacheKey {
@@ -496,8 +551,14 @@ export class SurfaceGenerator {
 			);
 		}
 
-		const { terrainHeightMap, topSurfaceYMap, isBeachMap, cliffNoiseMap } =
-			allocPrepassArrays(area, true);
+		const {
+			terrainHeightMap,
+			topSurfaceYMap,
+			isBeachMap,
+			cliffNoiseMap,
+			lakeLevelMap,
+			lakeSealMap,
+		} = allocPrepassArrays(area, true);
 		// All 1024 columns share the chunk-cache slot, so resolve river noise
 		// once at the chunk origin instead of once per column.
 		const riverNoise = getCachedRiverNoise(chunkWorldX, chunkWorldZ);
@@ -542,6 +603,8 @@ export class SurfaceGenerator {
 				terrainHeightMap[columnIndex] = terrainHeight;
 				cliffNoiseMap[columnIndex] = cliffNoise;
 				topSurfaceYMap[columnIndex] = topSurfaceY;
+				lakeLevelMap[columnIndex] = getLakeWaterLevelAt(worldX, worldZ);
+				lakeSealMap[columnIndex] = getLakeShoreLevelAt(worldX, worldZ);
 
 				if (topSurfaceY !== NO_SURFACE_Y) {
 					if (topSurfaceY < minSurfaceY) minSurfaceY = topSurfaceY;
@@ -643,6 +706,8 @@ export class SurfaceGenerator {
 			topSurfaceYMap,
 			isBeachMap,
 			cliffNoiseMap,
+			lakeLevelMap,
+			lakeSealMap,
 			minSurfaceY,
 			maxSurfaceY,
 		};
@@ -724,8 +789,14 @@ export class SurfaceGenerator {
 
 		// Only the two maps generateFlora consumes are materialized at full
 		// width; everything else stays zero-length.
-		const { terrainHeightMap, topSurfaceYMap, isBeachMap, cliffNoiseMap } =
-			allocPrepassArrays(area, false);
+		const {
+			terrainHeightMap,
+			topSurfaceYMap,
+			isBeachMap,
+			cliffNoiseMap,
+			lakeLevelMap,
+			lakeSealMap,
+		} = allocPrepassArrays(area, false);
 		const riverNoise = 0;
 		topSurfaceYMap.fill(NO_SURFACE_Y);
 
@@ -842,6 +913,8 @@ export class SurfaceGenerator {
 			topSurfaceYMap,
 			isBeachMap,
 			cliffNoiseMap,
+			lakeLevelMap,
+			lakeSealMap,
 			minSurfaceY,
 			maxSurfaceY,
 		};
@@ -1042,6 +1115,11 @@ export class SurfaceGenerator {
 
 				const terrainHeight = columnPrepass.terrainHeightMap[columnIndex];
 				const riverNoise = columnPrepass.riverNoise;
+				// Inland lakes sit above the ocean; the column's water surface is
+				// whichever is higher. 0 in the map means "dry land".
+				const lakeLevel = columnPrepass.lakeLevelMap[columnIndex];
+				const lakeSealLevel = columnPrepass.lakeSealMap[columnIndex];
+				const waterLevel = lakeLevel > SEA_LEVEL ? lakeLevel : SEA_LEVEL;
 
 				const topSurfaceY = columnPrepass.topSurfaceYMap[columnIndex];
 
@@ -1065,7 +1143,7 @@ export class SurfaceGenerator {
 				// FAST PATH 1A: Entire chunk band is above influence, and the whole
 				// chunk is above sea level => guaranteed all air.
 				// ------------------------------------------------------------
-				if (chunkEntirelyAboveInfluence && chunkWorldY > SEA_LEVEL) {
+				if (chunkEntirelyAboveInfluence && chunkWorldY > waterLevel) {
 					continue;
 				}
 
@@ -1078,7 +1156,7 @@ export class SurfaceGenerator {
 				if (
 					chunkEntirelyAboveInfluence &&
 					chunkWorldY >= 0 &&
-					topWorldY <= SEA_LEVEL
+					topWorldY <= waterLevel
 				) {
 					for (let localY = 0; localY < CHUNK_SIZE; localY++) {
 						placeColumnLocal(columnBase, localY, volcanicLiquidId, false);
@@ -1104,7 +1182,7 @@ export class SurfaceGenerator {
 				if (chunkEntirelyAboveInfluence) {
 					for (let localY = CHUNK_SIZE - 1; localY >= 0; localY--) {
 						const worldY = chunkWorldY + localY;
-						if (worldY <= SEA_LEVEL) {
+						if (worldY <= waterLevel) {
 							if (worldY >= 0) {
 								placeColumnLocal(columnBase, localY, volcanicLiquidId, false);
 							} else {
@@ -1222,7 +1300,7 @@ export class SurfaceGenerator {
 				let depthAnchorY = columnTopSurfaceY;
 
 				const densityAboveChunk = densityColumn[CHUNK_SIZE];
-				const caveModAbove =
+				let caveModAbove =
 					densityAboveChunk > 0
 						? this.computeCaveModifier(
 								worldX,
@@ -1231,6 +1309,13 @@ export class SurfaceGenerator {
 								columnTopSurfaceY,
 							)
 						: 0;
+				// Keep caves out of the lake's containing rim and bed.
+				if (
+					caveModAbove > 0 &&
+					isLakeShoreGuarded(lakeSealLevel, topWorldY + 1)
+				) {
+					caveModAbove = 0;
+				}
 				const effectiveDensityAbove = densityAboveChunk - caveModAbove;
 
 				const isTunnelAboveChunk =
@@ -1269,7 +1354,7 @@ export class SurfaceGenerator {
 					}
 
 					const density = densityColumn[localY];
-					const caveMod =
+					let caveMod =
 						density > 0
 							? this.computeCaveModifier(
 									worldX,
@@ -1278,6 +1363,9 @@ export class SurfaceGenerator {
 									columnTopSurfaceY,
 								)
 							: 0;
+					if (caveMod > 0 && isLakeShoreGuarded(lakeSealLevel, worldY)) {
+						caveMod = 0;
+					}
 					const effectiveDensity = density - caveMod;
 
 					if (effectiveDensity > 0) {
@@ -1299,7 +1387,17 @@ export class SurfaceGenerator {
 						placeColumnLocal(columnBase, localY, blockId, true);
 						airGapSinceLastSolid = 0;
 					} else {
-						if (worldY <= SEA_LEVEL) {
+						// Ocean water follows sea level down into caves (existing
+						// behaviour); lake water only fills above the column's true
+						// surface so a high lake can't pour into the caves beneath
+						// it. The 2D height is NOT a safe floor: the real surface
+						// can sit tens of blocks above it.
+						const isWater =
+							worldY <= SEA_LEVEL ||
+							(lakeLevel > SEA_LEVEL &&
+								worldY <= lakeLevel &&
+								worldY > columnTopSurfaceY);
+						if (isWater) {
 							if (worldY >= 0) {
 								placeColumnLocal(columnBase, localY, volcanicLiquidId, false);
 							} else {

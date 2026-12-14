@@ -119,18 +119,19 @@ export class WeatherCycle {
 	}
 
 	/**
-	 * Immediately force a weather phase.
+	 * Immediately switch the weather phase.
 	 *
-	 * The phase, target, and intensity change immediately. The phase timer is
-	 * re-armed with a normal randomized duration, so automatic cycling resumes.
+	 * The phase and target change at once, and the phase timer is re-armed
+	 * with a normal randomized duration so automatic cycling resumes. The
+	 * eased intensity is deliberately left alone: it keeps ramping toward
+	 * the new target at the normal rate instead of jumping, so the rain
+	 * always transitions smoothly.
 	 */
 	public force(phase: WeatherPhase): void {
 		const raining = phase === WeatherPhase.Raining;
-		const target = raining ? 1 : 0;
 
 		this.phase = phase;
-		this.target = target;
-		this.intensity = target;
+		this.target = raining ? 1 : 0;
 		this.#phaseTimerSec = raining
 			? this.#nextRainDuration()
 			: this.#nextClearDuration();

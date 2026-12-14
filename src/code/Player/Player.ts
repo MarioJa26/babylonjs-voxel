@@ -432,7 +432,13 @@ export class Player {
 
 		const packedLight = getLightByWorldCoords(x, sampledY, z);
 
-		setRigLightColor(material, packedLightToLightColor(packedLight));
+		setRigLightColor(
+			material,
+			packedLightToLightColor(
+				packedLight,
+				Map1.environment?.effectiveWetness ?? 0,
+			),
+		);
 	}
 
 	#updateBodyFacing(body: Mesh, x: number, z: number): void {

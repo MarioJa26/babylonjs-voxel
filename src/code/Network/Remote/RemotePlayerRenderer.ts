@@ -42,6 +42,7 @@ import {
 	SPRINT_MIN_SPEED_SQ,
 	type SprintEmitterState,
 } from "@/code/Maps/PlayParticles";
+import { WorldEnvironment } from "@/code/Maps/WorldEnvironment";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { onGpuWorkDone } from "@/code/World/Shader/liteGpuBuffer.js";
 import { HeldItemView } from "../../Player/Inventory/HeldItemView";
@@ -699,7 +700,13 @@ export class RemotePlayerVisual {
 
 		const packedLight = getLightByWorldCoords(player.x, sampleY, player.z);
 
-		setRigLightColor(this.mat, packedLightToLightColor(packedLight));
+		setRigLightColor(
+			this.mat,
+			packedLightToLightColor(
+				packedLight,
+				WorldEnvironment.instance?.effectiveWetness ?? 0,
+			),
+		);
 	}
 
 	private syncWalk(now: number): void {

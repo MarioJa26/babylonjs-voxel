@@ -3,6 +3,7 @@
 	update as updateDistantTerrain,
 } from "@/code/Generation/DistantTerrain/DistantTerrain";
 import { structureColumnTopY } from "@/code/Generation/Structure/StructureColumnTops";
+import { getLakeColumnTopY } from "@/code/Generation/Surface/LakeGeneration";
 import { SURFACE_DENSITY_INFLUENCE_RANGE } from "@/code/Generation/Surface/SurfaceGenerator";
 import {
 	columnMinHeight,
@@ -377,7 +378,13 @@ function columnProfile(x: number, z: number): ColumnProfile {
 		seed === 0
 			? -1
 			: structureColumnTopY(x * Chunk.SIZE + 16, z * Chunk.SIZE + 16, seed);
-	const surfaceTop = structureTop > centerH ? structureTop : centerH;
+	// Inland lakes can put water above the terrain top; their guard is a cheap
+	// conservative bound (see LakeGeneration), like structureTop above.
+	const lakeTop = getLakeColumnTopY(x * Chunk.SIZE + 16, z * Chunk.SIZE + 16);
+	const surfaceTop = Math.max(
+		structureTop > centerH ? structureTop : centerH,
+		lakeTop,
+	);
 
 	const profile: ColumnProfile = {
 		topY: effectiveColumnTopChunkY(surfaceTop),

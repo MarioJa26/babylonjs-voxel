@@ -9,6 +9,7 @@ import type { CaveNoiseGrid } from "../Caves/CaveNoiseGrid";
 import type { GenerationParamsType } from "../NoiseAndParameters/GenerationParams";
 import { fillMineshaftSealMask } from "../Structure/MineshaftSeal";
 import { fillSealColumnMask } from "../Structure/StructureSeal";
+import { fillLakeSealMask } from "../Surface/LakeGeneration";
 
 const SMOOTHING_PASSES = 2;
 
@@ -37,6 +38,9 @@ const _carvedZ = new Uint8Array(MAX_CHUNK_VOLUME);
  * helpers, which may clear or address the supplied scratch buffer directly.
  */
 const _sealColumns = new Uint8Array(MAX_CHUNK_VOLUME);
+
+/** Per-column lake cave-seal flag, same layout as `_sealColumns`. */
+const _lakeSealColumns = new Uint8Array(MAX_CHUNK_VOLUME);
 
 /**
  * Module-level scratch: caveDensity per localY, filled once per chunk by
@@ -141,6 +145,9 @@ export class UndergroundGenerator {
 		let sealActive = false;
 		let sealMinY = 0;
 		let sealMaxY = -1;
+		let lakeSealActive = false;
+		let lakeSealMinY = 0;
+		let lakeSealMaxY = -1;
 
 		if (seedAsInt !== undefined) {
 			const templeSeal = fillSealColumnMask(
@@ -179,6 +186,23 @@ export class UndergroundGenerator {
 						sealMaxY = mineshaftSeal.maxY;
 					}
 				}
+			}
+
+			// Lakes: keep caves from undermining the rim that contains the
+			// water/lava. Separate mask + Y range so a lake and a temple in the
+			// same chunk don't extend each other's protected band.
+			const lakeSeal = fillLakeSealMask(
+				chunkX,
+				chunkZ,
+				chunkY,
+				chunkSize,
+				_lakeSealColumns,
+			);
+
+			if (lakeSeal.hasSeal) {
+				lakeSealActive = true;
+				lakeSealMinY = lakeSeal.minY;
+				lakeSealMaxY = lakeSeal.maxY;
 			}
 		}
 
@@ -261,6 +285,8 @@ export class UndergroundGenerator {
 			const caveDensity = _caveDensityByY[localY]!;
 
 			const ySealed = sealActive && worldY >= sealMinY && worldY <= sealMaxY;
+			const yLakeSealed =
+				lakeSealActive && worldY >= lakeSealMinY && worldY <= lakeSealMaxY;
 
 			let voxelBase = yBase;
 			let surfaceMapBase = 0;
@@ -309,7 +335,10 @@ export class UndergroundGenerator {
 							continue;
 						}
 
-						if (ySealed && _sealColumns[surfaceMapBase + localX] !== 0) {
+						if (
+							(ySealed && _sealColumns[surfaceMapBase + localX] !== 0) ||
+							(yLakeSealed && _lakeSealColumns[surfaceMapBase + localX] !== 0)
+						) {
 							index++;
 							continue;
 						}

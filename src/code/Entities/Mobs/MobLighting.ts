@@ -134,7 +134,10 @@ function sampleAndWrite(
 	now: number,
 ): void {
 	const packedLight = getLightByWorldCoords(sampleX, sampleY, sampleZ);
-	const lightColor = packedLightToLightColor(packedLight);
+	const lightColor = packedLightToLightColor(
+		packedLight,
+		Map1.environment?.effectiveWetness ?? 0,
+	);
 
 	entry.lightR = lightColor[0];
 	entry.lightG = lightColor[1];

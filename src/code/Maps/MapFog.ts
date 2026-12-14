@@ -49,23 +49,25 @@ export default class MapFog {
 	];
 
 	/**
-	 * Fog colour once the rain takes over.
+	 * Fog colour once the world is fully wet.
 	 *
 	 * The sky goes overcast while it rains, so the haze has to follow or the
-	 * horizon shows a bright blue band under a grey sky.
+	 * horizon shows a bright blue band under a grey sky. Driven by effective
+	 * wetness rather than raw rain intensity, so the wetness slider hazes
+	 * the horizon the same way the terrain shaders darken.
 	 */
-	private static readonly fogColorRain: [number, number, number] = [
+	private static readonly fogColorWet: [number, number, number] = [
 		0.42, 0.45, 0.5,
 	];
 
 	/**
-	 * Scratch for the rain-blended fog colour.
+	 * Scratch for the wetness-blended fog colour.
 	 *
 	 * Shared rather than allocated per call: `getFogColor` runs in the
 	 * per-frame fog update for the chunk, far-tile and distant-terrain
 	 * shaders, and all three copy the components out immediately.
 	 */
-	private static readonly fogColorRainScratch: [number, number, number] = [
+	private static readonly fogColorWetScratch: [number, number, number] = [
 		0, 0, 0,
 	];
 
@@ -74,19 +76,19 @@ export default class MapFog {
 			return MapFog.fogColorUnderWater;
 		}
 
-		const rain = WorldEnvironment.instance?.rainIntensity ?? 0;
+		const wetness = WorldEnvironment.instance?.effectiveWetness ?? 0;
 
-		if (rain <= 0) {
+		if (wetness <= 0) {
 			return MapFog.fogColorAboveWater;
 		}
 
 		const base = MapFog.fogColorAboveWater;
-		const rainy = MapFog.fogColorRain;
-		const scratch = MapFog.fogColorRainScratch;
+		const wet = MapFog.fogColorWet;
+		const scratch = MapFog.fogColorWetScratch;
 
-		scratch[0] = base[0] + (rainy[0] - base[0]) * rain;
-		scratch[1] = base[1] + (rainy[1] - base[1]) * rain;
-		scratch[2] = base[2] + (rainy[2] - base[2]) * rain;
+		scratch[0] = base[0] + (wet[0] - base[0]) * wetness;
+		scratch[1] = base[1] + (wet[1] - base[1]) * wetness;
+		scratch[2] = base[2] + (wet[2] - base[2]) * wetness;
 
 		return scratch;
 	}

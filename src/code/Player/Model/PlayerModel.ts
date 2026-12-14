@@ -973,10 +973,20 @@ const sunStateScratch: SunLightState = { x: 0, y: 1, z: 0, intensity: 1 };
 const rigSunDirectionScratch = [0, 1, 0];
 
 /**
+ * Diffuse darkening per unit wetness, matching the terrain shaders' rain
+ * shading so entities dim like the ground they stand on.
+ */
+const WET_DIFFUSE_DARKENING = 0.35;
+
+/**
  * Converts packed voxel light, sky << 4 | block, into an RGB light color.
+ *
+ * `wetness` (0..1) applies the same rain dimming as the terrain shaders.
+ * Callers that are not standing in the world (HUD previews) omit it.
  */
 export function packedLightToLightColor(
 	packed: number,
+	wetness = 0,
 ): readonly [number, number, number] {
 	const sky = ((packed >> 4) & 0xf) / 15;
 	const block = (packed & 0xf) / 15;
@@ -987,15 +997,20 @@ export function packedLightToLightColor(
 
 	const skyScale = sky * 0.8 * (sunIntensity + 0.2);
 
+	const wetScale = 1 - wetness * WET_DIFFUSE_DARKENING;
+
 	/*
 	 * Calculate channels directly instead of allocating a closure for every
 	 * light update.
 	 */
-	lightColorScratch[0] = Math.min(1, Math.max(0.2, skyScale + block * 0.9));
+	lightColorScratch[0] =
+		Math.min(1, Math.max(0.2, skyScale + block * 0.9)) * wetScale;
 
-	lightColorScratch[1] = Math.min(1, Math.max(0.2, skyScale + block * 0.6));
+	lightColorScratch[1] =
+		Math.min(1, Math.max(0.2, skyScale + block * 0.6)) * wetScale;
 
-	lightColorScratch[2] = Math.min(1, Math.max(0.2, skyScale + block * 0.2));
+	lightColorScratch[2] =
+		Math.min(1, Math.max(0.2, skyScale + block * 0.2)) * wetScale;
 
 	return lightColorScratch;
 }

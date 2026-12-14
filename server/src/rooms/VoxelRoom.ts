@@ -78,7 +78,6 @@ import {
 	encodeTntIgnite,
 	encodeWorldConfig,
 	encodeYawByte,
-	WORLD_TIME_FORCE_RAIN,
 	writeItemSpawn,
 	writeItemUpdateBatch,
 	writeMobUpdateBatch,
@@ -1222,7 +1221,7 @@ export class VoxelRoom extends Room {
 			);
 
 			this.timeEncoder.reset();
-			this.writeWorldTime(this.timeEncoder, 0);
+			this.writeWorldTime(this.timeEncoder);
 			client.sendBytes("binary", this.timeEncoder.getBytes());
 
 			client.sendBytes(
@@ -1359,7 +1358,7 @@ export class VoxelRoom extends Room {
 		 * "no rain" on every client and stop their rain for a tick.
 		 */
 		this.timeEncoder.reset();
-		this.writeWorldTime(this.timeEncoder, 0);
+		this.writeWorldTime(this.timeEncoder);
 		this.broadcastBytes("binary", this.timeEncoder.getBytes(), {});
 
 		reply(
@@ -1370,10 +1369,12 @@ export class VoxelRoom extends Room {
 	/**
 	 * `!weather [rain|clear]` - the current weather, or set it.
 	 *
-	 * The server owns the weather, so the change has to happen here. The
-	 * new state is broadcast straight away rather than waiting for the
-	 * next periodic tick, and it is flagged as forced so every client
-	 * applies it at once instead of easing towards it.
+	 * The server owns the weather, so the change happens here. Only the
+	 * phase target flips; the intensity ramps over the normal weather curve
+	 * and the periodic WorldTime broadcasts carry it to the clients, which
+	 * ease towards it. The immediate broadcast carries the new target so
+	 * clients start easing right away instead of waiting for the next tick
+	 * of the broadcast cadence.
 	 */
 	private handleWeatherCommand(
 		args: string[],
@@ -1399,10 +1400,17 @@ export class VoxelRoom extends Room {
 
 		const raining = action === "rain";
 		this.weather.force(raining ? WeatherPhase.Raining : WeatherPhase.Clear);
-		this.rainIntensityByte = Math.round(this.weather.intensity * 255);
+
+		/*
+		 * Hand clients the target, not the still-unchanged intensity: they
+		 * ease at the same ramp rate as the server, so they track the
+		 * transition from its first frame. The periodic broadcasts that
+		 * follow carry the real intensity and keep them aligned.
+		 */
+		this.rainIntensityByte = raining ? 255 : 0;
 
 		this.timeEncoder.reset();
-		this.writeWorldTime(this.timeEncoder, WORLD_TIME_FORCE_RAIN);
+		this.writeWorldTime(this.timeEncoder);
 		this.broadcastBytes("binary", this.timeEncoder.getBytes(), {});
 
 		reply(`Weather set to ${raining ? "rain" : "clear"}`);
@@ -1414,11 +1422,12 @@ export class VoxelRoom extends Room {
 	 * The rain and flags bytes are both optional on the client side, so
 	 * this stays readable by clients that predate either of them.
 	 */
-	private writeWorldTime(enc: BinaryEncoder, flags: number): void {
+	private writeWorldTime(enc: BinaryEncoder): void {
 		enc.writeUint8(MessageType.WorldTime);
 		enc.writeFloat32(this.timeOfDay);
 		enc.writeUint8(this.rainIntensityByte);
-		enc.writeUint8(flags & 0xff);
+		// Reserved flags byte (always 0); kept for wire compatibility.
+		enc.writeUint8(0);
 	}
 
 	async onDispose() {
@@ -1851,7 +1860,7 @@ export class VoxelRoom extends Room {
 		if (this.timeAccum >= TIME_BROADCAST_INTERVAL) {
 			this.timeAccum = 0;
 			this.timeEncoder.reset();
-			this.writeWorldTime(this.timeEncoder, 0);
+			this.writeWorldTime(this.timeEncoder);
 			this.broadcastBytes("binary", this.timeEncoder.getBytes(), {});
 		}
 

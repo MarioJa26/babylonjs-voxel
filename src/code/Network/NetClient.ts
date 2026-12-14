@@ -43,7 +43,6 @@ import {
 	encodeTntIgnite,
 	encodeYawByte,
 	isSequenceNewer,
-	WORLD_TIME_FORCE_RAIN,
 	type WorldConfigData,
 } from "./protocol/encoder";
 import {
@@ -145,17 +144,10 @@ export interface NetClientCallbacks {
 	 * Server-authoritative world state.
 	 *
 	 * `rainIntensity` is the authoritative rain intensity, 0..1. Older
-	 * servers omit it, in which case it arrives as 0 (no rain).
-	 *
-	 * `forceRain` marks the intensity as a deliberate jump — a weather
-	 * command rather than a point on the weather curve. The client snaps
-	 * to it instead of easing, so the command lands at once.
+	 * servers omit it, in which case it arrives as 0 (no rain). The client
+	 * eases towards it, so a new value never makes the rain jump.
 	 */
-	onWorldTime?: (
-		timeOfDay: number,
-		rainIntensity: number,
-		forceRain: boolean,
-	) => void;
+	onWorldTime?: (timeOfDay: number, rainIntensity: number) => void;
 	onWorldConfig?: (config: WorldConfigData) => void;
 	onSpawnPosition?: (pos: {
 		x: number;
@@ -610,18 +602,12 @@ export class NetClient {
 						const rainIntensity =
 							dec.remaining >= 1 ? dec.readUint8() / 255 : 0;
 						/*
-						 * Flags byte, also optional. WORLD_TIME_FORCE_RAIN
-						 * marks the intensity as a deliberate jump (a
-						 * weather command) rather than a point on the
-						 * weather curve, so the client applies it at once
-						 * instead of easing towards it.
+						 * Flags byte, also optional, reserved for future
+						 * WorldTime flags. The client deliberately ignores
+						 * it: the rain always eases towards the value.
 						 */
-						const flags = dec.remaining >= 1 ? dec.readUint8() : 0;
-						callbacks.onWorldTime?.(
-							timeOfDay,
-							rainIntensity,
-							(flags & WORLD_TIME_FORCE_RAIN) !== 0,
-						);
+						if (dec.remaining >= 1) dec.readUint8();
+						callbacks.onWorldTime?.(timeOfDay, rainIntensity);
 						break;
 					}
 

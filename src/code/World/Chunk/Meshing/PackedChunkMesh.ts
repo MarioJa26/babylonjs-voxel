@@ -33,8 +33,8 @@ import {
 	removeFromScene,
 	type SceneContext,
 	type ShaderMaterial,
-	setMeshIndexedIndirect,
 	type StorageBuffer,
+	setMeshIndexedIndirect,
 	setShaderStorageBuffer,
 	updateStorageBuffer,
 } from "@/code/Engine";
@@ -561,7 +561,8 @@ function writeParams(
 	} else if (sharedParamsBuffer && paramsCpu.length > 0) {
 		// Shared mode: update the CPU mirror synchronously and defer the GPU
 		// write to the coalesced draw-state flush (with indirect records).
-		const base = state.indirectSlot * PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS;
+		const base =
+			state.indirectSlot * PARAMS_VERTEX_COUNT * PARAMS_VERTEX_FLOATS;
 
 		for (let vertex = 0; vertex < PARAMS_VERTEX_COUNT; vertex++) {
 			const at = base + vertex * PARAMS_VERTEX_FLOATS;
@@ -1417,12 +1418,7 @@ function compactArena(index: number): boolean {
 
 			state._compactMoved = false;
 
-			writeParams(
-				state,
-				state.faceArena,
-				state.offsetBase,
-				state.faceBase,
-			);
+			writeParams(state, state.faceArena, state.offsetBase, state.faceBase);
 			writeIndirectArgs(state, state.faceCount);
 		}
 
@@ -2454,12 +2450,7 @@ export function updatePackedChunkMesh(
 				}
 
 				if (restore.arena !== oldArenaIndex || restore.base !== oldBase) {
-					writeParams(
-						state,
-						restore.arena,
-						state.offsetBase,
-						restore.base,
-					);
+					writeParams(state, restore.arena, state.offsetBase, restore.base);
 					writeIndirectArgs(state, oldCount);
 				}
 
@@ -2519,12 +2510,7 @@ export function updatePackedChunkMesh(
 		reallocDiff,
 	);
 
-	writeParams(
-		state,
-		allocation.arena,
-		state.offsetBase,
-		allocation.base,
-	);
+	writeParams(state, allocation.arena, state.offsetBase, allocation.base);
 	writeIndirectArgs(state, faceCount);
 
 	applyMeshMeta(mesh, state, input);

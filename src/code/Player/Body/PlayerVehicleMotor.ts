@@ -20,6 +20,7 @@ import {
 import type { Mount } from "@/code/Entities/Mount/Mount";
 import { copyVec3, lengthSqVec3, Quaternion, setVec3 } from "@/code/Lib/Math";
 import { playLandingDust } from "@/code/Maps/PlayParticles";
+import { WorldEnvironment } from "@/code/Maps/WorldEnvironment";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import {
 	getBlockAndStateByWorldCoordsInto,
@@ -144,6 +145,7 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	#displayWalkAmp = 0;
 	#displayLightY = Number.NaN;
 	#displayLightZ = Number.NaN;
+	#displayLightWetness = Number.NaN;
 	#characterController!: SimpleCharacterController;
 	#characterOrientation = Quaternion.Identity();
 	#characterGravity: Vec3 = vec3(0, -18, 0);
@@ -1613,19 +1615,22 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		const ly = y + PLAYER_LIGHT_SAMPLE_Y_OFFSET;
 		const lx = Math.floor(x);
 		const lz = Math.floor(z);
+		const wetness = WorldEnvironment.instance?.effectiveWetness ?? 0;
 		if (
 			lx === this.#displayLightX &&
 			Math.floor(ly) === this.#displayLightY &&
-			lz === this.#displayLightZ
+			lz === this.#displayLightZ &&
+			wetness === this.#displayLightWetness
 		) {
 			return;
 		}
 		this.#displayLightX = lx;
 		this.#displayLightY = Math.floor(ly);
 		this.#displayLightZ = lz;
+		this.#displayLightWetness = wetness;
 		setRigLightColor(
 			mat,
-			packedLightToLightColor(getLightByWorldCoords(x, ly, z)),
+			packedLightToLightColor(getLightByWorldCoords(x, ly, z), wetness),
 		);
 	}
 

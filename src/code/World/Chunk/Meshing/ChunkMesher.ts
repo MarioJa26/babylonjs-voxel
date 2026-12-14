@@ -546,7 +546,12 @@ function syncGroupLayer(
 		lodBucket,
 	);
 
-	return createOrUpdatePackedMesh(existingMesh, input, dirtyRanges, renderOrder);
+	return createOrUpdatePackedMesh(
+		existingMesh,
+		input,
+		dirtyRanges,
+		renderOrder,
+	);
 }
 
 function updateBoatMesh(

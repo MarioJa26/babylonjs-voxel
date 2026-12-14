@@ -812,8 +812,9 @@ fn mainVertex(
 ) -> VSOut {
     var out : VSOut;
 
-${o.vertexParams
-			? `    // Indirect-draw variant: constants ride the position stream.
+${
+	o.vertexParams
+		? `    // Indirect-draw variant: constants ride the position stream.
     // firstInstance is deliberately unused (always zero in the draw args):
     // the face base travels in the stream, matching the arithmetic the
     // thin-instance path used. See writeIndirectArgs in PackedChunkMesh.
@@ -822,14 +823,15 @@ ${o.vertexParams
     let faceBase = u32(input.position.z);
 
     let face = loadFace(arena, faceBase + instanceIndex);`
-			: `    let faceBase = u32(input.instData.x);
+		: `    let faceBase = u32(input.instData.x);
     let arena = u32(input.instData.y);
     let offsetBase = u32(input.instData.z);
 
     let face = loadFace(
         arena,
         faceBase + instanceIndex
-    );`}
+    );`
+}
 
     let faceX = face.x;
     let faceY = face.y;
