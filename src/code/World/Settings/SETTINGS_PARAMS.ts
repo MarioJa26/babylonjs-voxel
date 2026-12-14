@@ -108,7 +108,7 @@ export const SETTING_PARAMS = {
 	// held blocks and inventory icons. Never checked per frame: the affected
 	// shaders are generated as separate detailed/flat variants and the world
 	// swaps prebuilt materials when this changes.
-	ENABLE_NORMAL_MAPS: true,
+	ENABLE_DETAILED_LIGHTING: true,
 	// --- Frame pacing ---
 	// There is deliberately no frame-rate cap. Capping an uncapped rAF loop
 	// has to be done by *skipping* rAF callbacks, and a skipped callback

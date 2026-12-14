@@ -32,7 +32,7 @@ const TILE_BYTES = TILE_SQ << 2;
 
 // ─── Normal map state (graphics setting, read when icons are built) ───
 function _isNormalMapEnabled(): boolean {
-	return SETTING_PARAMS.ENABLE_NORMAL_MAPS;
+	return SETTING_PARAMS.ENABLE_DETAILED_LIGHTING;
 }
 
 // ─── Atlas URLs ───

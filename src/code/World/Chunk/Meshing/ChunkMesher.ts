@@ -680,7 +680,7 @@ export async function initAtlas(): Promise<void> {
 			normalTexture: null,
 		});
 
-		atlasMaterial = SETTING_PARAMS.ENABLE_NORMAL_MAPS
+		atlasMaterial = SETTING_PARAMS.ENABLE_DETAILED_LIGHTING
 			? atlasMaterialDetailed
 			: atlasMaterialFlat;
 
@@ -767,8 +767,8 @@ export async function initAtlas(): Promise<void> {
  * per-frame check anywhere: the choice lives entirely in which material a
  * mesh references.
  */
-export function setNormalMapsEnabled(enabled: boolean): void {
-	SETTING_PARAMS.ENABLE_NORMAL_MAPS = enabled;
+export function setDetailedLightingEnabled(enabled: boolean): void {
+	SETTING_PARAMS.ENABLE_DETAILED_LIGHTING = enabled;
 
 	const next = enabled ? atlasMaterialDetailed : atlasMaterialFlat;
 

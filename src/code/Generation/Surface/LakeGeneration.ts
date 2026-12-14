@@ -27,7 +27,11 @@
 
 import { BIOME_ID } from "../Biome/BiomeTypes";
 import { GenerationParams } from "../NoiseAndParameters/GenerationParams";
-import { getBiome, getFinalTerrainHeight, getTerrainSeedAsInt } from "./TerrainHeightMap";
+import {
+	getBiome,
+	getFinalTerrainHeight,
+	getTerrainSeedAsInt,
+} from "./TerrainHeightMap";
 
 export type HeightSampler = (x: number, z: number) => number;
 

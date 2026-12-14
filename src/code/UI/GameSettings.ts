@@ -25,7 +25,7 @@ export interface GameSettings {
 	/** 4x MSAA on the main surface (costly; see SETTING_PARAMS.ENABLE_MSAA). */
 	msaaEnabled: boolean;
 	/** Normal-map sampling and reflections for terrain, held blocks and icons. */
-	normalMapsEnabled: boolean;
+	detailedLightingEnabled: boolean;
 	/** Master audio volume 0..1 (see AudioManager). */
 	masterVolume: number;
 	/** Mute all game audio. */
@@ -61,7 +61,7 @@ const DEFAULTS: GameSettings = {
 	mouseSensitivity: 0.003,
 	renderScale: SETTING_PARAMS.RENDER_SCALE,
 	msaaEnabled: SETTING_PARAMS.ENABLE_MSAA,
-	normalMapsEnabled: SETTING_PARAMS.ENABLE_NORMAL_MAPS,
+	detailedLightingEnabled: SETTING_PARAMS.ENABLE_DETAILED_LIGHTING,
 	masterVolume: 0.8,
 	muted: false,
 	crosshairId: DEFAULT_CROSSHAIR_OPTIONS.crosshairId,
@@ -132,10 +132,10 @@ export function loadGameSettings(): GameSettings {
 				typeof parsed.msaaEnabled === "boolean"
 					? parsed.msaaEnabled
 					: defaults.msaaEnabled,
-			normalMapsEnabled:
-				typeof parsed.normalMapsEnabled === "boolean"
-					? parsed.normalMapsEnabled
-					: defaults.normalMapsEnabled,
+			detailedLightingEnabled:
+				typeof parsed.detailedLightingEnabled === "boolean"
+					? parsed.detailedLightingEnabled
+					: defaults.detailedLightingEnabled,
 			masterVolume: clamp(
 				parsed.masterVolume ?? defaults.masterVolume,
 				0,
@@ -206,7 +206,7 @@ export function applyGameSettingsToEngine(
 	SETTING_PARAMS.CAMERA_FOV = Math.round(settings.fov);
 	SETTING_PARAMS.RENDER_SCALE = settings.renderScale;
 	SETTING_PARAMS.ENABLE_MSAA = settings.msaaEnabled;
-	SETTING_PARAMS.ENABLE_NORMAL_MAPS = settings.normalMapsEnabled;
+	SETTING_PARAMS.ENABLE_DETAILED_LIGHTING = settings.detailedLightingEnabled;
 	SETTING_PARAMS.BRIGHTNESS = settings.brightness;
 	SETTING_PARAMS.DISTANT_RENDER_DISTANCE = Math.round(
 		settings.distantRenderDistance,

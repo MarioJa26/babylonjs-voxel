@@ -26,7 +26,7 @@ import {
 	flushChunkBoundEntities,
 	updateChunksAround,
 } from "../../World/Chunk/ChunkLoadingSystem";
-import { setNormalMapsEnabled } from "../../World/Chunk/Meshing/ChunkMesher";
+import { setDetailedLightingEnabled } from "../../World/Chunk/Meshing/ChunkMesher";
 import { WorldStorage } from "../../World/Core/WorldStorage";
 import type { Player } from "../Player";
 import type { Crosshair } from "./Crosshair/Crosshair";
@@ -516,12 +516,12 @@ export class PauseMenu {
 
 		this.createToggle(graphicsPanel, {
 			label: "Reflections & Normal Maps",
-			initialValue: SETTING_PARAMS.ENABLE_NORMAL_MAPS,
+			initialValue: SETTING_PARAMS.ENABLE_DETAILED_LIGHTING,
 			onInput: (value) => {
 				// Swaps prebuilt shader variants on live meshes; no reload.
-				setNormalMapsEnabled(value);
+				setDetailedLightingEnabled(value);
 				refreshHeldItemLightingMaterials();
-				this.persistSetting("normalMapsEnabled", value);
+				this.persistSetting("detailedLightingEnabled", value);
 			},
 		});
 

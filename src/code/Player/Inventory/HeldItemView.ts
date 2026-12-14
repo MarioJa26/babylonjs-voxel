@@ -681,7 +681,7 @@ function createHeldItemMaterial(name: string): ShaderMaterial {
  * tile it was assigned, never the neighbouring tile.
  */
 function createHeldBlockMaterial(name: string): ShaderMaterial {
-	const useDetailedLighting = SETTING_PARAMS.ENABLE_NORMAL_MAPS;
+	const useDetailedLighting = SETTING_PARAMS.ENABLE_DETAILED_LIGHTING;
 
 	return createShaderMaterial({
 		name,
@@ -1480,7 +1480,7 @@ export class HeldItemView {
 			getWhiteFallbackArray(Map1.engine),
 		);
 
-		if (SETTING_PARAMS.ENABLE_NORMAL_MAPS) {
+		if (SETTING_PARAMS.ENABLE_DETAILED_LIGHTING) {
 			setShaderTexture(
 				material,
 				"normalTexture",
@@ -1530,12 +1530,12 @@ export class HeldItemView {
 		}
 
 		const normal = getNormalArray();
-		if (SETTING_PARAMS.ENABLE_NORMAL_MAPS && !normal) {
+		if (SETTING_PARAMS.ENABLE_DETAILED_LIGHTING && !normal) {
 			return;
 		}
 
 		setShaderTexture(entry.material, "diffuseTexture", diffuse);
-		if (normal && SETTING_PARAMS.ENABLE_NORMAL_MAPS) {
+		if (normal && SETTING_PARAMS.ENABLE_DETAILED_LIGHTING) {
 			setShaderTexture(entry.material, "normalTexture", normal);
 		}
 
