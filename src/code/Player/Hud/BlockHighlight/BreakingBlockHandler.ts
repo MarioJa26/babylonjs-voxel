@@ -27,6 +27,7 @@ import { dropWorldItem } from "../../Inventory/dropWorldItem";
 import { Item } from "../../Inventory/Item";
 import { getToolKind } from "../../Inventory/ProceduralTools";
 import type { Player } from "../../Player";
+import { XP_PER_BLOCK_HARVEST } from "../../Progression/XpAwards";
 import { Gamemodes } from "../../State/PlayerStats";
 import { updateCrackingState } from "./BlockBreakingVisuals";
 import { type BlockRaycastHit, pickTarget } from "./BlockRaycaster";
@@ -464,6 +465,19 @@ export class BlockBreakingHandler {
 	}
 
 	/**
+	 * Award survival harvest XP for a broken block.
+	 *
+	 * Only registered blocks count (unregistered ids break like coral but give
+	 * nothing), and only survival earns XP - the same rule as
+	 * #wearToolForHarvest.
+	 */
+	#awardHarvestXp(blockId: number): void {
+		if (this.#player.stats.gamemode !== Gamemodes.Survival) return;
+		if (!getBlockInfo(blockId)) return;
+		this.#player.stats.addXp(XP_PER_BLOCK_HARVEST);
+	}
+
+	/**
 	 * Drop a broken station's contents into the world.
 	 *
 	 * Deliberately does *not* return the result slot: a half-finished smelt
@@ -512,6 +526,7 @@ export class BlockBreakingHandler {
 		if (!getBlockInfo(blockId) && !isCreative) return;
 
 		this.#wearToolForHarvest(blockId);
+		this.#awardHarvestXp(blockId);
 
 		const heldItem =
 			this.#player.playerInventory.inventory[0][

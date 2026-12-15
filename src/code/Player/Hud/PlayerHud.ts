@@ -2171,7 +2171,7 @@ export class PlayerHud {
 			xpState.pct = setBar(
 				this.#xpBarFill,
 				xpState.pct,
-				statPct(xp, requiredXp),
+				Number.isFinite(requiredXp) ? statPct(xp, requiredXp) : 1,
 			);
 		}
 

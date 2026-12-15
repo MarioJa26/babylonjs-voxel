@@ -5,6 +5,7 @@ import {
 	getRegisteredItemById,
 } from "@/code/Player/Inventory/ItemRegistry";
 import type { PlayerInventory } from "@/code/Player/Inventory/PlayerInventory";
+import { Gamemodes } from "@/code/Player/State/PlayerStats";
 import { stationKindForBlock } from "@/code/World/BlockInventory/StationManager";
 import type { StationKind } from "@/code/World/BlockInventory/StationTypes";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
@@ -14,6 +15,7 @@ import {
 	TextureDefinitionsReady,
 } from "@/code/World/Texture/TextureDefinitions";
 import type { Player } from "../../Player";
+import { XP_PER_CRAFT } from "../../Progression/XpAwards";
 import { type Recipe, Recipes } from "../CraftingManager";
 
 type CachedTextureInfo = {
@@ -284,6 +286,13 @@ export class CraftMenu {
 		}
 
 		this.#inventory.createAndAddItem(recipe.resultId, recipe.resultCount);
+
+		// Craft XP is survival-only, like harvest XP. player is non-null here
+		// for hand recipes; station recipes already required it in #canPerform.
+		if (player !== null && player.stats.gamemode === Gamemodes.Survival) {
+			player.stats.addXp(XP_PER_CRAFT);
+		}
+
 		this.updateCraftingAvailability();
 		this.updateRecipeSearchResults();
 	}

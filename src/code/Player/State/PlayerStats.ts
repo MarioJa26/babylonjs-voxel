@@ -21,6 +21,9 @@ export type SavedPlayerStats = {
 	xpLevel: number;
 };
 
+/** Character level cap for v1 (see progression-gameplay plan). */
+export const MAX_CHARACTER_LEVEL = 30;
+
 export class PlayerStats {
 	public gamemode: Gamemodes = Gamemodes.Creative;
 
@@ -114,9 +117,14 @@ export class PlayerStats {
 		this.health = Math.max(0, this.health - applied);
 	}
 
-	/** XP for the next level: 7 + level * 4 (cheap early, grindy late). */
+	/**
+	 * XP needed to reach the next level: `100 * n^1.5`, where n is the level
+	 * being reached (1-based, so level 0 -> 1 costs 100). Returns Infinity at
+	 * the level cap, which stops addXp from ever leveling again.
+	 */
 	public xpForNextLevel(): number {
-		return 7 + this.xpLevel * 4;
+		if (this.xpLevel >= MAX_CHARACTER_LEVEL) return Infinity;
+		return Math.floor(100 * (this.xpLevel + 1) ** 1.5);
 	}
 
 	/** Bank XP, leveling up (and keeping overflow) whenever affordable. */
@@ -158,7 +166,7 @@ export class PlayerStats {
 			return false;
 		}
 		this.xp = Math.floor(xp);
-		this.xpLevel = Math.floor(xpLevel);
+		this.xpLevel = Math.min(MAX_CHARACTER_LEVEL, Math.floor(xpLevel));
 		return true;
 	}
 
