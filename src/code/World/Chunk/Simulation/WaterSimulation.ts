@@ -1158,7 +1158,14 @@ async function createDefaultInstance(): Promise<WaterSimulation> {
 			getBlock: chunkLoading.getBlockByWorldCoords,
 			getBlockState: chunkLoading.getBlockStateByWorldCoords,
 			getBlockAndStateInto: chunkLoading.getBlockAndStateByWorldCoordsInto,
-			setBlock: chunkLoading.setBlock,
+			// A write into an unloaded chunk is ignored downstream (with a
+			// warning). Flow routinely reaches chunk borders, so skip it here:
+			// the destination would otherwise be retried forever, one warning
+			// per attempt.
+			setBlock: (x, y, z, blockId, state) => {
+				if (!chunkLoading.resolveBlockAtWorldCoords(x, y, z).loaded) return;
+				chunkLoading.setBlock(x, y, z, blockId, state);
+			},
 		},
 		BlockTickScheduler.getInstance(),
 	);

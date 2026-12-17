@@ -152,6 +152,30 @@ export enum BlockType {
 	Oil = 164,
 	/** Minecraft-style non-solid flame block. Atlas tile = id - 1 = 164. */
 	Fire = 165,
+
+	// ─── Factory machines (Phase B) ───
+	// Reuse existing textures (TempleGlyph precedent); swap when art lands.
+	// Facing lives in the machine record, not blockState.
+	BurnerDrill = 166,
+	IronDrill = 167,
+	DeepDrill = 168,
+	WoodenBelt = 169,
+	IronBelt = 170,
+	Loader = 171,
+	Assembler = 172,
+	BurnerGenerator = 173,
+	Cable = 174,
+	// Directional belt variants. Per-face textures do not rotate with block
+	// state, so the arrow is baked into each direction's own block instead.
+	// Order per tier is North, East, South, West (= facing 0-3).
+	WoodenBeltNorth = 175,
+	WoodenBeltEast = 176,
+	WoodenBeltSouth = 177,
+	WoodenBeltWest = 178,
+	IronBeltNorth = 179,
+	IronBeltEast = 180,
+	IronBeltSouth = 181,
+	IronBeltWest = 182,
 }
 
 export const Hardness = {

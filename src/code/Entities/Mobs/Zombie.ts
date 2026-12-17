@@ -18,7 +18,7 @@ import {
 	ZOMBIE_LEG_L_UV,
 	ZOMBIE_LEG_R_UV,
 } from "./MobSkin";
-import { spawnXpOrbs } from "./XpOrb";
+import { spawnXpOrbs, trySpawnModOrb } from "./XpOrb";
 
 const ZOMBIE_MOB_TYPE = "zombie";
 const ZOMBIE_CHUNK_ENTITY_TYPE = "zombie_v1";
@@ -278,6 +278,7 @@ export class Zombie extends HostileMob {
 		const pos = this.position;
 		dropMobItemsForType("zombie", pos.x, pos.y, pos.z);
 		spawnXpOrbs(pos.x, pos.y, pos.z, 3, 6);
+		trySpawnModOrb(pos.x, pos.y, pos.z);
 	}
 
 	dispose(): void {

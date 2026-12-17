@@ -552,6 +552,25 @@ export class PlayerInventory {
 		}
 	}
 
+	/**
+	 * Drop every grid item where the player stands - the death penalty.
+	 *
+	 * Equipment and secure-container slots are deliberately excluded: worn
+	 * gear stays worn and the secure container survives death.
+	 */
+	public dropGridAtDeath(): void {
+		const items: Item[] = [];
+		for (const row of this.inventory) {
+			for (const slot of row) {
+				const item = slot.item;
+				if (item !== null) items.push(item);
+			}
+		}
+		for (const item of items) {
+			this.dropItem(item, item.stackSize);
+		}
+	}
+
 	public deleteItem(item: Item): void {
 		if (this.#deleteItemNoNotify(item)) {
 			this.#notifyInventoryChanged();

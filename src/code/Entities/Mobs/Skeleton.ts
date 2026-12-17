@@ -18,7 +18,7 @@ import {
 	SKELETON_LEG_L_UV,
 	SKELETON_LEG_R_UV,
 } from "./MobSkin";
-import { spawnXpOrbs } from "./XpOrb";
+import { spawnXpOrbs, trySpawnModOrb } from "./XpOrb";
 
 const SKELETON_MOB_TYPE = "skeleton";
 const SKELETON_CHUNK_ENTITY_TYPE = "skeleton_v1";
@@ -218,6 +218,7 @@ export class Skeleton extends HostileMob {
 		const pos = this.position;
 		dropMobItemsForType("skeleton", pos.x, pos.y, pos.z);
 		spawnXpOrbs(pos.x, pos.y, pos.z, 3, 6);
+		trySpawnModOrb(pos.x, pos.y, pos.z);
 	}
 
 	dispose(): void {

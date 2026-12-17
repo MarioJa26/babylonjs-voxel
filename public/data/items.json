@@ -619,5 +619,47 @@
 		"maxStack": 16,
 		"useAction": "empty_bucket",
 		"fluidBlockId": 164
+	},
+	{
+		"id": 1133,
+		"name": "Iron Plate",
+		"description": "A rolled iron sheet.\nThe backbone of every machine.",
+		"icon": "/texture/items/components/iron_plate.png",
+		"maxStack": 64
+	},
+	{
+		"id": 1134,
+		"name": "Gear",
+		"description": "Interlocking iron teeth.\nMachines run on these.",
+		"icon": "/texture/items/components/gear.png",
+		"maxStack": 64
+	},
+	{
+		"id": 1135,
+		"name": "Copper Wire",
+		"description": "Drawn copper thread.\nCircuits and cables are made from it.",
+		"icon": "/texture/items/components/copper_wire.png",
+		"maxStack": 64
+	},
+	{
+		"id": 1136,
+		"name": "Circuit",
+		"description": "Wire and plate, pressed together.\nAny machine smarter than a furnace needs one.",
+		"icon": "/texture/items/components/circuit.png",
+		"maxStack": 64
+	},
+	{
+		"id": 1137,
+		"name": "Machine Frame",
+		"description": "The skeleton of a machine.",
+		"icon": "/texture/items/components/machine_frame.png",
+		"maxStack": 16
+	},
+	{
+		"id": 1138,
+		"name": "Engine",
+		"description": "Gears, frame and circuits in one unit.\nThe heart of the airship.",
+		"icon": "/texture/items/components/engine.png",
+		"maxStack": 8
 	}
 ]

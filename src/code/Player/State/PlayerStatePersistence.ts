@@ -26,6 +26,8 @@ export class PlayerStatePersistence {
 	private static readonly PLAYER_STATS_STORAGE_KEY = "b102.playerStats.v1";
 	private static readonly PLAYER_EQUIPMENT_STORAGE_KEY =
 		"b102.playerEquipment.v1";
+	private static readonly PLAYER_MODS_STORAGE_KEY = "b102.playerMods.v1";
+	private static readonly PLAYER_SECURE_STORAGE_KEY = "b102.playerSecure.v1";
 	private static readonly PLAYER_STATE_SAVE_INTERVAL_MS = 15000;
 	private static readonly CHUNK_SAVE_BATCH_SIZE = 32;
 	private static readonly CHUNK_SAVE_NOW_BATCH_SIZE = 64;
@@ -190,6 +192,18 @@ export class PlayerStatePersistence {
 				this.storageKey(PlayerStatePersistence.PLAYER_EQUIPMENT_STORAGE_KEY),
 				JSON.stringify(this.player.playerHud.equipment.getSavedState()),
 			);
+
+			// Mod loadout is player state too: same record style, same path.
+			window.localStorage.setItem(
+				this.storageKey(PlayerStatePersistence.PLAYER_MODS_STORAGE_KEY),
+				JSON.stringify(this.player.mods.getSavedState()),
+			);
+
+			// Secure container: the items that survive death.
+			window.localStorage.setItem(
+				this.storageKey(PlayerStatePersistence.PLAYER_SECURE_STORAGE_KEY),
+				JSON.stringify(this.player.playerHud.secureContainer.getSavedState()),
+			);
 		} catch (error) {
 			console.warn("Failed to save player inventory to localStorage.", error);
 		}
@@ -214,6 +228,8 @@ export class PlayerStatePersistence {
 		this.restorePosition();
 		this.restoreInventory();
 		this.restoreEquipment();
+		this.restoreMods();
+		this.restoreSecure();
 		this.restoreStats();
 	}
 
@@ -282,6 +298,46 @@ export class PlayerStatePersistence {
 		} catch (error) {
 			console.warn(
 				"Failed to restore player equipment from localStorage.",
+				error,
+			);
+		}
+	}
+
+	private restoreMods(): void {
+		try {
+			const raw = window.localStorage.getItem(
+				this.storageKey(PlayerStatePersistence.PLAYER_MODS_STORAGE_KEY),
+			);
+			// Absent is the normal case for a first run (starter mods remain).
+			if (!raw) return;
+
+			if (!this.player.mods.restoreSavedState(JSON.parse(raw))) {
+				console.warn("Saved mod loadout data was invalid. Defaults were kept.");
+			}
+		} catch (error) {
+			console.warn("Failed to restore mod loadout from localStorage.", error);
+		}
+	}
+
+	private restoreSecure(): void {
+		try {
+			const raw = window.localStorage.getItem(
+				this.storageKey(PlayerStatePersistence.PLAYER_SECURE_STORAGE_KEY),
+			);
+			if (!raw) return;
+
+			if (
+				!this.player.playerHud.secureContainer.restoreSavedState(
+					JSON.parse(raw),
+				)
+			) {
+				console.warn(
+					"Saved secure container data was invalid. Defaults were kept.",
+				);
+			}
+		} catch (error) {
+			console.warn(
+				"Failed to restore secure container from localStorage.",
 				error,
 			);
 		}

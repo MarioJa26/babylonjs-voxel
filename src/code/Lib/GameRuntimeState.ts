@@ -41,6 +41,8 @@ export const enum UiFocus {
 	woodCrate,
 	station,
 	chat,
+	modLoadout,
+	belt,
 }
 
 const _openUi = new Set<UiFocus>();

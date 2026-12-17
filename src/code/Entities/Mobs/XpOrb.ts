@@ -23,6 +23,11 @@ import {
 	getBillboardQuadGeometry,
 	releaseSpriteMaterial,
 } from "@/code/Player/Inventory/DroppedItem";
+import {
+	MOD_DROP_CHANCE,
+	type ModInstance,
+	rollModDrop,
+} from "@/code/Player/Progression/Mods";
 import { resolveBlockAtWorldCoordsInto } from "@/code/World/Chunk/ChunkLoadingSystem";
 import {
 	_voxelResolveScratch,
@@ -113,6 +118,8 @@ export class XpOrb {
 	#materialEpoch = 0;
 	#disposed = false;
 	#value: number;
+	/** When set, the orb grants this mod instead of XP on pickup. */
+	#mod: ModInstance | null = null;
 	#age = 0;
 	#bobPhase = Math.random() * Math.PI * 2;
 	#sceneAdded = false;
@@ -160,8 +167,15 @@ export class XpOrb {
 		});
 	}
 
-	constructor(x: number, y: number, z: number, value: number) {
+	constructor(
+		x: number,
+		y: number,
+		z: number,
+		value: number,
+		mod: ModInstance | null = null,
+	) {
 		this.#value = Math.max(1, Math.floor(value));
+		this.#mod = mod;
 		this.#position = vec3(x, y, z);
 
 		// Enforce the cap before allocating GPU resources, a collider, a
@@ -169,7 +183,8 @@ export class XpOrb {
 		if (XpOrb.#allOrbs.length >= MAX_ORBS) {
 			const oldest = XpOrb.#allOrbs[0];
 
-			if (oldest !== undefined && !oldest.#disposed) {
+			// Only XP merges into the oldest orb; a mod orb is simply dropped.
+			if (this.#mod === null && oldest !== undefined && !oldest.#disposed) {
 				oldest.#value += this.#value;
 			}
 
@@ -209,7 +224,12 @@ export class XpOrb {
 
 		setShaderUniform(this.#material, "uScale", 1);
 		setShaderUniform(this.#material, "uOffset", [0, 0]);
-		setShaderUniform(this.#material, "tintColor", [0.82, 0.78, 1]);
+		// Mod orbs read gold, XP orbs violet.
+		setShaderUniform(
+			this.#material,
+			"tintColor",
+			this.#mod !== null ? [1, 0.84, 0.4] : [0.82, 0.78, 1],
+		);
 
 		const material = this.#material;
 		const materialEpoch = this.#materialEpoch;
@@ -275,7 +295,11 @@ export class XpOrb {
 			const distSq = dx * dx + dy * dy + dz * dz;
 
 			if (distSq <= PICKUP_RADIUS_SQ) {
-				player.stats.addXp(this.#value);
+				if (this.#mod !== null) {
+					player.mods.addMod(this.#mod);
+				} else {
+					player.stats.addXp(this.#value);
+				}
 				this.#dispose();
 				return;
 			}
@@ -429,4 +453,34 @@ export function spawnXpOrbs(
 			console.warn("XpOrb: failed to spawn orb:", error);
 		}
 	}
+}
+
+/** Spawn one mod orb carrying `mod` at a death position. */
+export function spawnModOrb(
+	x: number,
+	y: number,
+	z: number,
+	mod: ModInstance,
+): void {
+	try {
+		new XpOrb(
+			x + (Math.random() - 0.5) * 0.6,
+			y + 0.5,
+			z + (Math.random() - 0.5) * 0.6,
+			1,
+			mod,
+		);
+	} catch (error) {
+		console.warn("XpOrb: failed to spawn mod orb:", error);
+	}
+}
+
+/**
+ * Roll the mod drop chance and spawn its orb - the mod counterpart of
+ * spawnXpOrbs, called on zombie and skeleton death (local and remote).
+ */
+export function trySpawnModOrb(x: number, y: number, z: number): void {
+	if (Math.random() >= MOD_DROP_CHANCE) return;
+	const mod = rollModDrop();
+	if (mod !== null) spawnModOrb(x, y, z, mod);
 }

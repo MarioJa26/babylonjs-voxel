@@ -233,6 +233,21 @@ export class Item implements IUsable {
 		throw new Error("Item not found");
 	}
 
+	/**
+	 * Whether using this item has an effect of its own: a registered use
+	 * action, or placement as a registered block.
+	 *
+	 * Used by the input layer to decide whether right-click should consume
+	 * the click or fall through to block interaction (e.g. fueling a machine
+	 * with coal).
+	 */
+	get hasUseAction(): boolean {
+		return (
+			this._useAction !== null ||
+			(this.blockId !== null && isRegisteredBlockId(this.blockId))
+		);
+	}
+
 	use(player: Player): void {
 		const action = this._useAction;
 		if (action !== null) {

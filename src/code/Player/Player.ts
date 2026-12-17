@@ -12,16 +12,28 @@ import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";
 import { type IMountableUser, Mount } from "@/code/Entities/Mount/Mount";
 import { igniteTnt } from "@/code/Entities/PrimedTnt";
 import { Map1 } from "@/code/Maps/Map1";
+import { isFuel } from "@/code/World/BlockInventory/StationTypes";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import { tryCreateBoatFromMarker } from "@/code/World/Boat/BoatCreatorSystem";
-import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
+import {
+	getLightByWorldCoords,
+	setBlock,
+} from "@/code/World/Chunk/ChunkLoadingSystem";
 import { tntBlastRadius } from "@/code/World/Explosion/ExplosionSim";
+import {
+	getMachineRecord,
+	machineKindForBlock,
+	rotateMachine,
+	saveMachineRecord,
+} from "@/code/World/Machines/MachineManager";
+import { refreshTrackedMachine } from "@/code/World/Machines/MachineRuntime";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { IControls } from "../Interface/IControls";
 import { getIsPaused, isUiOpen, setIsPaused } from "../Lib/GameRuntimeState";
 import { PlayerBodyControlState } from "./Body/PlayerBody";
 import { PlayerVehicleMotor } from "./Body/PlayerVehicleMotor";
 import type { PlayerCamera } from "./Camera/PlayerCamera";
+import { Recipes } from "./Crafting/CraftingManager";
 import {
 	pickDroppedItem,
 	pickTarget,
@@ -37,6 +49,7 @@ import { PlayerInputController } from "./Input/PlayerInputController";
 import { DroppedItem } from "./Inventory/DroppedItem";
 import { HeldItemView } from "./Inventory/HeldItemView";
 import { setOnBlockPlaced } from "./Inventory/Item";
+import { getItemMaxStack } from "./Inventory/ItemRegistry";
 import { PlayerInventory } from "./Inventory/PlayerInventory";
 import { PlayerLoopController } from "./Loop/PlayerLoopController";
 import { PlayerFlashLight } from "./Model/PlayerFlashLight";
@@ -54,6 +67,7 @@ import {
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
 } from "./Model/PlayerModel";
+import { PlayerMods } from "./Progression/PlayerMods";
 import { PlayerStats } from "./State/PlayerStats";
 
 const BODY_LIGHT_REFRESH_INTERVAL_MS = 250;
@@ -136,6 +150,7 @@ export class Player {
 
 	readonly #playerCamera: PlayerCamera;
 	readonly #stats: PlayerStats;
+	readonly #mods: PlayerMods;
 	readonly #playerVehicle: PlayerVehicleMotor;
 	readonly #walkingControls: WalkingControls;
 	readonly #flashlight: PlayerFlashLight;
@@ -192,6 +207,12 @@ export class Player {
 		this.#canvas = canvas;
 		this.#playerCamera = playerCam;
 		this.#stats = new PlayerStats();
+		this.#mods = new PlayerMods(
+			this.#stats.attributes,
+			() => this.#stats.xpLevel,
+		);
+		this.#mods.onChanged = () => this.#applyModBonuses();
+		this.#applyModBonuses();
 
 		this.#playerVehicle = new PlayerVehicleMotor({
 			scene,
@@ -219,6 +240,13 @@ export class Player {
 		this.#inputController.bind();
 	}
 
+	/** Push the non-attribute mod effects into PlayerStats. */
+	#applyModBonuses(): void {
+		this.#stats.setModMaxHealthBonus(this.#mods.getFlatBonus("maxHealth"));
+		this.#stats.modDamageReduction =
+			this.#mods.getFlatBonus("damageResistance");
+	}
+
 	/**
 	 * Builds the HUD after world initialization.
 	 */
@@ -238,6 +266,7 @@ export class Player {
 			this.#playerCamera,
 			() => this.keyboardControls,
 			() => this.#playerVehicle.position,
+			() => this.die(),
 		);
 
 		this.#loopController.bind();
@@ -280,6 +309,28 @@ export class Player {
 	 */
 	public respawn(): void {
 		this.#playerVehicle.respawn();
+	}
+
+	#handlingDeath = false;
+
+	/**
+	 * Minimal death loop: the inventory grid drops where the player died,
+	 * the secure container and worn gear are kept, then the player respawns
+	 * at the world spawn with full health and hunger.
+	 *
+	 * Called from the loop controller when health reaches 0.
+	 */
+	public die(): void {
+		if (this.#handlingDeath) return;
+		this.#handlingDeath = true;
+		try {
+			this.#playerInventory.dropGridAtDeath();
+			this.respawn();
+			this.#stats.health = this.#stats.maxHealth;
+			this.#stats.hunger = this.#stats.maxHunger;
+		} finally {
+			this.#handlingDeath = false;
+		}
 	}
 
 	public tick(deltaMs: number): void {
@@ -562,6 +613,10 @@ export class Player {
 		return this.#stats;
 	}
 
+	public get mods(): PlayerMods {
+		return this.#mods;
+	}
+
 	public get flashlight(): PlayerFlashLight {
 		return this.#flashlight;
 	}
@@ -635,6 +690,10 @@ export class Player {
 					return;
 
 				default:
+					if (machineKindForBlock(blockHit.blockId) !== undefined) {
+						this.#useMachine(blockHit);
+						return;
+					}
 					if (tntBlastRadius(blockHit.blockId) !== null) {
 						this.#igniteBlock(blockHit);
 					}
@@ -695,6 +754,99 @@ export class Player {
 
 		const { x, y, z } = floorBlockPosition(blockHit);
 		hud.showStationUI(x, y, z);
+	}
+
+	/**
+	 * Use key (E) on a factory machine.
+	 *
+	 * - Assembler: holding a craftable item sets it as the target recipe;
+	 *   otherwise the held stack feeds the input buffer.
+	 * - Drill / generator: holding fuel inserts one unit.
+	 * - Drill / belt / loader with an empty hand rotates the facing.
+	 */
+	#useMachine(blockHit: {
+		x: number;
+		y: number;
+		z: number;
+		blockId: number;
+	}): void {
+		const { x, y, z } = floorBlockPosition(blockHit);
+		const kind = machineKindForBlock(blockHit.blockId);
+		if (kind === undefined) return;
+
+		const held =
+			this.#playerInventory.inventory[0][this.#playerHud.selectedHotbarSlot]
+				?.item ?? null;
+
+		if (held !== null && kind === "assembler") {
+			if (Recipes.some((r) => r.resultId === held.itemId)) {
+				const record = getMachineRecord(x, y, z, kind);
+				record.targetId = held.itemId;
+				saveMachineRecord(x, y, z, record);
+				refreshTrackedMachine(x, y, z);
+				return;
+			}
+
+			const record = getMachineRecord(x, y, z, kind);
+			const maxStack = getItemMaxStack(held.itemId);
+			for (let i = 0; i < record.inputs.length; i++) {
+				const slot = record.inputs[i];
+				if (slot === null) {
+					record.inputs[i] = { itemId: held.itemId, stackSize: 1 };
+					saveMachineRecord(x, y, z, record);
+					refreshTrackedMachine(x, y, z);
+					held.stackSize--;
+					if (held.stackSize <= 0) this.#playerInventory.deleteItem(held);
+					return;
+				}
+				if (slot.itemId === held.itemId && slot.stackSize < maxStack) {
+					slot.stackSize++;
+					saveMachineRecord(x, y, z, record);
+					refreshTrackedMachine(x, y, z);
+					held.stackSize--;
+					if (held.stackSize <= 0) this.#playerInventory.deleteItem(held);
+					return;
+				}
+			}
+		}
+
+		if (
+			held !== null &&
+			(kind === "drill" || kind === "generator") &&
+			isFuel(held.itemId)
+		) {
+			const record = getMachineRecord(x, y, z, kind);
+			const maxStack = getItemMaxStack(held.itemId);
+			if (
+				record.fuel === null ||
+				(record.fuel.itemId === held.itemId && record.fuel.stackSize < maxStack)
+			) {
+				if (record.fuel === null) {
+					record.fuel = { itemId: held.itemId, stackSize: 0 };
+				}
+				record.fuel.stackSize++;
+				saveMachineRecord(x, y, z, record);
+				refreshTrackedMachine(x, y, z);
+				held.stackSize--;
+				if (held.stackSize <= 0) this.#playerInventory.deleteItem(held);
+				return;
+			}
+		}
+
+		if (kind === "belt") {
+			// Belts get a panel: contents plus rotate / insert / take.
+			this.#playerHud.showBeltUI(x, y, z, blockHit.blockId);
+			return;
+		}
+
+		if (held !== null) return;
+
+		if (kind === "drill" || kind === "loader") {
+			const facing = rotateMachine(x, y, z, kind);
+			// Keep block state aligned with the record for the machine shape.
+			setBlock(x, y, z, blockHit.blockId, facing);
+			refreshTrackedMachine(x, y, z);
+		}
 	}
 
 	#igniteBlock(blockHit: WorldBlockPosition): void {

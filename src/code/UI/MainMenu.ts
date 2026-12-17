@@ -27,8 +27,6 @@ import {
 	sanitizeWorldName,
 	serverPath,
 	setStoredWorldSeed,
-	WORLD_SEED_BASE_KEY,
-	worldLocalStorageKey,
 	worldPath,
 } from "../World/Core/WorldContext";
 import { loadGameSettings, saveGameSettings } from "./GameSettings";
@@ -39,6 +37,137 @@ import worldNames from "./worldNames.json";
 const OPFS_ROOT = "b102";
 const OPFS_WORLDS = "worlds";
 const MULTIPLAYER_SERVER_KEY = "b102.mpServer";
+
+// ─── World discovery ───
+//
+// Browser chunks live in IndexedDB (`b102:worlds:<name>`, see
+// LevelDbChunkStore), while OPFS directories and per-world localStorage keys
+// are written alongside. A world is listed if ANY source knows it - reading
+// only OPFS hid every world saved in the browser.
+
+const IDB_WORLD_PREFIX = "b102:worlds:";
+const WORLD_LS_PREFIX = "b102.world.";
+
+/**
+ * Per-world localStorage suffixes. Matched exactly (not split on the first
+ * dot) so a world name containing dots survives the round trip.
+ */
+const WORLD_LS_SUFFIXES = [
+	"playerPosition.v1",
+	"playerInventory.v1",
+	"playerStats.v1",
+	"playerEquipment.v1",
+	"playerMods.v1",
+	"playerSecure.v1",
+	"seed.v1",
+] as const;
+
+function worldNameFromLocalStorageKey(key: string): string | null {
+	if (!key.startsWith(WORLD_LS_PREFIX)) return null;
+	const rest = key.slice(WORLD_LS_PREFIX.length);
+	for (const suffix of WORLD_LS_SUFFIXES) {
+		if (rest.endsWith(`.${suffix}`)) {
+			return rest.slice(0, -(suffix.length + 1));
+		}
+	}
+	return null;
+}
+
+async function listIndexedDbWorlds(): Promise<string[]> {
+	const names: string[] = [];
+	try {
+		const factory = indexedDB as IDBFactory & {
+			databases?: () => Promise<{ name?: string }[]>;
+		};
+		// Not implemented everywhere (older Firefox/Safari); other sources
+		// still list the world there.
+		if (typeof factory.databases !== "function") return names;
+		for (const db of await factory.databases()) {
+			if (db.name?.startsWith(IDB_WORLD_PREFIX)) {
+				names.push(db.name.slice(IDB_WORLD_PREFIX.length));
+			}
+		}
+	} catch {
+		// Blocked or unsupported - ignore.
+	}
+	return names;
+}
+
+async function listOpfsWorlds(): Promise<string[]> {
+	const names: string[] = [];
+	try {
+		const root = await navigator.storage.getDirectory();
+		const b102 = await root.getDirectoryHandle(OPFS_ROOT);
+		const worlds = await b102.getDirectoryHandle(OPFS_WORLDS);
+		for await (const [name, handle] of worlds.entries()) {
+			if (handle.kind === "directory") names.push(name);
+		}
+	} catch {
+		// No OPFS worlds yet - normal in the browser.
+	}
+	return names;
+}
+
+function listLocalStorageWorlds(): string[] {
+	const names: string[] = [];
+	try {
+		for (let i = 0; i < localStorage.length; i++) {
+			const key = localStorage.key(i);
+			if (key === null) continue;
+			const name = worldNameFromLocalStorageKey(key);
+			if (name !== null) names.push(name);
+		}
+	} catch {
+		// Storage disabled.
+	}
+	return names;
+}
+
+async function listWorlds(): Promise<string[]> {
+	const names = new Set<string>([
+		...(await listIndexedDbWorlds()),
+		...(await listOpfsWorlds()),
+		...listLocalStorageWorlds(),
+	]);
+	return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+function deleteIndexedDbWorld(name: string): Promise<void> {
+	return new Promise((resolve) => {
+		try {
+			const request = indexedDB.deleteDatabase(IDB_WORLD_PREFIX + name);
+			request.onsuccess = () => resolve();
+			request.onerror = () => resolve();
+			request.onblocked = () => resolve();
+		} catch {
+			resolve();
+		}
+	});
+}
+
+async function deleteWorld(name: string): Promise<void> {
+	// OPFS directory, when one exists.
+	try {
+		const root = await navigator.storage.getDirectory();
+		const b102 = await root.getDirectoryHandle(OPFS_ROOT);
+		const worlds = await b102.getDirectoryHandle(OPFS_WORLDS);
+		await worlds.removeEntry(name, { recursive: true });
+	} catch {
+		// No OPFS copy - the IndexedDB store is the real one in the browser.
+	}
+
+	await deleteIndexedDbWorld(name);
+
+	try {
+		const prefix = `${WORLD_LS_PREFIX}${name}.`;
+		for (let i = localStorage.length - 1; i >= 0; i--) {
+			const key = localStorage.key(i);
+			if (key?.startsWith(prefix)) localStorage.removeItem(key);
+		}
+	} catch {
+		// Storage disabled.
+	}
+}
 
 function getRandomWorldName(): string {
 	const pick = (list: readonly string[]): string =>
@@ -72,35 +201,6 @@ function diceButton(title: string, onClick: () => void): HTMLButtonElement {
 		</svg>`;
 	button.onclick = onClick;
 	return button;
-}
-
-async function listWorlds(): Promise<string[]> {
-	try {
-		const root = await navigator.storage.getDirectory();
-		const b102 = await root.getDirectoryHandle(OPFS_ROOT);
-		const worlds = await b102.getDirectoryHandle(OPFS_WORLDS);
-		const names: string[] = [];
-		for await (const [name, handle] of worlds.entries()) {
-			if (handle.kind === "directory") names.push(name);
-		}
-		return names.sort((a, b) => a.localeCompare(b));
-	} catch {
-		return [];
-	}
-}
-
-async function deleteWorld(name: string): Promise<void> {
-	const root = await navigator.storage.getDirectory();
-	const b102 = await root.getDirectoryHandle(OPFS_ROOT);
-	const worlds = await b102.getDirectoryHandle(OPFS_WORLDS);
-	await worlds.removeEntry(name, { recursive: true });
-	for (const baseKey of [
-		"playerPosition.v1",
-		"playerInventory.v1",
-		WORLD_SEED_BASE_KEY,
-	]) {
-		localStorage.removeItem(worldLocalStorageKey(name, baseKey));
-	}
 }
 
 type MenuScreen = "main" | "singleplayer" | "multiplayer" | "options";

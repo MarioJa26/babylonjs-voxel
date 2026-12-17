@@ -64,6 +64,7 @@ import {
 	getLiquidDefinitionBySourceId,
 	isLiquidBlockId,
 } from "../../World/Liquid/LiquidRegistry";
+import { tickMachineRuntime } from "../../World/Machines/MachineRuntime";
 import { OcclusionCuller } from "../../World/Occlusion/OcclusionCuller";
 import { SETTING_PARAMS } from "../../World/Settings/SETTINGS_PARAMS";
 import {
@@ -360,6 +361,8 @@ export class PlayerLoopController {
 		private readonly playerCamera: PlayerCamera,
 		private readonly getKeyboardControls: () => IControls<unknown>,
 		private readonly getPlayerPosition: () => Vec3,
+		/** Called when health reaches 0; the handler restores health. */
+		private readonly onDeath: () => void = () => {},
 	) {
 		this.scene = scene;
 	}
@@ -560,6 +563,7 @@ export class PlayerLoopController {
 				// client-side simulation would fight it (and overwrite the local
 				// station store with state the server never saw).
 				tickStationRuntime(dtSec, this.getPlayerPosition());
+				tickMachineRuntime(dtSec, this.getPlayerPosition());
 			}
 		} finally {
 			Chunk.endBlockEditBatch();
@@ -627,6 +631,13 @@ export class PlayerLoopController {
 					? stats.climbingStaminaRegenMultiplier
 					: 1,
 		);
+
+		// Any damage source can zero health (mobs, lava, starvation). Death is
+		// handled once here; the handler drops the grid, respawns and restores
+		// health, so this does not fire again next frame.
+		if (stats.health <= 0) {
+			this.onDeath();
+		}
 
 		// Phase 4 — presentation from the snapshot. Particles and footsteps
 		// share the precomputed squared speed (sqrt only when footsteps need

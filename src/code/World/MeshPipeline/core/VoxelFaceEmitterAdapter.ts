@@ -297,13 +297,18 @@ export class VoxelFaceEmitterAdapter {
 		const meshGridSize =
 			session.meshGridSize > 0 ? session.meshGridSize : session.size;
 
-		const isBoundary =
-			desc.slice === meshGridSize - 1 &&
-			session.hasNeighborChunk(
-				axis === 0 ? 1 : 0,
-				axis === 1 ? 1 : 0,
-				axis === 2 ? 1 : 0,
-			);
+		/*
+		 * The +axis face plane of the last slice sits at exactly `size`, which
+		 * is outside the u8 position range (max 255/8 = 31.875). This is true
+		 * whether or not the neighbor chunk is loaded: a full build emits the
+		 * outer boundary face even with no neighbor, and packing
+		 * size * POS_SCALE = 256 overflows the coordinate byte into the next
+		 * one (e.g. +X wraps to x = 0, i.e. the east wall lands on the west
+		 * edge). So encode clamped at the last representable position and let
+		 * the boundary material sentinel restore the true plane, neighbor or
+		 * not.
+		 */
+		const isBoundary = desc.slice === meshGridSize - 1;
 
 		if (isBoundary) {
 			// Encode at the last representable position. The boundary

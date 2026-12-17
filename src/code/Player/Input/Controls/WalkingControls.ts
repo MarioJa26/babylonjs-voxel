@@ -126,6 +126,7 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 	public static KEY_SNEAK = ["control", "shift"];
 	public static KEY_FLASH = ["f"];
 	public static KEY_INVENTORY = ["tab"];
+	public static KEY_MODS = ["m"];
 	public static KEY_DROP = ["q"];
 	public static KEY_CTRL = ["control"];
 	public static KEY_ALT = ["alt"];
@@ -200,14 +201,22 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 	}
 
 	/**
-	 * Handle right-click press. If the selected item is a bow with arrows
-	 * available, start drawing. Otherwise, use the item immediately.
+	 * Handle right-click press.
+	 *
+	 * A bow draws; any other item with its own action (tools, food, block
+	 * placement) is used. An empty hand - or an item with nothing to do, like
+	 * coal - falls through to block interaction, which is what makes
+	 * right-clicking a machine with fuel work.
 	 */
 	#onRightClickDown(): void {
 		if (this.#isDrawing) return;
 
 		const item = this.selectedItem;
-		if (!item) return;
+
+		if (!item) {
+			this.#player.use();
+			return;
+		}
 
 		if (this.#isBowItem(item)) {
 			// Start drawing the bow — only if the player has ammunition
@@ -216,9 +225,11 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 				this.#drawStartTime = performance.now();
 				this.#drawProgress = 0;
 			}
-		} else {
+		} else if (item.hasUseAction) {
 			// Non-bow item: use immediately (previous behavior)
 			item.use(this.#player);
+		} else {
+			this.#player.use();
 		}
 	}
 
@@ -263,7 +274,10 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		const held = this.selectedItem;
 		// getToolLookupId() reports 0 once a tool is spent, which getMeleeDamage
 		// already treats as bare fists — so a spent sword hits like a hand.
-		const damage = getMeleeDamage(held?.getToolLookupId());
+		// Mods then add flat melee damage on top.
+		const damage =
+			getMeleeDamage(held?.getToolLookupId()) +
+			this.#player.mods.getFlatBonus("meleeDamage");
 		this.#wearMeleeTool(held);
 		if (target.kind === "local") {
 			target.mob.takeDamage(damage, vec3(target.x, target.y, target.z));
@@ -603,6 +617,10 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 			// #activateWalkingControls), so we no longer swap keyboardControls here.
 			this.cancelDraw();
 			this.#player.playerHud.toggleInventory();
+		}
+
+		if (WalkingControls.KEY_MODS.includes(key)) {
+			this.#player.playerHud.toggleModPanel();
 		}
 
 		if (WalkingControls.KEY_PRINT_TRACE.includes(key)) {

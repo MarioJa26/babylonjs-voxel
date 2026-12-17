@@ -803,6 +803,17 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	 * Desired velocity for this frame.
 	 * PERF: Writes into `out` instead of returning a new Vector3.
 	 */
+	/**
+	 * Jump impulse including the attribute layer (jump-height mods).
+	 * The base impulse is cached; the multiply is cheap enough for the hot path.
+	 */
+	#currentJumpImpulse(): number {
+		return (
+			this.jumpImpulse *
+			this.#playerStats.attributes.getMultiplier("jumpHeight")
+		);
+	}
+
 	#getDesiredVelocity(speed: number, boatYaw: number | null, out: Vec3): void {
 		scaleVec3ToRef(this.inputDirection, speed, out);
 		// PERF: Inline quaternion rotation avoids Vector3 alloc from applyRotationQuaternion.
@@ -1133,11 +1144,15 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			latchedThisStep = jumpPressed;
 		}
 
-		const speed = isInLiquid
-			? this.swimSpeed
-			: this.voxelIsGrounded
-				? this.onGroundSpeed
-				: this.inAirSpeed;
+		// Attribute layer (mods) scales the base speeds; 1x when unmodified.
+		const speed = this.#playerStats.attributes.apply(
+			"moveSpeed",
+			isInLiquid
+				? this.swimSpeed
+				: this.voxelIsGrounded
+					? this.onGroundSpeed
+					: this.inAirSpeed,
+		);
 
 		// PERF: cache the controls getter once per physics substep
 		const input = this.inputDirection;
@@ -1208,14 +1223,14 @@ export class PlayerVehicleMotor implements IPlayerBody {
 				const canJump = this.#playerStats.consumeStamina(this.jumpStaminaCost);
 				//Jump with 0 stamina in Creative
 				if (this.#playerStats.gamemode === Gamemodes.Creative || canJump) {
-					// PERF: Use cached jumpImpulse — avoids gravity.length() sqrt.
-					activeVel.y = Math.max(this.jumpImpulse, activeVel.y);
+					// PERF: cached base impulse; the attribute multiply is one op.
+					activeVel.y = Math.max(this.#currentJumpImpulse(), activeVel.y);
 					this.voxelIsGrounded = false;
 				}
 			} else if (jumpPressed && this.isClimbing && !latchedThisStep) {
 				const canJump = this.#playerStats.consumeStamina(this.jumpStaminaCost);
 				if (canJump || this.#playerStats.gamemode === Gamemodes.Creative) {
-					activeVel.y = Math.max(this.jumpImpulse, activeVel.y);
+					activeVel.y = Math.max(this.#currentJumpImpulse(), activeVel.y);
 				}
 			}
 			activeVel.y += this.#characterGravity.y * deltaTime;

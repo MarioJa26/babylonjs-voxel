@@ -16,6 +16,10 @@ import {
 	deleteBlock,
 	getLightByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
+import {
+	forgetMachine,
+	isMachineBlock,
+} from "@/code/World/Machines/MachineManager";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import {
 	canHarvestBlock,
@@ -605,6 +609,10 @@ export class BlockBreakingHandler {
 		if (stationKind !== undefined) {
 			notifyStationBlockBroken(x, y, z);
 			this.#spillStation(x, y, z, stationKind);
+		}
+
+		if (isMachineBlock(blockId)) {
+			forgetMachine(x, y, z);
 		}
 
 		if (blockId === BlockType.WoodCrate) {

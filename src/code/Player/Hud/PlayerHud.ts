@@ -42,14 +42,18 @@ import { Equipment } from "../Inventory/Equipment";
 import { Item } from "../Inventory/Item";
 import type { ItemSlot } from "../Inventory/ItemSlot";
 import { PlayerInventory } from "../Inventory/PlayerInventory";
+import { SecureContainer } from "../Inventory/SecureContainer";
 import { PLAYER_LIGHT_SAMPLE_Y_OFFSET } from "../Model/PlayerModel";
 import type { Player } from "../Player";
 import { Gamemodes } from "../State/PlayerStats";
 import { ArmorPanel } from "./ArmorPanel";
+import { BeltUi } from "./BeltUi";
 import { applyBlockIcon } from "./BlockIcon";
 import { Chat } from "./Chat";
 import { Crosshair } from "./Crosshair/Crosshair";
+import { ModPanel } from "./ModPanel";
 import { PlayerPreview } from "./PlayerPreview";
+import { SecurePanel } from "./SecurePanel";
 
 // Engine perf: tiny monomorphic helpers for per-frame HUD bars. V8 inlines
 // these (numbers in, no allocation); DOM write still guarded by pct change.
@@ -163,6 +167,8 @@ export class PlayerHud {
 	});
 	#armorPanel = new ArmorPanel();
 	#equipment: Equipment;
+	#secureContainer: SecureContainer;
+	#securePanel: SecurePanel;
 
 	static debugPanelDiv: HTMLDivElement;
 	static debugPanelVisible = true;
@@ -248,10 +254,17 @@ export class PlayerHud {
 		this.#equipment = new Equipment();
 		PlayerHud.#inventory.registerEquipmentSlots(this.#equipment.slots);
 
+		// Secure container: death-proof slots, also registered so dropping an
+		// item clears its secure slot instead of leaving a ghost.
+		this.#secureContainer = new SecureContainer();
+		PlayerHud.#inventory.registerEquipmentSlots(this.#secureContainer.slots);
+		this.#securePanel = new SecurePanel(this.#secureContainer);
+
 		// Apply persisted crosshair visuals (style/size/color/visibility).
 		this.crossHair = new Crosshair(loadGameSettings());
 		this.#overlayDiv = this.initializeHUD();
 		this.#armorPanel.adoptSlots(this.#equipment.slots);
+		this.#securePanel.adoptSlots(this.#secureContainer.slots);
 		this.createHotbarUI();
 		this.createStatsUI();
 		this.initializeBossBar();
@@ -290,6 +303,11 @@ export class PlayerHud {
 		return this.#equipment;
 	}
 
+	/** Death-proof slots. Exposed for persistence. */
+	public get secureContainer(): SecureContainer {
+		return this.#secureContainer;
+	}
+
 	private initializeHUD(): HTMLDivElement {
 		const existingOverlay = document.getElementById("hud-overlay");
 		if (existingOverlay) {
@@ -319,6 +337,7 @@ export class PlayerHud {
 		previewColumn.classList.add("preview-column");
 		previewColumn.appendChild(this.#playerPreview.container);
 		previewColumn.appendChild(this.#armorPanel.container);
+		previewColumn.appendChild(this.#securePanel.container);
 		contentWrapper.appendChild(previewColumn);
 		contentWrapper.appendChild(inventoryUI);
 		contentWrapper.appendChild(this.#craftingContainer);
@@ -656,6 +675,8 @@ export class PlayerHud {
 			// cancel any in-progress block breaking from a held mouse button.
 			this.#activateInventoryControls();
 			this.#craftMenu.updateCraftingAvailability();
+			// Secure slots unlock by level; refresh on every open.
+			this.#secureContainer.setLevel(this.#player.stats.xpLevel);
 			PlayerHud.#heldItemNameDiv.classList.remove("visible");
 			this.#overlayDiv.style.display = "flex";
 			this.#playerPreview.show();
@@ -1826,6 +1847,34 @@ export class PlayerHud {
 				divider: 100,
 				onValue: (value) => Map1.setRainCeiling(value),
 			},
+			// Playtest hook for the attribute-modifier layer: these push
+			// multipliers exactly like a mod would ("debug:" sources).
+			{
+				label: "Move Speed x",
+				min: 25,
+				max: 300,
+				value: "100",
+				divider: 100,
+				onValue: (value) =>
+					Map1.mainPlayer?.stats.attributes.set(
+						"debug:moveSpeed",
+						"moveSpeed",
+						value,
+					),
+			},
+			{
+				label: "Jump Height x",
+				min: 25,
+				max: 300,
+				value: "100",
+				divider: 100,
+				onValue: (value) =>
+					Map1.mainPlayer?.stats.attributes.set(
+						"debug:jumpHeight",
+						"jumpHeight",
+						value,
+					),
+			},
 		];
 
 		for (let i = 0; i < sliders.length; i++) {
@@ -2201,6 +2250,28 @@ export class PlayerHud {
 
 	public get isStationOpen(): boolean {
 		return this.#stationUi !== null && this.#stationUi.isOpen;
+	}
+
+	// ─── Belt panel ─────────────────────────────────────────────────────────
+
+	#beltUi: BeltUi | null = null;
+
+	public showBeltUI(x: number, y: number, z: number, blockId: number): void {
+		if (this.#beltUi === null) {
+			this.#beltUi = new BeltUi(this.#player);
+		}
+		this.#beltUi.show(x, y, z, blockId);
+	}
+
+	// ─── Mod loadout ────────────────────────────────────────────────────────
+
+	#modPanel: ModPanel | null = null;
+
+	public toggleModPanel(): void {
+		if (this.#modPanel === null) {
+			this.#modPanel = new ModPanel(this.#player);
+		}
+		this.#modPanel.toggle();
 	}
 
 	public showStationUI(x: number, y: number, z: number): void {

@@ -288,6 +288,128 @@ export const Recipes: Recipe[] = [
 	// are single-input transforms that fit an anvil's input slot, so they run at
 	// the station itself and the panel shows the result. Only the alloy recipes,
 	// which need two inputs at once, stay in the crafting list.
+
+	// ─── Factory components (Phase B) ───
+	// The escalating chain: ingot -> plate -> gear/wire -> circuit -> frame ->
+	// engine. Every machine tier costs components only the previous tier makes.
+	{
+		resultId: 1133,
+		resultCount: 2,
+		ingredients: [{ itemId: 1021, count: 1 }], // Iron Ingot -> 2 Iron Plate
+	},
+	{
+		resultId: 1134,
+		resultCount: 1,
+		ingredients: [{ itemId: 1133, count: 2 }], // 2 Plate -> Gear
+	},
+	{
+		resultId: 1135,
+		resultCount: 4,
+		ingredients: [{ itemId: 1026, count: 1 }], // Copper Ingot -> 4 Wire
+	},
+	{
+		resultId: 1136,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1135, count: 2 }, // 2 Wire
+			{ itemId: 1133, count: 1 }, // 1 Plate
+		],
+	},
+	{
+		resultId: 1137,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1133, count: 8 }, // 8 Plate
+			{ itemId: 1134, count: 4 }, // 4 Gear
+		],
+	},
+	{
+		resultId: 1138,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1137, count: 1 }, // Frame
+			{ itemId: 1134, count: 4 }, // Gear
+			{ itemId: 1136, count: 2 }, // Circuit
+		],
+	},
+
+	// ─── Factory machines (Phase B) ───
+	// Block ids follow BlockType: 166 BurnerDrill ... 174 Cable.
+	{
+		resultId: 166,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1133, count: 12 },
+			{ itemId: 1134, count: 6 },
+			{ itemId: 1137, count: 1 },
+		],
+	},
+	{
+		resultId: 167,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1133, count: 20 },
+			{ itemId: 1134, count: 10 },
+			{ itemId: 1136, count: 4 },
+		],
+	},
+	{
+		resultId: 168,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1133, count: 20 },
+			{ itemId: 1134, count: 10 },
+			{ itemId: 1136, count: 8 },
+			{ itemId: 1138, count: 2 },
+		],
+	},
+	{
+		resultId: 175,
+		resultCount: 2,
+		ingredients: [
+			{ itemId: 35, count: 4 }, // Wood Planks
+			{ itemId: 1134, count: 1 },
+		],
+	},
+	{
+		resultId: 179,
+		resultCount: 2,
+		ingredients: [
+			{ itemId: 1133, count: 2 },
+			{ itemId: 1134, count: 1 },
+		],
+	},
+	{
+		resultId: 171,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1133, count: 4 },
+			{ itemId: 1134, count: 2 },
+		],
+	},
+	{
+		resultId: 172,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1133, count: 16 },
+			{ itemId: 1134, count: 8 },
+			{ itemId: 1136, count: 2 },
+		],
+	},
+	{
+		resultId: 173,
+		resultCount: 1,
+		ingredients: [
+			{ itemId: 1133, count: 12 },
+			{ itemId: 1134, count: 4 },
+			{ itemId: 1136, count: 2 },
+		],
+	},
+	{
+		resultId: 174,
+		resultCount: 4,
+		ingredients: [{ itemId: 1135, count: 2 }], // 2 Wire -> 4 Cable
+	},
 ];
 
 export interface MasonRecipe {

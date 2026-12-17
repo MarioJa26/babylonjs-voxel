@@ -2023,3 +2023,333 @@ body.hud-hidden .b102chat-input {
 .station-overlay .is-hidden {
 	display: none;
 }
+
+/* ─── Mod loadout panel ─────────────────────────────────────────────────── */
+.mod-panel {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 30;
+	pointer-events: none;
+	background-color: var(--hud-bg-scrim);
+}
+
+.mod-window {
+	pointer-events: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 12px;
+	width: min(720px, 92vw);
+	max-height: 82vh;
+	padding: 16px;
+	overflow: hidden;
+
+	background-color: var(--hud-bg-modal);
+	border: var(--panel-frame-w) solid var(--hud-frame);
+	border-radius: var(--hud-radius-md);
+	box-shadow: var(--hud-shadow-panel);
+	color: var(--hud-text);
+	font-family: var(--ui-font-family);
+}
+
+.mod-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+}
+
+.mod-close {
+	width: 28px;
+	height: 28px;
+	border: var(--hud-border-width) solid var(--hud-border);
+	border-radius: var(--hud-radius-sm);
+	background: transparent;
+	color: var(--hud-text);
+	cursor: pointer;
+	font-size: 16px;
+	line-height: 1;
+}
+
+.mod-close:hover {
+	border-color: var(--hud-border-accent);
+	color: var(--hud-accent);
+}
+
+.mod-capacity {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+}
+
+.mod-capacity-label {
+	font-size: 12px;
+	color: var(--hud-text-muted);
+}
+
+.mod-capacity-track {
+	height: 8px;
+	border-radius: var(--hud-radius-sm);
+	background-color: var(--hud-bg-inset);
+	border: var(--hud-border-width) solid var(--hud-border-soft);
+	overflow: hidden;
+}
+
+.mod-capacity-fill {
+	height: 100%;
+	width: 0;
+	background-color: var(--hud-accent);
+	transition: width 120ms ease-out;
+}
+
+.mod-body {
+	display: flex;
+	gap: 16px;
+	min-height: 0;
+	overflow: hidden;
+}
+
+.mod-slots {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	flex: 1 1 auto;
+}
+
+.mod-slots-label {
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	color: var(--hud-text-muted);
+	margin-top: 6px;
+}
+
+.mod-slot-row {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(64px, 1fr));
+	gap: 6px;
+}
+
+.mod-slot {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	min-height: 44px;
+	padding: 4px;
+	font-size: 12px;
+	text-align: center;
+	overflow: hidden;
+	text-overflow: ellipsis;
+
+	background-color: var(--hud-bg-slot);
+	border: var(--hud-border-width) dashed var(--hud-border-soft);
+	border-radius: var(--hud-radius-sm);
+	color: var(--hud-text-muted);
+}
+
+.mod-slot--qol {
+	border-color: var(--hud-accent-faint);
+}
+
+.mod-slot--filled {
+	border-style: solid;
+	border-color: var(--hud-border-strong);
+	color: var(--hud-text);
+	cursor: pointer;
+}
+
+.mod-slot--filled:hover {
+	border-color: var(--hud-border-accent);
+	box-shadow: var(--hud-focus-ring);
+}
+
+.mod-list {
+	display: flex;
+	flex-direction: column;
+	gap: 6px;
+	flex: 1 1 auto;
+	min-width: 220px;
+	overflow-y: auto;
+	padding-right: 4px;
+}
+
+.mod-entry {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 8px;
+	padding: 8px 10px;
+	cursor: pointer;
+
+	background-color: var(--hud-bg-panel);
+	border: var(--hud-border-width) solid var(--hud-border-soft);
+	border-radius: var(--hud-radius-sm);
+}
+
+.mod-entry:hover {
+	border-color: var(--hud-border-accent);
+	box-shadow: var(--hud-focus-ring);
+}
+
+.mod-entry-name {
+	font-size: 13px;
+}
+
+.mod-entry-meta {
+	font-size: 11px;
+	color: var(--hud-text-muted);
+}
+
+.mod-entry-fuse {
+	padding: 2px 8px;
+	font-size: 11px;
+	border: var(--hud-border-width) solid var(--hud-border);
+	border-radius: var(--hud-radius-sm);
+	background: transparent;
+	color: var(--hud-accent);
+	cursor: pointer;
+}
+
+.mod-entry-fuse:hover {
+	border-color: var(--hud-border-accent);
+	box-shadow: var(--hud-focus-ring);
+}
+
+.mod-rarity-copper .mod-entry-name {
+	color: #d08770;
+}
+
+.mod-rarity-iron .mod-entry-name {
+	color: #d8dee9;
+}
+
+.mod-rarity-gold .mod-entry-name {
+	color: #ebcb8b;
+}
+
+.mod-empty {
+	font-size: 12px;
+	color: var(--hud-text-muted);
+	padding: 8px;
+}
+
+/* ─── Secure container ──────────────────────────────────────────────────── */
+.secure-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 4px;
+	padding: 6px;
+
+	background-color: var(--hud-bg-panel);
+	border: var(--panel-frame-w) solid var(--hud-frame);
+	border-radius: var(--hud-radius-md);
+	box-shadow: var(--hud-shadow-panel);
+}
+
+.secure-label {
+	font-size: 11px;
+	text-transform: uppercase;
+	letter-spacing: 0.08em;
+	color: var(--hud-text-muted);
+}
+
+.secure-slots {
+	display: flex;
+	justify-content: center;
+	gap: var(--slot-gap);
+}
+
+.secure-slot.is-locked {
+	opacity: 0.35;
+	filter: grayscale(1);
+	pointer-events: none;
+}
+
+/* ─── Belt panel ────────────────────────────────────────────────────────── */
+.belt-panel {
+	position: fixed;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	z-index: 30;
+	pointer-events: none;
+}
+
+.belt-window {
+	pointer-events: auto;
+	display: flex;
+	flex-direction: column;
+	gap: 10px;
+	min-width: 280px;
+	padding: 14px;
+
+	background-color: var(--hud-bg-modal);
+	border: var(--panel-frame-w) solid var(--hud-frame);
+	border-radius: var(--hud-radius-md);
+	box-shadow: var(--hud-shadow-panel);
+	color: var(--hud-text);
+	font-family: var(--ui-font-family);
+}
+
+.belt-header {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+}
+
+.belt-close {
+	width: 24px;
+	height: 24px;
+	border: var(--hud-border-width) solid var(--hud-border);
+	border-radius: var(--hud-radius-sm);
+	background: transparent;
+	color: var(--hud-text);
+	cursor: pointer;
+	line-height: 1;
+}
+
+.belt-content {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+}
+
+.belt-row {
+	font-size: 13px;
+}
+
+.belt-carried {
+	color: var(--hud-accent);
+}
+
+.belt-actions {
+	display: flex;
+	gap: 6px;
+}
+
+.belt-button {
+	flex: 1 1 auto;
+	padding: 6px 8px;
+	font-size: 12px;
+	border: var(--hud-border-width) solid var(--hud-border);
+	border-radius: var(--hud-radius-sm);
+	background: transparent;
+	color: var(--hud-text);
+	cursor: pointer;
+}
+
+.belt-button:hover:not(:disabled) {
+	border-color: var(--hud-border-accent);
+	box-shadow: var(--hud-focus-ring);
+}
+
+.belt-button:disabled {
+	opacity: 0.4;
+	cursor: default;
+}

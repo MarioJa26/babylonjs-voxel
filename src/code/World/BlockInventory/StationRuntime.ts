@@ -152,7 +152,6 @@ function rescan(px: number, py: number, pz: number): void {
 		px === lastScanX &&
 		py === lastScanY &&
 		pz === lastScanZ &&
-		tracked.size > 0 &&
 		now - lastScanTime < RESCAN_INTERVAL_MS
 	) {
 		return;

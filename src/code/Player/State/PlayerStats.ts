@@ -1,3 +1,5 @@
+import { PlayerAttributes } from "../Progression/PlayerAttributes";
+
 export const enum Gamemodes {
 	Survival = 0,
 	Creative = 1,
@@ -24,11 +26,21 @@ export type SavedPlayerStats = {
 /** Character level cap for v1 (see progression-gameplay plan). */
 export const MAX_CHARACTER_LEVEL = 30;
 
+/**
+ * Ceiling on combined damage reduction (armour alone caps at 0.6). Mods can
+ * push past the armour cap, but not to invulnerability.
+ */
+export const MAX_TOTAL_DAMAGE_REDUCTION = 0.8;
+
 export class PlayerStats {
 	public gamemode: Gamemodes = Gamemodes.Creative;
 
 	public maxHealth = 100;
 	public health = 100;
+	/** Max health before mod bonuses; `maxHealth` is always base + bonus. */
+	public readonly baseMaxHealth = 100;
+	/** Mod bonus to max health (set via setModMaxHealthBonus). */
+	public modMaxHealthBonus = 0;
 
 	public maxHunger = 100;
 	public hunger = 100;
@@ -43,6 +55,12 @@ export class PlayerStats {
 	public xp = 0;
 	/** Experience level derived from total xp (see addXp). */
 	public xpLevel = 0;
+
+	/**
+	 * Multiplicative modifiers on player attributes (mods push here).
+	 * Consumers read it via apply(key, base).
+	 */
+	public attributes = new PlayerAttributes();
 
 	// Rates per second
 	public healthRegenRate = 1;
@@ -100,6 +118,16 @@ export class PlayerStats {
 	}
 
 	/**
+	 * Recompute max health from the base + mod bonus. Clamps current health
+	 * so removing a health mod can never leave health above the max.
+	 */
+	public setModMaxHealthBonus(bonus: number): void {
+		this.modMaxHealthBonus = Number.isFinite(bonus) ? Math.max(0, bonus) : 0;
+		this.maxHealth = this.baseMaxHealth + this.modMaxHealthBonus;
+		if (this.health > this.maxHealth) this.health = this.maxHealth;
+	}
+
+	/**
 	 * Fraction of incoming damage armour absorbs, 0..1. Pushed in by the
 	 * equipment system whenever worn gear changes.
 	 *
@@ -110,9 +138,15 @@ export class PlayerStats {
 	 */
 	public damageReduction = 0;
 
+	/** Damage-reduction percentage points from mods (armour uses the field above). */
+	public modDamageReduction = 0;
+
 	public takeDamage(amount: number): void {
 		// Drowning and starvation pass fractional amounts, so no rounding here.
-		const reduction = this.damageReduction;
+		const reduction = Math.min(
+			MAX_TOTAL_DAMAGE_REDUCTION,
+			this.damageReduction + this.modDamageReduction,
+		);
 		const applied = reduction > 0 ? amount * (1 - reduction) : amount;
 		this.health = Math.max(0, this.health - applied);
 	}

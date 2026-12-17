@@ -51,7 +51,7 @@ import {
 	getSquidInstancePool,
 	SQUID_HIT_HALF,
 } from "@/code/Entities/Mobs/Squid";
-import { spawnXpOrbs } from "@/code/Entities/Mobs/XpOrb";
+import { spawnXpOrbs, trySpawnModOrb } from "@/code/Entities/Mobs/XpOrb";
 import {
 	getZombieAttackPool,
 	getZombieInstancePool,
@@ -711,6 +711,14 @@ export class RemoteMobManager {
 				spawnXpOrbs(mob.currentX, mob.currentY, mob.currentZ, 3, 6);
 			} else {
 				spawnXpOrbs(mob.currentX, mob.currentY, mob.currentZ, 1, 1);
+			}
+			// Mod orbs stay local-only like XP orbs, but only from the mobs
+			// the design names as mod drop locations.
+			if (
+				mob.typeId === MobTypeId.Zombie ||
+				mob.typeId === MobTypeId.Skeleton
+			) {
+				trySpawnModOrb(mob.currentX, mob.currentY, mob.currentZ);
 			}
 		}
 

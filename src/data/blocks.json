@@ -1,4 +1,4 @@
-﻿[
+[
 	{
 		"id": "Cobble",
 		"name": "Cobble",
@@ -1108,5 +1108,135 @@
 		"path": "/texture/fire/fire_1k",
 		"shape": "cross_diagonal",
 		"hardness": 0
+	},
+	{
+		"id": "BurnerDrill",
+		"name": "burner_drill",
+		"shape": "machine",
+		"path": "/texture/machines/burner_drill_1k",
+		"hardness": 3.0,
+		"preferredTool": "pickaxe",
+		"requiredLevel": 2
+	},
+	{
+		"id": "IronDrill",
+		"name": "iron_drill",
+		"shape": "machine",
+		"path": "/texture/machines/iron_drill_1k",
+		"hardness": 3.5,
+		"preferredTool": "pickaxe",
+		"requiredLevel": 4
+	},
+	{
+		"id": "DeepDrill",
+		"name": "deep_drill",
+		"shape": "machine",
+		"path": "/texture/machines/deep_drill_1k",
+		"hardness": 4.0,
+		"preferredTool": "pickaxe",
+		"requiredLevel": 6
+	},
+	{
+		"id": "WoodenBelt",
+		"name": "wooden_belt",
+		"shape": "machine",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 0.8,
+		"preferredTool": "axe"
+	},
+	{
+		"id": "IronBelt",
+		"name": "iron_belt",
+		"shape": "machine",
+		"path": "/texture/machines/iron_belt_1k",
+		"hardness": 1.5,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "Loader",
+		"name": "loader",
+		"shape": "machine",
+		"path": "/texture/machines/loader_1k",
+		"hardness": 1.5,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "Assembler",
+		"name": "assembler",
+		"path": "/texture/machines/assembler_1k",
+		"hardness": 3.0,
+		"preferredTool": "pickaxe",
+		"requiredLevel": 2
+	},
+	{
+		"id": "BurnerGenerator",
+		"name": "burner_generator",
+		"path": "/texture/machines/burner_generator_1k",
+		"hardness": 3.0,
+		"preferredTool": "pickaxe",
+		"requiredLevel": 2
+	},
+	{
+		"id": "Cable",
+		"name": "cable",
+		"path": "/texture/machines/cable_1k",
+		"hardness": 0.5,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "WoodenBeltNorth",
+		"name": "wooden_belt_north",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "WoodenBeltEast",
+		"name": "wooden_belt_east",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "WoodenBeltSouth",
+		"name": "wooden_belt_south",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "WoodenBeltWest",
+		"name": "wooden_belt_west",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "IronBeltNorth",
+		"name": "iron_belt_north",
+		"path": "/texture/machines/iron_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "IronBeltEast",
+		"name": "iron_belt_east",
+		"path": "/texture/machines/iron_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "IronBeltSouth",
+		"name": "iron_belt_south",
+		"path": "/texture/machines/iron_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "IronBeltWest",
+		"name": "iron_belt_west",
+		"path": "/texture/machines/iron_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
 	}
 ]

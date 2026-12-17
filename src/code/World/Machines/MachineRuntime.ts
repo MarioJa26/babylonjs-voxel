@@ -1,0 +1,698 @@
+import type { Vec3 } from "@/code/Engine";
+import { Recipes } from "@/code/Player/Crafting/CraftingManager";
+import {
+	getDroppedBlockId,
+	getOnBlockBroken,
+} from "@/code/Player/Hud/BlockHighlight/BreakingBlockHandler";
+import { getItemMaxStack } from "@/code/Player/Inventory/ItemRegistry";
+import {
+	getBlockInventory,
+	saveBlockInventory,
+} from "@/code/World/BlockInventory/BlockInventoryManager";
+import {
+	getStationState,
+	saveStationState,
+	stationKindForBlock,
+} from "@/code/World/BlockInventory/StationManager";
+import { fuelValueFor } from "@/code/World/BlockInventory/StationTypes";
+import {
+	deleteBlock,
+	getBlockByWorldCoords,
+	getBlockStateByWorldCoords,
+} from "@/code/World/Chunk/ChunkLoadingSystem";
+import { BlockType } from "@/code/World/Texture/BlockType";
+import { getBlockRequiredLevel } from "@/code/World/Texture/TextureDefinitions";
+import { syncBeltItemVisuals } from "./BeltItemVisuals";
+import {
+	BELT_HOP_TICKS,
+	beltFacingForBlock,
+	DRILL_SPECS,
+	forgetMachine,
+	getMachineRecord,
+	isMachineBlock,
+	machineKindForBlock,
+	saveMachineRecord,
+} from "./MachineManager";
+import {
+	facingDelta,
+	GENERATOR_POWER,
+	type ItemStack,
+	MACHINE_POWER_DEMAND,
+	MACHINE_TICKS_PER_SECOND,
+	type MachineKind,
+	type MachineRecord,
+	powerFactor,
+} from "./MachineTypes";
+
+/**
+ * Drives every loaded factory machine: drills mine, belts carry, loaders move,
+ * assemblers craft and generators feed the cable network.
+ *
+ * Singleplayer-first, like `StationRuntime`: there is no server-side machine
+ * simulation yet, so the client owns the state. Only machines near the player
+ * tick; a factory on the other side of the world costs nothing.
+ */
+
+const SCAN_RADIUS = 16;
+const SAVE_INTERVAL_SEC = 2;
+
+export interface TrackedMachine {
+	x: number;
+	y: number;
+	z: number;
+	blockId: number;
+	kind: MachineKind;
+	record: MachineRecord;
+}
+
+const tracked = new Map<string, TrackedMachine>();
+let saveAccumulator = 0;
+/** Rolling Y-layer cursor for the incremental scan (see rescan). */
+let scanLayerY = -SCAN_RADIUS;
+
+function key(x: number, y: number, z: number): string {
+	return `${x},${y},${z}`;
+}
+
+/** Forget every tracked machine. Test/teardown helper. */
+export function clearMachineTracking(): void {
+	tracked.clear();
+	saveAccumulator = 0;
+	scanLayerY = -SCAN_RADIUS;
+}
+
+export function getTrackedMachines(): readonly TrackedMachine[] {
+	return [...tracked.values()];
+}
+
+export function tickMachineRuntime(dtSec: number, position: Vec3): void {
+	if (dtSec <= 0) return;
+
+	const px = Math.floor(position.x);
+	const py = Math.floor(position.y);
+	const pz = Math.floor(position.z);
+
+	rescan(px, py, pz);
+	prune(px, py, pz);
+
+	const ticks = dtSec * MACHINE_TICKS_PER_SECOND;
+	const powerByPos = computePowerNetworks();
+
+	for (const machine of tracked.values()) {
+		if (machine.kind === "cable") continue;
+		tickMachine(
+			machine,
+			ticks,
+			powerByPos.get(key(machine.x, machine.y, machine.z)) ?? 0,
+		);
+	}
+
+	// Cheap 2D markers above belts that are carrying something.
+	syncBeltItemVisuals(
+		(function* () {
+			for (const machine of tracked.values()) {
+				if (machine.kind !== "belt") continue;
+				yield {
+					x: machine.x,
+					y: machine.y,
+					z: machine.z,
+					carried: machine.record.carried,
+				};
+			}
+		})(),
+	);
+
+	saveAccumulator += dtSec;
+	if (saveAccumulator >= SAVE_INTERVAL_SEC) {
+		saveAccumulator = 0;
+		for (const machine of tracked.values()) {
+			saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+		}
+	}
+}
+
+export function flushMachineRuntime(): void {
+	for (const machine of tracked.values()) {
+		saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+	}
+}
+
+if (typeof window !== "undefined") {
+	window.addEventListener("pagehide", flushMachineRuntime);
+}
+
+/** Called when a machine block is broken, so no stale record lingers. */
+export function notifyMachineBlockBroken(
+	x: number,
+	y: number,
+	z: number,
+): void {
+	tracked.delete(key(x, y, z));
+	forgetMachine(x, y, z);
+}
+
+// ─── Scanning ───
+
+/**
+ * Find machine blocks near the player, one Y layer per frame.
+ *
+ * A full 33^3 scan is ~36k block lookups - far too much for one frame (it
+ * showed up as ~19 ms in the blockTicks profile). Sweeping one layer per
+ * frame costs ~1k lookups and still covers the whole volume every ~33
+ * frames, faster than the player can walk out of it.
+ */
+function rescan(px: number, py: number, pz: number): void {
+	const y = py + scanLayerY;
+	scanLayerY = scanLayerY >= SCAN_RADIUS ? -SCAN_RADIUS : scanLayerY + 1;
+
+	for (let dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
+		for (let dx = -SCAN_RADIUS; dx <= SCAN_RADIUS; dx++) {
+			const x = px + dx;
+			const z = pz + dz;
+
+			const blockId = getBlockByWorldCoords(x, y, z);
+			if (blockId === 0 || blockId === undefined) continue;
+			if (!isMachineBlock(blockId)) continue;
+
+			const kind = machineKindForBlock(blockId);
+			if (kind === undefined) continue;
+
+			const k = key(x, y, z);
+			if (tracked.has(k)) continue;
+
+			// Facing comes from the block: directional belts encode it in the
+			// id (arrow baked per direction), everything else in block state
+			// (the machine shape rotates with it).
+			const record = getMachineRecord(x, y, z, kind);
+			record.facing = (beltFacingForBlock(blockId) ??
+				getBlockStateByWorldCoords(x, y, z) & 3) as typeof record.facing;
+
+			tracked.set(k, {
+				x,
+				y,
+				z,
+				blockId,
+				kind,
+				record,
+			});
+		}
+	}
+}
+
+function prune(px: number, py: number, pz: number): void {
+	if (tracked.size === 0) return;
+	const r = SCAN_RADIUS + 2;
+	for (const [k, machine] of tracked) {
+		// A broken machine must stop ticking even when still in range.
+		if (
+			getBlockByWorldCoords(machine.x, machine.y, machine.z) !== machine.blockId
+		) {
+			saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+			forgetMachine(machine.x, machine.y, machine.z);
+			tracked.delete(k);
+			continue;
+		}
+		const dx = machine.x - px;
+		const dy = machine.y - py;
+		const dz = machine.z - pz;
+		if (Math.abs(dx) <= r && Math.abs(dy) <= r && Math.abs(dz) <= r) continue;
+		saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+		tracked.delete(k);
+	}
+}
+
+/** Reload a tracked machine after an external write to the store. */
+export function refreshTrackedMachine(
+	x: number,
+	y: number,
+	z: number,
+	blockId?: number,
+): void {
+	const entry = tracked.get(key(x, y, z));
+	if (entry === undefined) return;
+	// A belt rotation replaces the block id; without this the entry keeps
+	// ticking the old direction until a rescan re-adds it.
+	if (blockId !== undefined) entry.blockId = blockId;
+	entry.record = getMachineRecord(x, y, z, entry.kind);
+}
+
+// ─── Power ───
+
+/**
+ * Factor per machine position from the cable network it touches.
+ *
+ * Cables form connected components; a component's supply is the output of
+ * burning generators adjacent to it, its demand the draw of adjacent machines.
+ * Machines not touching a cable get 0 and fall back to their own fuel.
+ */
+function computePowerNetworks(): Map<string, number> {
+	const result = new Map<string, number>();
+
+	const cablePositions = new Map<string, TrackedMachine>();
+	for (const machine of tracked.values()) {
+		if (machine.kind === "cable") {
+			cablePositions.set(key(machine.x, machine.y, machine.z), machine);
+		}
+	}
+	if (cablePositions.size === 0) return result;
+
+	const visited = new Set<string>();
+	const neighbors: ReadonlyArray<readonly [number, number, number]> = [
+		[0, 0, 1],
+		[1, 0, 0],
+		[0, 0, -1],
+		[-1, 0, 0],
+		[0, 1, 0],
+		[0, -1, 0],
+	];
+
+	for (const [startKey, start] of cablePositions) {
+		if (visited.has(startKey)) continue;
+
+		// Flood the cable component.
+		const component: TrackedMachine[] = [];
+		const queue = [start];
+		visited.add(startKey);
+		while (queue.length > 0) {
+			const cable = queue.pop() as TrackedMachine;
+			component.push(cable);
+			for (const [ox, oy, oz] of neighbors) {
+				const nk = key(cable.x + ox, cable.y + oy, cable.z + oz);
+				const next = cablePositions.get(nk);
+				if (next === undefined || visited.has(nk)) continue;
+				visited.add(nk);
+				queue.push(next);
+			}
+		}
+
+		// Machines and generators touching this component.
+		const members = new Map<string, TrackedMachine>();
+		for (const cable of component) {
+			for (const [ox, oy, oz] of neighbors) {
+				const nk = key(cable.x + ox, cable.y + oy, cable.z + oz);
+				const machine = tracked.get(nk);
+				if (machine !== undefined) members.set(nk, machine);
+			}
+		}
+
+		let supply = 0;
+		let demand = 0;
+		for (const machine of members.values()) {
+			if (machine.kind === "generator") {
+				if (machine.record.burnRemaining > 0) supply += GENERATOR_POWER;
+			} else {
+				demand += MACHINE_POWER_DEMAND[machine.kind];
+			}
+		}
+
+		const factor = powerFactor(supply, demand);
+		for (const [k, machine] of members) {
+			if (machine.kind === "generator" || machine.kind === "cable") continue;
+			result.set(k, factor);
+		}
+	}
+
+	return result;
+}
+
+// ─── Per-machine tick ───
+
+function tickMachine(
+	machine: TrackedMachine,
+	ticks: number,
+	networkFactor: number,
+): void {
+	const record = machine.record;
+	const fueled =
+		record.kind === "drill" ||
+		record.kind === "assembler" ||
+		record.kind === "generator";
+
+	// Ignite fuel only when the network is not powering this machine. The burn
+	// itself is spent after the work below, so an idle machine never eats its
+	// coal (the bug phase 3a's furnace tests caught).
+	if (
+		fueled &&
+		networkFactor <= 0 &&
+		record.burnRemaining <= 0 &&
+		record.fuel !== null
+	) {
+		const value = fuelValueFor(record.fuel.itemId);
+		if (value > 0) {
+			record.burnRemaining += value;
+			record.fuel.stackSize--;
+			if (record.fuel.stackSize <= 0) record.fuel = null;
+		}
+	}
+
+	const speed =
+		record.kind === "belt" || record.kind === "loader"
+			? 1
+			: networkFactor > 0
+				? networkFactor
+				: record.burnRemaining > 0
+					? 1
+					: 0;
+
+	if (speed <= 0) return;
+
+	let worked = false;
+	switch (record.kind) {
+		case "drill":
+			worked = tickDrill(machine, ticks * speed);
+			break;
+		case "belt":
+			tickBelt(machine, ticks);
+			worked = true;
+			break;
+		case "loader":
+			tickLoader(machine);
+			worked = true;
+			break;
+		case "assembler":
+			worked = tickAssembler(machine, ticks * speed);
+			break;
+		case "generator":
+			worked = true;
+			break;
+		default:
+			break;
+	}
+
+	if (fueled && worked && networkFactor <= 0 && record.burnRemaining > 0) {
+		record.burnRemaining -= ticks;
+	}
+}
+
+/** Returns true when the drill advanced work (so fuel is spent). */
+function tickDrill(machine: TrackedMachine, ticks: number): boolean {
+	const record = machine.record;
+	const spec = DRILL_SPECS[machine.blockId as keyof typeof DRILL_SPECS];
+	if (spec === undefined) return false;
+
+	const [dx, dz] = facingDelta(record.facing);
+	const tx = machine.x + dx;
+	const ty = machine.y;
+	const tz = machine.z + dz;
+
+	const targetId = getBlockByWorldCoords(tx, ty, tz);
+	if (!targetId) {
+		record.progress = 0;
+		return false;
+	}
+	const requiredLevel = getBlockRequiredLevel(targetId);
+	if (requiredLevel !== undefined && requiredLevel > spec.level) {
+		record.progress = 0;
+		return false;
+	}
+
+	const dropId = getDroppedBlockId(targetId, 0);
+	if (dropId === 0) {
+		record.progress = 0;
+		return false;
+	}
+	const maxStack = getItemMaxStack(dropId);
+	if (
+		record.output !== null &&
+		(record.output.itemId !== dropId || record.output.stackSize >= maxStack)
+	) {
+		return false; // output full
+	}
+
+	record.progress += ticks;
+	if (record.progress < spec.ticksPerOre) return true;
+
+	record.progress -= spec.ticksPerOre;
+	if (record.output === null) {
+		record.output = { itemId: dropId, stackSize: 1 };
+	} else {
+		record.output.stackSize++;
+	}
+
+	getOnBlockBroken()?.(tx, ty, tz, targetId);
+	deleteBlock(tx, ty, tz);
+
+	// Push finished ore out of the back so a drill can feed a belt directly.
+	const [bx, bz] = facingDelta(
+		((record.facing + 2) & 3) as typeof record.facing,
+	);
+	if (record.output !== null) {
+		if (
+			tryInsertInto(machine.x + bx, machine.y, machine.z + bz, record.output)
+		) {
+			record.output.stackSize--;
+			if (record.output.stackSize <= 0) record.output = null;
+		}
+	}
+	return true;
+}
+
+function tickBelt(machine: TrackedMachine, ticks: number): void {
+	const record = machine.record;
+	if (record.carried === null) {
+		record.carriedProgress = 0;
+		return;
+	}
+
+	const hopTicks =
+		BELT_HOP_TICKS[machine.blockId as keyof typeof BELT_HOP_TICKS] ?? 10;
+	record.carriedProgress += ticks / hopTicks;
+	if (record.carriedProgress < 1) return;
+
+	// The block id is the source of truth for a directional belt: a stale
+	// record facing must never send items a different way than the arrow.
+	const facing = beltFacingForBlock(machine.blockId) ?? record.facing;
+	const [dx, dz] = facingDelta(facing);
+	if (
+		tryInsertInto(machine.x + dx, machine.y, machine.z + dz, record.carried)
+	) {
+		record.carried = null;
+		record.carriedProgress = 0;
+	}
+}
+
+function tickLoader(machine: TrackedMachine): void {
+	const record = machine.record;
+	const [dx, dz] = facingDelta(record.facing);
+
+	// Pull from behind when empty.
+	if (record.carried === null) {
+		const pulled = tryExtractFrom(machine.x - dx, machine.y, machine.z - dz);
+		if (pulled !== null) record.carried = pulled;
+	}
+
+	// Push ahead.
+	if (record.carried !== null) {
+		if (
+			tryInsertInto(machine.x + dx, machine.y, machine.z + dz, record.carried)
+		) {
+			record.carried = null;
+		}
+	}
+}
+
+function tickAssembler(machine: TrackedMachine, ticks: number): boolean {
+	const record = machine.record;
+	if (record.targetId === 0) return false;
+
+	const recipe = Recipes.find((r) => r.resultId === record.targetId);
+	if (recipe === undefined) return false;
+
+	// Output room?
+	const maxStack = getItemMaxStack(recipe.resultId);
+	if (
+		record.output !== null &&
+		(record.output.itemId !== recipe.resultId ||
+			record.output.stackSize + recipe.resultCount > maxStack)
+	) {
+		return false;
+	}
+
+	// Inputs present?
+	for (const ingredient of recipe.ingredients) {
+		let available = 0;
+		for (const stack of record.inputs) {
+			if (stack !== null && stack.itemId === ingredient.itemId) {
+				available += stack.stackSize;
+			}
+		}
+		if (available < ingredient.count) return false;
+	}
+
+	record.progress += ticks;
+	if (record.progress < ASSEMBLER_TICKS_PER_CRAFT) return true;
+	record.progress -= ASSEMBLER_TICKS_PER_CRAFT;
+
+	for (const ingredient of recipe.ingredients) {
+		let left = ingredient.count;
+		for (let i = 0; i < record.inputs.length && left > 0; i++) {
+			const stack = record.inputs[i];
+			if (stack === null || stack.itemId !== ingredient.itemId) continue;
+			const take = Math.min(left, stack.stackSize);
+			stack.stackSize -= take;
+			left -= take;
+			if (stack.stackSize <= 0) record.inputs[i] = null;
+		}
+	}
+
+	if (record.output === null) {
+		record.output = { itemId: recipe.resultId, stackSize: recipe.resultCount };
+	} else {
+		record.output.stackSize += recipe.resultCount;
+	}
+	return true;
+}
+
+const ASSEMBLER_TICKS_PER_CRAFT = 60;
+
+// ─── Transfer helpers ───
+
+/**
+ * Live record for a position: the tracked instance when one exists (it owns
+ * the in-memory truth and is persisted on the runtime cadence), otherwise a
+ * store copy committed immediately.
+ */
+function getLiveRecord(
+	x: number,
+	y: number,
+	z: number,
+	kind: MachineKind,
+): { record: MachineRecord; commit: () => void } {
+	const entry = tracked.get(key(x, y, z));
+	if (entry !== undefined) {
+		return { record: entry.record, commit: () => {} };
+	}
+	const record = getMachineRecord(x, y, z, kind);
+	return { record, commit: () => saveMachineRecord(x, y, z, record) };
+}
+
+/**
+ * Try to insert `stack` into whatever block is at (x, y, z): a belt, a machine
+ * input/fuel, a station input, or a crate. Returns true when at least part of
+ * the stack was accepted (the caller drops what moved).
+ */
+function tryInsertInto(
+	x: number,
+	y: number,
+	z: number,
+	stack: ItemStack,
+): boolean {
+	const blockId = getBlockByWorldCoords(x, y, z);
+	if (blockId === 0 || blockId === undefined) return false;
+
+	// Belt: one stack per block.
+	const kind = machineKindForBlock(blockId);
+	if (kind === "belt") {
+		const { record: target, commit } = getLiveRecord(x, y, z, kind);
+		if (target.carried !== null) return false;
+		target.carried = { ...stack };
+		commit();
+		return true;
+	}
+
+	if (kind === "assembler" || kind === "drill" || kind === "generator") {
+		const { record: target, commit } = getLiveRecord(x, y, z, kind);
+		const maxStack = getItemMaxStack(stack.itemId);
+
+		// Fuel first for fuel-burning blocks.
+		if (
+			(kind === "drill" || kind === "generator") &&
+			fuelValueFor(stack.itemId) > 0 &&
+			(target.fuel === null ||
+				(target.fuel.itemId === stack.itemId &&
+					target.fuel.stackSize < maxStack))
+		) {
+			if (target.fuel === null) {
+				target.fuel = { itemId: stack.itemId, stackSize: 0 };
+			}
+			target.fuel.stackSize++;
+			commit();
+			return true;
+		}
+
+		if (kind === "assembler") {
+			for (let i = 0; i < target.inputs.length; i++) {
+				const slot = target.inputs[i];
+				if (slot === null) {
+					target.inputs[i] = { itemId: stack.itemId, stackSize: 1 };
+					commit();
+					return true;
+				}
+				if (slot.itemId === stack.itemId && slot.stackSize < maxStack) {
+					slot.stackSize++;
+					commit();
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	// Station: feed its input slot.
+	const stationKind = stationKindForBlock(blockId);
+	if (stationKind !== undefined) {
+		const state = getStationState(x, y, z, stationKind);
+		const maxStack = getItemMaxStack(stack.itemId);
+		if (
+			state.input === null ||
+			(state.input.itemId === stack.itemId && state.input.stackSize < maxStack)
+		) {
+			if (state.input === null) {
+				state.input = { itemId: stack.itemId, stackSize: 0 };
+			}
+			state.input.stackSize++;
+			saveStationState(x, y, z, state);
+			return true;
+		}
+		return false;
+	}
+
+	// Crate / container: first free slot.
+	if (blockId === BlockType.WoodCrate) {
+		const inv = getBlockInventory(x, y, z);
+		for (const row of inv.slots) {
+			for (const slot of row) {
+				if (slot === null) continue;
+				if (slot.itemId !== stack.itemId) continue;
+				const maxStack = getItemMaxStack(stack.itemId);
+				if (slot.stackSize < maxStack) {
+					slot.stackSize++;
+					saveBlockInventory(x, y, z, inv);
+					return true;
+				}
+			}
+		}
+		for (const row of inv.slots) {
+			for (let i = 0; i < row.length; i++) {
+				if (row[i] !== null) continue;
+				row[i] = { itemId: stack.itemId, stackSize: 1 };
+				saveBlockInventory(x, y, z, inv);
+				return true;
+			}
+		}
+	}
+
+	return false;
+}
+
+/** Pull one item from a belt or machine output into a loader. */
+function tryExtractFrom(x: number, y: number, z: number): ItemStack | null {
+	const blockId = getBlockByWorldCoords(x, y, z);
+	if (blockId === 0 || blockId === undefined) return null;
+
+	const kind = machineKindForBlock(blockId);
+	if (kind === undefined) return null;
+
+	const { record, commit } = getLiveRecord(x, y, z, kind);
+	const source = kind === "belt" ? record.carried : record.output;
+	if (source === null) return null;
+
+	const taken: ItemStack = { itemId: source.itemId, stackSize: 1 };
+	source.stackSize--;
+	if (source.stackSize <= 0) {
+		if (kind === "belt") record.carried = null;
+		else record.output = null;
+	}
+	commit();
+	return taken;
+}

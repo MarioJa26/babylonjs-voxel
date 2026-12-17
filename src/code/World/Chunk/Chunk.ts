@@ -1189,6 +1189,8 @@ export class Chunk {
 				localX,
 				localY,
 				localZ,
+				"\n",
+				new Error("setBlock on unloaded chunk").stack,
 			);
 			return;
 		}
