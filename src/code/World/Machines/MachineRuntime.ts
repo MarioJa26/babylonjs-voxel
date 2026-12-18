@@ -79,11 +79,33 @@ export function clearMachineTracking(): void {
 	tracked.clear();
 	saveAccumulator = 0;
 	scanLayerY = -SCAN_RADIUS;
+	tickAccumulator = 0;
+	powerCacheTimer = 0;
+	powerCache = new Map();
+	visualSyncTimer = 0;
 }
 
 export function getTrackedMachines(): readonly TrackedMachine[] {
 	return [...tracked.values()];
 }
+
+/**
+ * Fixed simulation step. Machines run at 20 Hz regardless of frame rate:
+ * per-frame precision buys nothing for a belt or drill, and the step makes
+ * the cost independent of refresh rate.
+ */
+const TICK_STEP_SEC = 1 / MACHINE_TICKS_PER_SECOND;
+/** Bound catch-up work so a long frame cannot spiral. */
+const MAX_STEPS_PER_FRAME = 4;
+/** Power graph rebuild cadence (seconds). */
+const POWER_CACHE_SEC = 1;
+/** Belt marker reconcile cadence (seconds). */
+const VISUAL_SYNC_SEC = 0.1;
+
+let tickAccumulator = 0;
+let powerCacheTimer = 0;
+let powerCache = new Map<string, number>();
+let visualSyncTimer = 0;
 
 export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	if (dtSec <= 0) return;
@@ -95,32 +117,34 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	rescan(px, py, pz);
 	prune(px, py, pz);
 
-	const ticks = dtSec * MACHINE_TICKS_PER_SECOND;
-	const powerByPos = computePowerNetworks();
-
-	for (const machine of tracked.values()) {
-		if (machine.kind === "cable") continue;
-		tickMachine(
-			machine,
-			ticks,
-			powerByPos.get(key(machine.x, machine.y, machine.z)) ?? 0,
-		);
+	tickAccumulator = Math.min(
+		tickAccumulator + dtSec,
+		TICK_STEP_SEC * MAX_STEPS_PER_FRAME,
+	);
+	while (tickAccumulator >= TICK_STEP_SEC) {
+		tickAccumulator -= TICK_STEP_SEC;
+		runTickStep();
 	}
 
-	// Cheap 2D markers above belts that are carrying something.
-	syncBeltItemVisuals(
-		(function* () {
-			for (const machine of tracked.values()) {
-				if (machine.kind !== "belt") continue;
-				yield {
-					x: machine.x,
-					y: machine.y,
-					z: machine.z,
-					carried: machine.record.carried,
-				};
-			}
-		})(),
-	);
+	// Cheap 2D markers above belts that are carrying something. Reconciled at
+	// 10 Hz, not per frame - nothing here needs frame precision.
+	visualSyncTimer += dtSec;
+	if (visualSyncTimer >= VISUAL_SYNC_SEC) {
+		visualSyncTimer = 0;
+		syncBeltItemVisuals(
+			(function* () {
+				for (const machine of tracked.values()) {
+					if (machine.kind !== "belt") continue;
+					yield {
+						x: machine.x,
+						y: machine.y,
+						z: machine.z,
+						carried: machine.record.carried,
+					};
+				}
+			})(),
+		);
+	}
 
 	saveAccumulator += dtSec;
 	if (saveAccumulator >= SAVE_INTERVAL_SEC) {
@@ -128,6 +152,29 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 		for (const machine of tracked.values()) {
 			saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
 		}
+	}
+}
+
+/** One 20 Hz simulation step over every tracked machine. */
+function runTickStep(): void {
+	// The power graph is a connected-component flood fill over cables; it only
+	// changes when blocks are placed or broken, so rebuild it once per second.
+	powerCacheTimer -= TICK_STEP_SEC;
+	if (powerCacheTimer <= 0) {
+		powerCacheTimer = POWER_CACHE_SEC;
+		powerCache = computePowerNetworks();
+	}
+
+	for (const machine of tracked.values()) {
+		if (machine.kind === "cable") continue;
+		// An empty belt has nothing to move - no progress, no transfers, no
+		// power bookkeeping. Only belts carrying an item consume resources.
+		if (machine.kind === "belt" && machine.record.carried === null) continue;
+		tickMachine(
+			machine,
+			1,
+			powerCache.get(key(machine.x, machine.y, machine.z)) ?? 0,
+		);
 	}
 }
 

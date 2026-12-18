@@ -10,8 +10,8 @@ import {
 	openUi,
 	UiFocus,
 } from "@/code/Lib/GameRuntimeState";
-import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
 import { Item } from "@/code/Player/Inventory/Item";
+import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
 import { ItemSlot } from "@/code/Player/Inventory/ItemSlot";
 import { setBlock } from "@/code/World/Chunk/ChunkLoadingSystem";
 import {
