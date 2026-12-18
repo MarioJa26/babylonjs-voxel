@@ -1139,7 +1139,6 @@
 	{
 		"id": "WoodenBelt",
 		"name": "wooden_belt",
-		"shape": "machine",
 		"path": "/texture/machines/wooden_belt_1k",
 		"hardness": 0.8,
 		"preferredTool": "axe"
@@ -1147,7 +1146,6 @@
 	{
 		"id": "IronBelt",
 		"name": "iron_belt",
-		"shape": "machine",
 		"path": "/texture/machines/iron_belt_1k",
 		"hardness": 1.5,
 		"preferredTool": "pickaxe"

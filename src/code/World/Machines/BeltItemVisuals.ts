@@ -21,10 +21,11 @@ import {
 	acquireSpriteMaterial,
 	getBillboardQuadGeometry,
 	getIconTexture,
-	PLACEHOLDER_ICON_URL,
 	releaseSpriteMaterial,
 } from "@/code/Player/Inventory/DroppedItem";
 import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
+import { getAtlasTile } from "@/code/World/Texture/BlockTextures";
+import { atlasSize, atlasTileSize } from "@/code/World/Texture/TextureAtlasFactory";
 
 type BeltItemSource = {
 	x: number;
@@ -47,8 +48,38 @@ function key(x: number, y: number, z: number): string {
 	return `${x},${y},${z}`;
 }
 
-function iconFor(itemId: number): string {
-	return getRegisteredItemById(itemId)?.icon ?? PLACEHOLDER_ICON_URL;
+const DIFFUSE_ATLAS_URL = "/texture/diffuse_atlas.png";
+
+type SpriteSpec = {
+	url: string;
+	uScale: number;
+	uOffset: [number, number];
+};
+
+/**
+ * How to draw an item's marker.
+ *
+ * Plain items use their icon PNG at full UV. Block-backed items have no icon:
+ * they sample their tile from the shared diffuse atlas, exactly like dropped
+ * block items (the V row is flipped for the offset).
+ */
+function spriteSpecFor(itemId: number): SpriteSpec {
+	const def = getRegisteredItemById(itemId);
+
+	if (def?.icon) {
+		return { url: def.icon, uScale: 1, uOffset: [0, 0] };
+	}
+
+	const tile = getAtlasTile(def?.blockId ?? itemId) ?? [0, 0];
+	const clampedX = Math.max(0, Math.min(atlasSize - 1, tile[0]));
+	const clampedY = Math.max(0, Math.min(atlasSize - 1, tile[1]));
+	const atlasRow = atlasSize - 1 - clampedY;
+
+	return {
+		url: DIFFUSE_ATLAS_URL,
+		uScale: atlasTileSize,
+		uOffset: [clampedX * atlasTileSize, atlasRow * atlasTileSize],
+	};
 }
 
 function createVisual(
@@ -56,7 +87,7 @@ function createVisual(
 	y: number,
 	z: number,
 	itemId: number,
-	iconUrl: string,
+	spec: SpriteSpec,
 ): Visual {
 	const geometry = getBillboardQuadGeometry();
 	const mesh = createMeshFromData(
@@ -71,10 +102,10 @@ function createVisual(
 	mesh.position.set(x + 0.5, y + 1.25, z + 0.5);
 	mesh.scaling.set(0.5, 0.5, 0.5);
 
-	const material = acquireSpriteMaterial(iconUrl);
+	const material = acquireSpriteMaterial(spec.url);
 	mesh.material = material;
-	setShaderUniform(material, "uScale", 1);
-	setShaderUniform(material, "uOffset", [0, 0]);
+	setShaderUniform(material, "uScale", spec.uScale);
+	setShaderUniform(material, "uOffset", spec.uOffset);
 	// The shader multiplies the texture by this; leaving it unset renders
 	// the sprite black.
 	setShaderUniform(material, "tintColor", [1, 1, 1]);
@@ -83,13 +114,13 @@ function createVisual(
 	const visual: Visual = {
 		mesh,
 		material,
-		iconUrl,
+		iconUrl: spec.url,
 		itemId,
 		sceneAdded: false,
 	};
 
 	const k = key(x, y, z);
-	void getIconTexture(iconUrl).then((texture) => {
+	void getIconTexture(spec.url).then((texture) => {
 		// The belt may have moved on (or been disposed) while the icon loaded.
 		if (texture === null || visuals.get(k) !== visual) return;
 		setShaderTexture(material, "diffuseTexture", texture);
@@ -140,7 +171,7 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 				belt.y,
 				belt.z,
 				belt.carried.itemId,
-				iconFor(belt.carried.itemId),
+				spriteSpecFor(belt.carried.itemId),
 			),
 		);
 	}
@@ -153,14 +184,18 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 		}
 	}
 
-	// Yaw-only billboarding, like DroppedItem: the quad is one-sided, so it
-	// must face the camera. Cheap - a handful of markers, one atan2 each.
+	// Screen-facing (Doom-style) billboarding: the quad faces the camera's
+	// view plane, not the camera position, so walking right up to it does not
+	// make it swing around. Yaw only, so it stays upright.
 	const camera = Map1.mainScene.camera;
 	if (camera) {
 		const m = camera.worldMatrix;
+		// Third column of the camera world matrix = its backward axis (away
+		// from the viewer). Negate it so the quad's +Z normal points back at
+		// the camera - otherwise it is culled and invisible.
+		const rotation = Math.atan2(-m[8], -m[10]);
 		for (const visual of visuals.values()) {
-			const p = visual.mesh.position;
-			visual.mesh.rotation.y = Math.atan2(m[12] - p.x, m[14] - p.z);
+			visual.mesh.rotation.y = rotation;
 		}
 	}
 }

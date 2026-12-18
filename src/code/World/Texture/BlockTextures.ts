@@ -163,6 +163,36 @@ function buildBlockTextures(
 		ANVIL_BOTTOM_TILE_INDEX >> 4,
 	);
 
+	// Belt direction arrows on the TOP face only, where they are visible from
+	// above. Facing 0-3 uses shared tiles 182-185 (painted by
+	// scripts/inject-machines-atlas.mjs).
+	const BELT_ARROW_TILE_START = 182;
+	for (const firstBelt of [
+		BlockType.WoodenBeltNorth,
+		BlockType.IronBeltNorth,
+	]) {
+		for (let facingIndex = 0; facingIndex < 4; facingIndex++) {
+			const tile = BELT_ARROW_TILE_START + facingIndex;
+			writeFaceDirect(
+				firstBelt + facingIndex,
+				FaceName.Top,
+				tile & 15,
+				tile >> 4,
+			);
+		}
+	}
+
+	// Universal belts read as facing 0 (see beltFacingForBlock): same arrow,
+	// until the first rotate converts them into a directional variant.
+	for (const universalBelt of [BlockType.WoodenBelt, BlockType.IronBelt]) {
+		writeFaceDirect(
+			universalBelt,
+			FaceName.Top,
+			BELT_ARROW_TILE_START & 15,
+			BELT_ARROW_TILE_START >> 4,
+		);
+	}
+
 	return result;
 }
 

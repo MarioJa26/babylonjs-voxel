@@ -71,7 +71,7 @@ export function isIronBelt(blockId: number): boolean {
 	);
 }
 
-/** Facing encoded in a directional belt block, or null for legacy belts. */
+/** Facing encoded in a belt block. Universal belts are always facing 0. */
 export function beltFacingForBlock(blockId: number): Facing | null {
 	if (
 		blockId >= BlockType.WoodenBeltNorth &&
@@ -82,6 +82,11 @@ export function beltFacingForBlock(blockId: number): Facing | null {
 	if (blockId >= BlockType.IronBeltNorth && blockId <= BlockType.IronBeltWest) {
 		return (blockId - BlockType.IronBeltNorth) as Facing;
 	}
+	// The universal belt has no baked direction: its top arrow is the facing-0
+	// one, and the first rotate turns it into a directional variant.
+	if (blockId === BlockType.WoodenBelt || blockId === BlockType.IronBelt) {
+		return 0;
+	}
 	return null;
 }
 
@@ -89,6 +94,17 @@ export function beltFacingForBlock(blockId: number): Facing | null {
 export function beltBlockFor(iron: boolean, facing: Facing): number {
 	const first = iron ? BlockType.IronBeltNorth : BlockType.WoodenBeltNorth;
 	return first + facing;
+}
+
+/**
+ * Machine facing for a player looking along `yaw`.
+ *
+ * Camera forward is (sin yaw, cos yaw); facing 0 = -Z, 1 = +X, 2 = +Z,
+ * 3 = -X. So yaw 0 is facing 2 and each quarter turn steps clockwise.
+ */
+export function facingFromYaw(yaw: number): Facing {
+	const quarter = Math.round(yaw / (Math.PI / 2)) & 3;
+	return ((2 - quarter + 4) & 3) as Facing;
 }
 
 export function machineKindForBlock(blockId: number): MachineKind | undefined {

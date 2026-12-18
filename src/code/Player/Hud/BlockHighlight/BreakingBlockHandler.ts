@@ -18,7 +18,9 @@ import {
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import {
 	forgetMachine,
+	getMachineRecord,
 	isMachineBlock,
+	machineKindForBlock,
 } from "@/code/World/Machines/MachineManager";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import {
@@ -123,6 +125,15 @@ export function getDroppedBlockId(
 ): number {
 	if (toolLookupId !== 0 && !canHarvestBlock(blockId, toolLookupId)) {
 		return 0;
+	}
+
+	// Directional belt variants are one belt in the economy: breaking any of
+	// them returns the universal belt item, not the direction it was set to.
+	if (blockId >= BlockType.WoodenBeltNorth && blockId <= BlockType.WoodenBeltWest) {
+		return BlockType.WoodenBelt;
+	}
+	if (blockId >= BlockType.IronBeltNorth && blockId <= BlockType.IronBeltWest) {
+		return BlockType.IronBelt;
 	}
 
 	if (blockId === BlockType.Grass001 || blockId === 14 || blockId === 51) {
@@ -514,6 +525,50 @@ export class BlockBreakingHandler {
 		}
 	}
 
+	/**
+	 * Drop a broken machine's contents and forget its record: carried belt
+	 * stacks, output, inputs and fuel. Machines hold item ids, not Item
+	 * instances, so each stack is recreated before it is dropped.
+	 */
+	#spillMachine(x: number, y: number, z: number, blockId: number): void {
+		const kind = machineKindForBlock(blockId);
+		if (kind === undefined) {
+			forgetMachine(x, y, z);
+			return;
+		}
+
+		const record = getMachineRecord(x, y, z, kind);
+		const stacks = [
+			record.carried,
+			record.output,
+			record.fuel,
+			...record.inputs,
+		];
+
+		for (const stack of stacks) {
+			if (stack === null || stack.stackSize <= 0) continue;
+			try {
+				const item = Item.createById(stack.itemId);
+				item.stackSize = stack.stackSize;
+				const v = computeDeterministicDropVelocity(stack.itemId, 0.5);
+				dropWorldItem(
+					item,
+					x + 0.5,
+					y + 0.5,
+					z + 0.5,
+					v.x,
+					v.y,
+					v.z,
+					this.#player,
+				);
+			} catch {
+				// Item id no longer registered; drop nothing rather than throw.
+			}
+		}
+
+		forgetMachine(x, y, z);
+	}
+
 	#breakBlock(
 		x: number,
 		y: number,
@@ -612,7 +667,7 @@ export class BlockBreakingHandler {
 		}
 
 		if (isMachineBlock(blockId)) {
-			forgetMachine(x, y, z);
+			this.#spillMachine(x, y, z, blockId);
 		}
 
 		if (blockId === BlockType.WoodCrate) {

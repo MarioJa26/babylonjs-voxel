@@ -364,7 +364,7 @@ export const Recipes: Recipe[] = [
 		],
 	},
 	{
-		resultId: 175,
+		resultId: 169,
 		resultCount: 2,
 		ingredients: [
 			{ itemId: 35, count: 4 }, // Wood Planks
@@ -372,7 +372,7 @@ export const Recipes: Recipe[] = [
 		],
 	},
 	{
-		resultId: 179,
+		resultId: 170,
 		resultCount: 2,
 		ingredients: [
 			{ itemId: 1133, count: 2 },

@@ -11,9 +11,9 @@ import type { SavedPlayerStats } from "./PlayerStats";
 
 export interface PlayerPersistenceOptions {
 	/**
-	 * Save/restore the player position from localStorage. Disable for
-	 * multiplayer, where the server is position-authoritative — the
-	 * inventory is still persisted client-side.
+	 * Save/restore the player position from localStorage. Enabled unless
+	 * explicitly disabled - multiplayer passes false, where the server is
+	 * position-authoritative (the inventory is still persisted client-side).
 	 */
 	readonly persistPosition?: boolean;
 }
@@ -160,7 +160,8 @@ export class PlayerStatePersistence {
 	}
 
 	private savePosition(): void {
-		if (!this.options.persistPosition) return;
+		// Undefined means enabled; only an explicit false disables it.
+		if (this.options.persistPosition === false) return;
 		if (this.isDisposed || typeof window === "undefined") return;
 		if (this.player.playerVehicle.isMovementLocked) return;
 
@@ -234,7 +235,7 @@ export class PlayerStatePersistence {
 	}
 
 	private restorePosition(): void {
-		if (!this.options.persistPosition) return;
+		if (this.options.persistPosition === false) return;
 		try {
 			const raw = window.localStorage.getItem(
 				this.storageKey(PlayerStatePersistence.PLAYER_POSITION_STORAGE_KEY),

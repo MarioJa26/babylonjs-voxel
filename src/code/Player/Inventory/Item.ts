@@ -13,6 +13,11 @@ import {
 	isRegisteredBlockId,
 } from "@/code/World/Shape/BlockShapes";
 import { getSliceAxis } from "@/code/World/Shape/BlockShapeTransforms";
+import {
+	beltBlockFor,
+	facingFromYaw,
+	isIronBelt,
+} from "@/code/World/Machines/MachineManager";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { TextureDefinitions } from "@/code/World/Texture/TextureDefinitions";
 import { Map1 } from "../../Maps/Map1";
@@ -401,13 +406,22 @@ export class Item implements IUsable {
 			}
 		}
 
+		// Universal belts place as the directional variant the player is
+		// looking along, so the top arrow is correct from the first block.
+		let placedBlockId = blockId;
+		let placedState = blockState;
+		if (blockId === BlockType.WoodenBelt || blockId === BlockType.IronBelt) {
+			placedBlockId = beltBlockFor(isIronBelt(blockId), facingFromYaw(yaw));
+			placedState = 0;
+		}
+
 		// Sample light BEFORE setBlock: the placed voxel is solid afterwards
 		// and stores no light, so particles sampled after would come out black.
 		const packedLight = getLightByWorldCoords(x + 0.5, y + 0.5, z + 0.5);
-		setBlock(x, y, z, blockId, blockState);
+		setBlock(x, y, z, placedBlockId, placedState);
 		playPlace(x + 0.5, y + 0.5, z + 0.5, blockId, packedLight);
 		playBlockPlace(blockId);
-		_onBlockPlaced?.(x, y, z, blockId, blockState);
+		_onBlockPlaced?.(x, y, z, placedBlockId, placedState);
 		if (player.stats.gamemode !== Gamemodes.Creative) {
 			player.playerInventory.removeItems(item.itemId, 1);
 		}

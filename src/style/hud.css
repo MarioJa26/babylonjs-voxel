@@ -2333,6 +2333,12 @@ body.hud-hidden .b102chat-input {
 	gap: 6px;
 }
 
+.belt-slot {
+	width: 48px;
+	height: 48px;
+	align-self: center;
+}
+
 .belt-button {
 	flex: 1 1 auto;
 	padding: 6px 8px;

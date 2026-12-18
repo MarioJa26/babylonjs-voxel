@@ -11,6 +11,8 @@ import {
 	UiFocus,
 } from "@/code/Lib/GameRuntimeState";
 import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
+import { Item } from "@/code/Player/Inventory/Item";
+import { ItemSlot } from "@/code/Player/Inventory/ItemSlot";
 import { setBlock } from "@/code/World/Chunk/ChunkLoadingSystem";
 import {
 	beltBlockFor,
@@ -41,6 +43,10 @@ export class BeltUi {
 	#z = 0;
 	#blockId = 0;
 	readonly #content: HTMLDivElement;
+	/** Single chest-like slot showing the belt's carried stack. */
+	readonly #slot: ItemSlot;
+	readonly #slotHost: HTMLDivElement;
+	#syncingSlot = false;
 
 	readonly #keyHandler = (event: KeyboardEvent): void => {
 		if (event.key !== "Escape") return;
@@ -69,6 +75,27 @@ export class BeltUi {
 
 		this.#content = document.createElement("div");
 		this.#content.className = "belt-content";
+
+		// One real item slot, addressed outside the grid, so it renders (and
+		// accepts) items exactly like a chest slot.
+		this.#slotHost = document.createElement("div");
+		this.#slotHost.className = "belt-slot";
+		this.#slot = new ItemSlot(300, 0);
+		this.#slot.isEquipmentSlot = true;
+		this.#slot.divItemSlot = this.#slotHost;
+		player.playerInventory.registerEquipmentSlots([this.#slot]);
+
+		this.#slot.onChanged = () => {
+			if (this.#syncingSlot) return;
+			const item = this.#slot.item;
+			const record = getMachineRecord(this.#x, this.#y, this.#z, "belt");
+			record.carried =
+				item === null
+					? null
+					: { itemId: item.itemId, stackSize: item.stackSize };
+			saveMachineRecord(this.#x, this.#y, this.#z, record);
+			refreshTrackedMachine(this.#x, this.#y, this.#z, this.#blockId);
+		};
 
 		windowEl.append(header, this.#content);
 		this.container.appendChild(windowEl);
@@ -127,6 +154,23 @@ export class BeltUi {
 				? "Empty"
 				: `Carrying: ${itemLabel(record.carried.itemId, record.carried.stackSize)}`;
 
+		// Mirror the record into the slot (guarded: the slot's onChanged
+		// writes back to the record).
+		this.#syncingSlot = true;
+		try {
+			if (record.carried === null) {
+				this.#slot.item = null;
+			} else {
+				const item = Item.createById(record.carried.itemId);
+				item.stackSize = record.carried.stackSize;
+				this.#slot.item = item;
+			}
+		} catch {
+			this.#slot.item = null;
+		} finally {
+			this.#syncingSlot = false;
+		}
+
 		const actions = document.createElement("div");
 		actions.className = "belt-actions";
 
@@ -176,6 +220,6 @@ export class BeltUi {
 		};
 
 		actions.append(rotate, insert, take);
-		this.#content.replaceChildren(facing, carried, actions);
+		this.#content.replaceChildren(facing, carried, this.#slotHost, actions);
 	}
 }
