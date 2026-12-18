@@ -50,6 +50,8 @@ export interface GameSettings {
 	distantRenderDistance: number;
 	/** Far-tile horizon in chunks; 0 disables the far-tile system. */
 	farTileDistance: number;
+	/** Radius (blocks) in which factory machines tick and belt items render. */
+	machineScanRadius: number;
 }
 
 const STORAGE_KEY = "b102.settings.v1";
@@ -74,6 +76,7 @@ const DEFAULTS: GameSettings = {
 	lodOffsets: {},
 	distantRenderDistance: SETTING_PARAMS.DISTANT_RENDER_DISTANCE,
 	farTileDistance: SETTING_PARAMS.FAR_TILE_DISTANCE,
+	machineScanRadius: SETTING_PARAMS.MACHINE_SCAN_RADIUS,
 };
 
 function clamp(v: number, min: number, fallback: number, max: number): number {
@@ -185,6 +188,12 @@ export function loadGameSettings(): GameSettings {
 				defaults.farTileDistance,
 				512,
 			),
+			machineScanRadius: clamp(
+				parsed.machineScanRadius ?? defaults.machineScanRadius,
+				8,
+				defaults.machineScanRadius,
+				48,
+			),
 		};
 	} catch {
 		return defaults;
@@ -212,6 +221,7 @@ export function applyGameSettingsToEngine(
 		settings.distantRenderDistance,
 	);
 	SETTING_PARAMS.FAR_TILE_DISTANCE = Math.round(settings.farTileDistance);
+	SETTING_PARAMS.MACHINE_SCAN_RADIUS = Math.round(settings.machineScanRadius);
 	for (const key of LOD_OFFSET_KEYS) {
 		const value = settings.lodOffsets[key];
 		if (value !== undefined) SETTING_PARAMS[key] = value;

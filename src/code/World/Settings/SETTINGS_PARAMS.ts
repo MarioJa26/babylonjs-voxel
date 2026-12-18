@@ -5,6 +5,10 @@ export const SETTING_PARAMS = {
 	// Max chunks below y=0 that render caves while on the surface.
 	// While isInCave, the cave-mode rule set widens this instead.
 	CAVE_VERTICAL_RENDER_DISTANCE: 2,
+	// Radius (blocks) around the player in which factory machines tick and
+	// their belt item markers render. Default is 2x the original 16; cost
+	// scales with the cube of this, so it is player-adjustable (8..48).
+	MACHINE_SCAN_RADIUS: 32,
 	MIN_CHUNK_Y: -32,
 	MAX_CHUNK_HEIGHT: 64,
 	CHUNK_UNLOAD_DISTANCE_BUFFER: 1, // How many extra chunks to keep before unloading

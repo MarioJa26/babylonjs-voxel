@@ -234,6 +234,7 @@ export class MainMenu {
 	private optSens!: { row: HTMLElement; getValue: () => number };
 	private optBrightness!: { row: HTMLElement; getValue: () => number };
 	private optRenderDist!: { row: HTMLElement; getValue: () => number };
+	private optMachineRadius!: { row: HTMLElement; getValue: () => number };
 	private optVertDist!: { row: HTMLElement; getValue: () => number };
 	private optRenderScale!: { row: HTMLElement; getValue: () => number };
 	private optMsaa!: { row: HTMLElement; getValue: () => boolean };
@@ -609,6 +610,14 @@ export class MainMenu {
 			settings.msaaEnabled,
 			() => "",
 		);
+		this.optMachineRadius = this.makeOptionSlider(
+			"Machine / Belt Range",
+			8,
+			48,
+			4,
+			settings.machineScanRadius,
+			(v) => `${v} blocks`,
+		);
 		this.optDetailedLighting = this.makeOptionToggle(
 			"Reflections & Normal Maps",
 			settings.detailedLightingEnabled,
@@ -657,6 +666,7 @@ export class MainMenu {
 				this.optRenderScale.row,
 				this.optMsaa.row,
 				this.optDetailedLighting.row,
+				this.optMachineRadius.row,
 			);
 
 		tabs.panel("audio").append(this.optVolume.row, this.optMuted.row);
@@ -682,6 +692,7 @@ export class MainMenu {
 			next.verticalRenderDistance = this.optVertDist.getValue();
 			next.renderScale = this.optRenderScale.getValue() / 100;
 			next.msaaEnabled = this.optMsaa.getValue();
+			next.machineScanRadius = this.optMachineRadius.getValue();
 			next.detailedLightingEnabled = this.optDetailedLighting.getValue();
 			next.masterVolume = this.optVolume.getValue() / 100;
 			next.muted = this.optMuted.getValue();

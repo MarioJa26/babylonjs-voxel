@@ -20,6 +20,7 @@ import {
 	getBlockByWorldCoords,
 	getBlockStateByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
+import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { getBlockRequiredLevel } from "@/code/World/Texture/TextureDefinitions";
 import { syncBeltItemVisuals } from "./BeltItemVisuals";
@@ -53,8 +54,19 @@ import {
  * tick; a factory on the other side of the world costs nothing.
  */
 
-const SCAN_RADIUS = 16;
+/** Largest scan radius the setting allows; the sweep cursor wraps within it. */
+const MAX_SCAN_RADIUS = 48;
 const SAVE_INTERVAL_SEC = 2;
+
+/**
+ * Active scan radius from the persisted setting (8..48 blocks). This is the
+ * range in which machines tick AND their belt item markers render.
+ */
+function scanRadius(): number {
+	const value = SETTING_PARAMS.MACHINE_SCAN_RADIUS;
+	if (!Number.isFinite(value)) return 32;
+	return Math.max(8, Math.min(MAX_SCAN_RADIUS, Math.round(value)));
+}
 
 export interface TrackedMachine {
 	x: number;
@@ -68,7 +80,7 @@ export interface TrackedMachine {
 const tracked = new Map<string, TrackedMachine>();
 let saveAccumulator = 0;
 /** Rolling Y-layer cursor for the incremental scan (see rescan). */
-let scanLayerY = -SCAN_RADIUS;
+	let scanLayerY = -MAX_SCAN_RADIUS;
 
 function key(x: number, y: number, z: number): string {
 	return `${x},${y},${z}`;
@@ -78,7 +90,7 @@ function key(x: number, y: number, z: number): string {
 export function clearMachineTracking(): void {
 	tracked.clear();
 	saveAccumulator = 0;
-	scanLayerY = -SCAN_RADIUS;
+	scanLayerY = -MAX_SCAN_RADIUS;
 	tickAccumulator = 0;
 	powerCacheTimer = 0;
 	powerCache = new Map();
@@ -209,11 +221,16 @@ export function notifyMachineBlockBroken(
  * frames, faster than the player can walk out of it.
  */
 function rescan(px: number, py: number, pz: number): void {
-	const y = py + scanLayerY;
-	scanLayerY = scanLayerY >= SCAN_RADIUS ? -SCAN_RADIUS : scanLayerY + 1;
+	const r = scanRadius();
 
-	for (let dz = -SCAN_RADIUS; dz <= SCAN_RADIUS; dz++) {
-		for (let dx = -SCAN_RADIUS; dx <= SCAN_RADIUS; dx++) {
+	// Cursor sweeps one Y layer per frame; re-anchor if the radius changed.
+	if (scanLayerY < -r || scanLayerY > r) scanLayerY = -r;
+
+	const y = py + scanLayerY;
+	scanLayerY = scanLayerY >= r ? -r : scanLayerY + 1;
+
+	for (let dz = -r; dz <= r; dz++) {
+		for (let dx = -r; dx <= r; dx++) {
 			const x = px + dx;
 			const z = pz + dz;
 
@@ -248,7 +265,7 @@ function rescan(px: number, py: number, pz: number): void {
 
 function prune(px: number, py: number, pz: number): void {
 	if (tracked.size === 0) return;
-	const r = SCAN_RADIUS + 2;
+	const r = scanRadius() + 2;
 	for (const [k, machine] of tracked) {
 		// A broken machine must stop ticking even when still in range.
 		if (
