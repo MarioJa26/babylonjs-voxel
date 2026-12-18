@@ -83,6 +83,30 @@ export interface TrackedMachine {
 	blockId: number;
 	kind: MachineKind;
 	record: MachineRecord;
+	/** Signature of the record as last persisted ("" = never). */
+	savedSignature: string;
+}
+
+/**
+ * Cheap fingerprint of the persisted parts of a record.
+ *
+ * Progress fractions and carried progress are excluded on purpose: they
+ * change every tick but are not worth a localStorage write. Anything that
+ * changes what a save would restore is included.
+ */
+function machineSignature(record: MachineRecord): string {
+	const stack = (value: ItemStack | null): string =>
+		value === null ? "-" : `${value.itemId}x${value.stackSize}`;
+	return [
+		record.facing,
+		record.burnRemaining,
+		record.progress,
+		record.targetId,
+		stack(record.carried),
+		stack(record.output),
+		stack(record.fuel),
+		record.inputs.map(stack).join(","),
+	].join("|");
 }
 
 const tracked = new Map<string, TrackedMachine>();
@@ -221,12 +245,19 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	saveAccumulator += dtSec;
 	if (saveAccumulator >= SAVE_INTERVAL_SEC) {
 		saveAccumulator = 0;
-		// One in-memory update per record, then a single localStorage write.
-		for (const machine of tracked.values()) {
-			updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
-		}
-		flushMachineStore();
+		persistChangedMachines();
 	}
+}
+
+/** Persist only machines whose state changed since the last write. */
+function persistChangedMachines(): void {
+	for (const machine of tracked.values()) {
+		const signature = machineSignature(machine.record);
+		if (signature === machine.savedSignature) continue;
+		machine.savedSignature = signature;
+		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
+	}
+	flushMachineStore();
 }
 
 /** One 20 Hz simulation step over every tracked machine. */
@@ -267,10 +298,7 @@ function runTickStep(): void {
 }
 
 export function flushMachineRuntime(): void {
-	for (const machine of tracked.values()) {
-		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
-	}
-	flushMachineStore();
+	persistChangedMachines();
 }
 
 if (typeof window !== "undefined") {
@@ -344,6 +372,7 @@ function rescan(px: number, py: number, pz: number): void {
 				blockId,
 				kind,
 				record,
+				savedSignature: "",
 			});
 		}
 	}
