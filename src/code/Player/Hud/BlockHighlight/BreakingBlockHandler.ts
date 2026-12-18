@@ -129,7 +129,10 @@ export function getDroppedBlockId(
 
 	// Directional belt variants are one belt in the economy: breaking any of
 	// them returns the universal belt item, not the direction it was set to.
-	if (blockId >= BlockType.WoodenBeltNorth && blockId <= BlockType.WoodenBeltWest) {
+	if (
+		blockId >= BlockType.WoodenBeltNorth &&
+		blockId <= BlockType.WoodenBeltWest
+	) {
 		return BlockType.WoodenBelt;
 	}
 	if (blockId >= BlockType.IronBeltNorth && blockId <= BlockType.IronBeltWest) {

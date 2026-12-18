@@ -27,6 +27,7 @@ import {
 	saveMachineRecord,
 } from "@/code/World/Machines/MachineManager";
 import { refreshTrackedMachine } from "@/code/World/Machines/MachineRuntime";
+import { MachineKind } from "@/code/World/Machines/MachineTypes";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { IControls } from "../Interface/IControls";
 import { getIsPaused, isUiOpen, setIsPaused } from "../Lib/GameRuntimeState";
@@ -778,7 +779,7 @@ export class Player {
 			this.#playerInventory.inventory[0][this.#playerHud.selectedHotbarSlot]
 				?.item ?? null;
 
-		if (held !== null && kind === "assembler") {
+		if (held !== null && kind === MachineKind.Assembler) {
 			if (Recipes.some((r) => r.resultId === held.itemId)) {
 				const record = getMachineRecord(x, y, z, kind);
 				record.targetId = held.itemId;
@@ -812,7 +813,7 @@ export class Player {
 
 		if (
 			held !== null &&
-			(kind === "drill" || kind === "generator") &&
+			(kind === MachineKind.Drill || kind === MachineKind.Generator) &&
 			isFuel(held.itemId)
 		) {
 			const record = getMachineRecord(x, y, z, kind);
@@ -833,7 +834,7 @@ export class Player {
 			}
 		}
 
-		if (kind === "belt") {
+		if (kind === MachineKind.Belt) {
 			// Belts get a panel: contents plus rotate / insert / take.
 			this.#playerHud.showBeltUI(x, y, z, blockHit.blockId);
 			return;
@@ -841,7 +842,7 @@ export class Player {
 
 		if (held !== null) return;
 
-		if (kind === "drill" || kind === "loader") {
+		if (kind === MachineKind.Drill || kind === MachineKind.Loader) {
 			const facing = rotateMachine(x, y, z, kind);
 			// Keep block state aligned with the record for the machine shape.
 			setBlock(x, y, z, blockHit.blockId, facing);

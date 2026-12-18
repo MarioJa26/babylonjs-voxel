@@ -25,7 +25,10 @@ import {
 } from "@/code/Player/Inventory/DroppedItem";
 import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
 import { getAtlasTile } from "@/code/World/Texture/BlockTextures";
-import { atlasSize, atlasTileSize } from "@/code/World/Texture/TextureAtlasFactory";
+import {
+	atlasSize,
+	atlasTileSize,
+} from "@/code/World/Texture/TextureAtlasFactory";
 
 type BeltItemSource = {
 	x: number;

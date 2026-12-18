@@ -9,15 +9,15 @@ import {
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
 import {
-	getShapeForBlockId,
-	isRegisteredBlockId,
-} from "@/code/World/Shape/BlockShapes";
-import { getSliceAxis } from "@/code/World/Shape/BlockShapeTransforms";
-import {
 	beltBlockFor,
 	facingFromYaw,
 	isIronBelt,
 } from "@/code/World/Machines/MachineManager";
+import {
+	getShapeForBlockId,
+	isRegisteredBlockId,
+} from "@/code/World/Shape/BlockShapes";
+import { getSliceAxis } from "@/code/World/Shape/BlockShapeTransforms";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { TextureDefinitions } from "@/code/World/Texture/TextureDefinitions";
 import { Map1 } from "../../Maps/Map1";

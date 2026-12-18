@@ -1180,8 +1180,7 @@
 		"path": "/texture/machines/cable_1k",
 		"hardness": 0.5,
 		"preferredTool": "pickaxe"
-	}
-,
+	},
 	{
 		"id": "WoodenBeltNorth",
 		"name": "wooden_belt_north",

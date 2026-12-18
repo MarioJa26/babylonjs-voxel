@@ -2,7 +2,7 @@ import { BlockType } from "@/code/World/Texture/BlockType";
 import {
 	createMachineRecord,
 	type Facing,
-	type MachineKind,
+	MachineKind,
 	type MachineRecord,
 } from "./MachineTypes";
 
@@ -23,23 +23,23 @@ export type DrillSpec = { level: number; ticksPerOre: number };
 export const MACHINE_KIND_BY_BLOCK: Readonly<
 	Partial<Record<BlockType, MachineKind>>
 > = {
-	[BlockType.BurnerDrill]: "drill",
-	[BlockType.IronDrill]: "drill",
-	[BlockType.DeepDrill]: "drill",
-	[BlockType.WoodenBelt]: "belt",
-	[BlockType.IronBelt]: "belt",
-	[BlockType.WoodenBeltNorth]: "belt",
-	[BlockType.WoodenBeltEast]: "belt",
-	[BlockType.WoodenBeltSouth]: "belt",
-	[BlockType.WoodenBeltWest]: "belt",
-	[BlockType.IronBeltNorth]: "belt",
-	[BlockType.IronBeltEast]: "belt",
-	[BlockType.IronBeltSouth]: "belt",
-	[BlockType.IronBeltWest]: "belt",
-	[BlockType.Loader]: "loader",
-	[BlockType.Assembler]: "assembler",
-	[BlockType.BurnerGenerator]: "generator",
-	[BlockType.Cable]: "cable",
+	[BlockType.BurnerDrill]: MachineKind.Drill,
+	[BlockType.IronDrill]: MachineKind.Drill,
+	[BlockType.DeepDrill]: MachineKind.Drill,
+	[BlockType.WoodenBelt]: MachineKind.Belt,
+	[BlockType.IronBelt]: MachineKind.Belt,
+	[BlockType.WoodenBeltNorth]: MachineKind.Belt,
+	[BlockType.WoodenBeltEast]: MachineKind.Belt,
+	[BlockType.WoodenBeltSouth]: MachineKind.Belt,
+	[BlockType.WoodenBeltWest]: MachineKind.Belt,
+	[BlockType.IronBeltNorth]: MachineKind.Belt,
+	[BlockType.IronBeltEast]: MachineKind.Belt,
+	[BlockType.IronBeltSouth]: MachineKind.Belt,
+	[BlockType.IronBeltWest]: MachineKind.Belt,
+	[BlockType.Loader]: MachineKind.Loader,
+	[BlockType.Assembler]: MachineKind.Assembler,
+	[BlockType.BurnerGenerator]: MachineKind.Generator,
+	[BlockType.Cable]: MachineKind.Cable,
 };
 
 /** Mining level and cycle time per drill block. */

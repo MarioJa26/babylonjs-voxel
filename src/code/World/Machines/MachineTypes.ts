@@ -10,13 +10,15 @@
  * is there, the record says what it holds and how far it has got.
  */
 
-export type MachineKind =
-	| "drill"
-	| "belt"
-	| "loader"
-	| "assembler"
-	| "generator"
-	| "cable";
+/** Machine kinds. Values match the persisted record format. */
+export enum MachineKind {
+	Drill,
+	Belt,
+	Loader,
+	Assembler,
+	Generator,
+	Cable,
+}
 
 /** A stack of item ids, matching the station model. */
 export type ItemStack = { itemId: number; stackSize: number };
@@ -48,12 +50,12 @@ export const GENERATOR_POWER = 100;
 
 /** Power a machine draws per second when it wants to run on the network. */
 export const MACHINE_POWER_DEMAND: Readonly<Record<MachineKind, number>> = {
-	drill: 30,
-	belt: 0,
-	loader: 5,
-	assembler: 50,
-	generator: 0,
-	cable: 0,
+	[MachineKind.Drill]: 30,
+	[MachineKind.Belt]: 0,
+	[MachineKind.Loader]: 5,
+	[MachineKind.Assembler]: 50,
+	[MachineKind.Generator]: 0,
+	[MachineKind.Cable]: 0,
 };
 
 /**

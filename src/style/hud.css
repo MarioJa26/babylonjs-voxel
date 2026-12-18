@@ -408,7 +408,13 @@
 	 * swapping in the belt section - can never reflow the inventory layout.
 	 */
 	width: calc(
-		4 * var(--slot-size) + 3 * var(--slot-gap) + 12px + 2 * var(--panel-frame-w)
+		4 *
+		var(--slot-size) +
+		3 *
+		var(--slot-gap) +
+		12px +
+		2 *
+		var(--panel-frame-w)
 	);
 }
 

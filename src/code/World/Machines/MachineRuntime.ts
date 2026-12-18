@@ -40,7 +40,7 @@ import {
 	type ItemStack,
 	MACHINE_POWER_DEMAND,
 	MACHINE_TICKS_PER_SECOND,
-	type MachineKind,
+	MachineKind,
 	type MachineRecord,
 	powerFactor,
 } from "./MachineTypes";
@@ -80,7 +80,7 @@ export interface TrackedMachine {
 const tracked = new Map<string, TrackedMachine>();
 let saveAccumulator = 0;
 /** Rolling Y-layer cursor for the incremental scan (see rescan). */
-	let scanLayerY = -MAX_SCAN_RADIUS;
+let scanLayerY = -MAX_SCAN_RADIUS;
 
 function key(x: number, y: number, z: number): string {
 	return `${x},${y},${z}`;
@@ -146,7 +146,7 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 		syncBeltItemVisuals(
 			(function* () {
 				for (const machine of tracked.values()) {
-					if (machine.kind !== "belt") continue;
+					if (machine.kind !== MachineKind.Belt) continue;
 					yield {
 						x: machine.x,
 						y: machine.y,
@@ -178,10 +178,11 @@ function runTickStep(): void {
 	}
 
 	for (const machine of tracked.values()) {
-		if (machine.kind === "cable") continue;
+		if (machine.kind === MachineKind.Cable) continue;
 		// An empty belt has nothing to move - no progress, no transfers, no
 		// power bookkeeping. Only belts carrying an item consume resources.
-		if (machine.kind === "belt" && machine.record.carried === null) continue;
+		if (machine.kind === MachineKind.Belt && machine.record.carried === null)
+			continue;
 		tickMachine(
 			machine,
 			1,
@@ -327,7 +328,7 @@ function computePowerNetworks(): Map<string, number> {
 
 	const cablePositions = new Map<string, TrackedMachine>();
 	for (const machine of tracked.values()) {
-		if (machine.kind === "cable") {
+		if (machine.kind === MachineKind.Cable) {
 			cablePositions.set(key(machine.x, machine.y, machine.z), machine);
 		}
 	}
@@ -375,7 +376,7 @@ function computePowerNetworks(): Map<string, number> {
 		let supply = 0;
 		let demand = 0;
 		for (const machine of members.values()) {
-			if (machine.kind === "generator") {
+			if (machine.kind === MachineKind.Generator) {
 				if (machine.record.burnRemaining > 0) supply += GENERATOR_POWER;
 			} else {
 				demand += MACHINE_POWER_DEMAND[machine.kind];
@@ -384,7 +385,11 @@ function computePowerNetworks(): Map<string, number> {
 
 		const factor = powerFactor(supply, demand);
 		for (const [k, machine] of members) {
-			if (machine.kind === "generator" || machine.kind === "cable") continue;
+			if (
+				machine.kind === MachineKind.Generator ||
+				machine.kind === MachineKind.Cable
+			)
+				continue;
 			result.set(k, factor);
 		}
 	}
@@ -401,9 +406,9 @@ function tickMachine(
 ): void {
 	const record = machine.record;
 	const fueled =
-		record.kind === "drill" ||
-		record.kind === "assembler" ||
-		record.kind === "generator";
+		record.kind === MachineKind.Drill ||
+		record.kind === MachineKind.Assembler ||
+		record.kind === MachineKind.Generator;
 
 	// Ignite fuel only when the network is not powering this machine. The burn
 	// itself is spent after the work below, so an idle machine never eats its
@@ -423,7 +428,7 @@ function tickMachine(
 	}
 
 	const speed =
-		record.kind === "belt" || record.kind === "loader"
+		record.kind === MachineKind.Belt || record.kind === MachineKind.Loader
 			? 1
 			: networkFactor > 0
 				? networkFactor
@@ -435,21 +440,21 @@ function tickMachine(
 
 	let worked = false;
 	switch (record.kind) {
-		case "drill":
+		case MachineKind.Drill:
 			worked = tickDrill(machine, ticks * speed);
 			break;
-		case "belt":
+		case MachineKind.Belt:
 			tickBelt(machine, ticks);
 			worked = true;
 			break;
-		case "loader":
+		case MachineKind.Loader:
 			tickLoader(machine);
 			worked = true;
 			break;
-		case "assembler":
+		case MachineKind.Assembler:
 			worked = tickAssembler(machine, ticks * speed);
 			break;
-		case "generator":
+		case MachineKind.Generator:
 			worked = true;
 			break;
 		default:
@@ -659,7 +664,7 @@ function tryInsertInto(
 
 	// Belt: one stack per block.
 	const kind = machineKindForBlock(blockId);
-	if (kind === "belt") {
+	if (kind === MachineKind.Belt) {
 		const { record: target, commit } = getLiveRecord(x, y, z, kind);
 		if (target.carried !== null) return false;
 		target.carried = { ...stack };
@@ -667,13 +672,17 @@ function tryInsertInto(
 		return true;
 	}
 
-	if (kind === "assembler" || kind === "drill" || kind === "generator") {
+	if (
+		kind === MachineKind.Assembler ||
+		kind === MachineKind.Drill ||
+		kind === MachineKind.Generator
+	) {
 		const { record: target, commit } = getLiveRecord(x, y, z, kind);
 		const maxStack = getItemMaxStack(stack.itemId);
 
 		// Fuel first for fuel-burning blocks.
 		if (
-			(kind === "drill" || kind === "generator") &&
+			(kind === MachineKind.Drill || kind === MachineKind.Generator) &&
 			fuelValueFor(stack.itemId) > 0 &&
 			(target.fuel === null ||
 				(target.fuel.itemId === stack.itemId &&
@@ -687,7 +696,7 @@ function tryInsertInto(
 			return true;
 		}
 
-		if (kind === "assembler") {
+		if (kind === MachineKind.Assembler) {
 			for (let i = 0; i < target.inputs.length; i++) {
 				const slot = target.inputs[i];
 				if (slot === null) {
@@ -761,13 +770,13 @@ function tryExtractFrom(x: number, y: number, z: number): ItemStack | null {
 	if (kind === undefined) return null;
 
 	const { record, commit } = getLiveRecord(x, y, z, kind);
-	const source = kind === "belt" ? record.carried : record.output;
+	const source = kind === MachineKind.Belt ? record.carried : record.output;
 	if (source === null) return null;
 
 	const taken: ItemStack = { itemId: source.itemId, stackSize: 1 };
 	source.stackSize--;
 	if (source.stackSize <= 0) {
-		if (kind === "belt") record.carried = null;
+		if (kind === MachineKind.Belt) record.carried = null;
 		else record.output = null;
 	}
 	commit();

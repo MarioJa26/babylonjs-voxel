@@ -19,7 +19,7 @@ import {
 	getLiveMachineRecord,
 	refreshTrackedMachine,
 } from "@/code/World/Machines/MachineRuntime";
-import { FACING_DELTAS } from "@/code/World/Machines/MachineTypes";
+import { FACING_DELTAS, MachineKind } from "@/code/World/Machines/MachineTypes";
 import type { Player } from "../Player";
 
 // Game compass: North = +X, East = -Z, South = -X, West = +Z (the HUD's own
@@ -96,7 +96,12 @@ export class BeltUi {
 		this.#slot.onChanged = () => {
 			if (this.#syncingSlot) return;
 			const item = this.#slot.item;
-			const record = getLiveMachineRecord(this.#x, this.#y, this.#z, "belt");
+			const record = getLiveMachineRecord(
+				this.#x,
+				this.#y,
+				this.#z,
+				MachineKind.Belt,
+			);
 			record.carried =
 				item === null
 					? null
@@ -141,7 +146,12 @@ export class BeltUi {
 
 	/** Shift-click: belt -> inventory, or held item -> empty belt. */
 	#shiftMove(): void {
-		const record = getLiveMachineRecord(this.#x, this.#y, this.#z, "belt");
+		const record = getLiveMachineRecord(
+			this.#x,
+			this.#y,
+			this.#z,
+			MachineKind.Belt,
+		);
 
 		if (record.carried !== null) {
 			this.player.playerInventory.createAndAddItem(
@@ -169,7 +179,12 @@ export class BeltUi {
 	#startRefresh(): void {
 		if (this.#refreshTimer !== null) return;
 		this.#refreshTimer = setInterval(() => {
-			const record = getLiveMachineRecord(this.#x, this.#y, this.#z, "belt");
+			const record = getLiveMachineRecord(
+				this.#x,
+				this.#y,
+				this.#z,
+				MachineKind.Belt,
+			);
 			if (this.#signatureOf(record) === this.#lastSignature) return;
 			this.#render();
 		}, 250);
@@ -189,7 +204,12 @@ export class BeltUi {
 	}
 
 	#render(): void {
-		const record = getLiveMachineRecord(this.#x, this.#y, this.#z, "belt");
+		const record = getLiveMachineRecord(
+			this.#x,
+			this.#y,
+			this.#z,
+			MachineKind.Belt,
+		);
 		this.#lastSignature = this.#signatureOf(record);
 
 		const facing = document.createElement("div");
