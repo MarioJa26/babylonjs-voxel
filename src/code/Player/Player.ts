@@ -22,12 +22,14 @@ import {
 import { tntBlastRadius } from "@/code/World/Explosion/ExplosionSim";
 import {
 	getMachineRecord,
+	isMachineBlock,
 	machineKindForBlock,
 	rotateMachine,
 	saveMachineRecord,
 } from "@/code/World/Machines/MachineManager";
 import {
 	getLiveMachineRecord,
+	invalidateMachineChunkAt,
 	refreshTrackedMachine,
 } from "@/code/World/Machines/MachineRuntime";
 import { MachineKind } from "@/code/World/Machines/MachineTypes";
@@ -242,6 +244,12 @@ export class Player {
 		);
 
 		this.#inputController.bind();
+
+		// A machine placed into an already-scanned chunk must be discovered at
+		// once, not when that chunk is next rescanned.
+		setOnBlockPlaced((x, y, z, blockId) => {
+			if (isMachineBlock(blockId)) invalidateMachineChunkAt(x, y, z);
+		});
 	}
 
 	/** Push the non-attribute mod effects into PlayerStats. */
@@ -995,7 +1003,10 @@ export class Player {
 	 * Wires multiplayer block-edit callbacks.
 	 */
 	public setDefaultBlockEditCallbacks(net: BlockEditCallbacks): void {
-		setOnBlockPlaced(net.onBlockPlaced);
+		setOnBlockPlaced((x, y, z, blockId, blockState) => {
+			if (isMachineBlock(blockId)) invalidateMachineChunkAt(x, y, z);
+			net.onBlockPlaced(x, y, z, blockId, blockState);
+		});
 		this.#walkingControls.setOnBlockBroken(net.onBlockBroken);
 		setOnExplosion(net.onExplosion);
 		setOnTntIgnite(net.onTntIgnite);

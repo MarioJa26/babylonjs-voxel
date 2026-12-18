@@ -20,6 +20,7 @@ import {
 	getBlockByWorldCoords,
 	getBlockStateByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
+import { Chunk } from "@/code/World/Chunk/Chunk";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { getBlockRequiredLevel } from "@/code/World/Texture/TextureDefinitions";
@@ -111,11 +112,24 @@ function machineSignature(record: MachineRecord): string {
 
 const tracked = new Map<string, TrackedMachine>();
 let saveAccumulator = 0;
-/** Rolling Y-layer cursor for the incremental scan (see rescan). */
-let scanLayerY = -MAX_SCAN_RADIUS;
-/** Frames between scan layers (see rescan). */
-const SCAN_FRAMES_PER_LAYER = 3;
-let scanFrameCounter = 0;
+
+// ─── Chunk-sliced discovery ───
+// Every loaded chunk in range is scanned ONCE (one Y layer per frame) and
+// remembered. It is rescanned only when something invalidates it: a machine
+// is placed in it, or the player leaves and returns. This replaces the
+// endless sweep that re-read the whole volume forever.
+const scannedChunks = new Set<string>();
+const pendingChunks: string[] = [];
+const pendingChunkSet = new Set<string>();
+let scanJob: {
+	key: string;
+	baseX: number;
+	baseY: number;
+	baseZ: number;
+	layer: number;
+} | null = null;
+let lastEnqueueChunk = "";
+
 /** Block-presence re-validation cadence for tracked machines (seconds). */
 const VALIDATE_INTERVAL_SEC = 1;
 let validationTimer = 0;
@@ -174,7 +188,11 @@ export function clearMachineTracking(): void {
 	beltTopologyDirty = true;
 	validationTimer = 0;
 	saveAccumulator = 0;
-	scanLayerY = -MAX_SCAN_RADIUS;
+	scannedChunks.clear();
+	pendingChunks.length = 0;
+	pendingChunkSet.clear();
+	scanJob = null;
+	lastEnqueueChunk = "";
 	tickAccumulator = 0;
 	powerCacheTimer = 0;
 	powerCache = new Map();
@@ -210,7 +228,8 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	const py = Math.floor(position.y);
 	const pz = Math.floor(position.z);
 
-	rescan(px, py, pz);
+	maybeEnqueueChunks(px, py, pz);
+	scanChunkStep();
 	prune(px, py, pz, dtSec);
 
 	tickAccumulator = Math.min(
@@ -316,36 +335,76 @@ export function notifyMachineBlockBroken(
 	forgetMachine(x, y, z);
 }
 
-// ─── Scanning ───
+// ─── Chunk-sliced discovery ───
+
+function chunkKeyOf(x: number, y: number, z: number): string {
+	const size = Chunk.SIZE;
+	return `${Math.floor(x / size)},${Math.floor(y / size)},${Math.floor(z / size)}`;
+}
 
 /**
- * Find machine blocks near the player, one Y layer per frame.
+ * Queue every loaded chunk in range that has not been scanned yet.
  *
- * A full 33^3 scan is ~36k block lookups - far too much for one frame (it
- * showed up as ~19 ms in the blockTicks profile). Sweeping one layer per
- * frame costs ~1k lookups and still covers the whole volume every ~33
- * frames, faster than the player can walk out of it.
+ * Runs only when the player's chunk changes (plus explicit invalidation):
+ * scanning is per chunk now, so standing still needs no re-enqueue.
  */
-function rescan(px: number, py: number, pz: number): void {
-	// A layer costs (2r+1)^2 block lookups - 4.2k at the default radius 32.
-	// Scanning every third frame still covers the volume in under two
-	// seconds, far faster than the player can build or walk out of it.
-	scanFrameCounter++;
-	if (scanFrameCounter < SCAN_FRAMES_PER_LAYER) return;
-	scanFrameCounter = 0;
+function maybeEnqueueChunks(px: number, py: number, pz: number): void {
+	const size = Chunk.SIZE;
+	const playerChunk = `${Math.floor(px / size)},${Math.floor(py / size)},${Math.floor(pz / size)}`;
+	if (playerChunk === lastEnqueueChunk) return;
+	lastEnqueueChunk = playerChunk;
 
 	const r = scanRadius();
+	const cx0 = Math.floor((px - r) / size);
+	const cx1 = Math.floor((px + r) / size);
+	const cy0 = Math.floor((py - r) / size);
+	const cy1 = Math.floor((py + r) / size);
+	const cz0 = Math.floor((pz - r) / size);
+	const cz1 = Math.floor((pz + r) / size);
 
-	// Cursor sweeps one Y layer per frame; re-anchor if the radius changed.
-	if (scanLayerY < -r || scanLayerY > r) scanLayerY = -r;
+	for (let cy = cy0; cy <= cy1; cy++) {
+		for (let cz = cz0; cz <= cz1; cz++) {
+			for (let cx = cx0; cx <= cx1; cx++) {
+				const k = `${cx},${cy},${cz}`;
+				if (scannedChunks.has(k) || pendingChunkSet.has(k)) continue;
+				// Loaded check: unloaded chunks read undefined and are skipped;
+				// they are offered again when the player's chunk changes.
+				if (
+					getBlockByWorldCoords(cx * size, cy * size, cz * size) === undefined
+				) {
+					continue;
+				}
+				pendingChunkSet.add(k);
+				pendingChunks.push(k);
+			}
+		}
+	}
+}
 
-	const y = py + scanLayerY;
-	scanLayerY = scanLayerY >= r ? -r : scanLayerY + 1;
+/** Scan one Y layer of the current chunk job (one chunk at a time). */
+function scanChunkStep(): void {
+	if (scanJob === null) {
+		const next = pendingChunks.shift();
+		if (next === undefined) return;
+		pendingChunkSet.delete(next);
+		const [cx, cy, cz] = next.split(",").map(Number);
+		scanJob = {
+			key: next,
+			baseX: cx * Chunk.SIZE,
+			baseY: cy * Chunk.SIZE,
+			baseZ: cz * Chunk.SIZE,
+			layer: 0,
+		};
+	}
 
-	for (let dz = -r; dz <= r; dz++) {
-		for (let dx = -r; dx <= r; dx++) {
-			const x = px + dx;
-			const z = pz + dz;
+	const job = scanJob;
+	const size = Chunk.SIZE;
+	const y = job.baseY + job.layer;
+
+	for (let dz = 0; dz < size; dz++) {
+		for (let dx = 0; dx < size; dx++) {
+			const x = job.baseX + dx;
+			const z = job.baseZ + dz;
 
 			const blockId = getBlockByWorldCoords(x, y, z);
 			if (blockId === 0 || blockId === undefined) continue;
@@ -376,6 +435,32 @@ function rescan(px: number, py: number, pz: number): void {
 			});
 		}
 	}
+
+	job.layer++;
+	if (job.layer >= size) {
+		scannedChunks.add(job.key);
+		scanJob = null;
+	}
+}
+
+/** Drop a chunk from the scanned set so the next enqueue rescans it. */
+function invalidateChunkKey(chunkKey: string): void {
+	scannedChunks.delete(chunkKey);
+	lastEnqueueChunk = "";
+}
+
+/** Force a chunk to be rescanned (a machine was just placed in it). */
+export function invalidateMachineChunkAt(
+	x: number,
+	y: number,
+	z: number,
+): void {
+	const k = chunkKeyOf(x, y, z);
+	invalidateChunkKey(k);
+	if (!pendingChunkSet.has(k)) {
+		pendingChunkSet.add(k);
+		pendingChunks.push(k);
+	}
 }
 
 function prune(px: number, py: number, pz: number, dtSec: number): void {
@@ -399,6 +484,7 @@ function prune(px: number, py: number, pz: number, dtSec: number): void {
 			forgetMachine(machine.x, machine.y, machine.z);
 			tracked.delete(k);
 			markBeltTopologyDirty();
+			invalidateChunkKey(chunkKeyOf(machine.x, machine.y, machine.z));
 			continue;
 		}
 		const dx = machine.x - px;
@@ -408,6 +494,9 @@ function prune(px: number, py: number, pz: number, dtSec: number): void {
 		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 		tracked.delete(k);
 		markBeltTopologyDirty();
+		// Re-entering the area must rescan the chunk, or its machines would
+		// never come back.
+		invalidateChunkKey(chunkKeyOf(machine.x, machine.y, machine.z));
 	}
 }
 
