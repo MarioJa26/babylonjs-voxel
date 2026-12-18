@@ -24,6 +24,7 @@ import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { getBlockRequiredLevel } from "@/code/World/Texture/TextureDefinitions";
 import { syncBeltItemVisuals } from "./BeltItemVisuals";
+import { type BeltNode, beltKey, stepBelts } from "./BeltSimulation";
 import {
 	BELT_HOP_TICKS,
 	beltFacingForBlock,
@@ -177,12 +178,34 @@ function runTickStep(): void {
 		powerCache = computePowerNetworks();
 	}
 
+	// Belts move as one queue, downstream-first: a full line advances together
+	// and extending or removing a belt reorders on the next step.
+	const belts = new Map<string, BeltNode>();
+	for (const machine of tracked.values()) {
+		if (machine.kind !== MachineKind.Belt) continue;
+		belts.set(beltKey(machine.x, machine.y, machine.z), {
+			x: machine.x,
+			y: machine.y,
+			z: machine.z,
+			blockId: machine.blockId,
+			facing: beltFacingForBlock(machine.blockId) ?? machine.record.facing,
+			record: machine.record,
+		});
+	}
+	stepBelts(
+		belts,
+		1,
+		(blockId) => BELT_HOP_TICKS[blockId as keyof typeof BELT_HOP_TICKS] ?? 10,
+		(node, stack) => {
+			const [dx, dz] = facingDelta(node.facing);
+			return tryInsertInto(node.x + dx, node.y, node.z + dz, stack);
+		},
+	);
+
 	for (const machine of tracked.values()) {
 		if (machine.kind === MachineKind.Cable) continue;
-		// An empty belt has nothing to move - no progress, no transfers, no
-		// power bookkeeping. Only belts carrying an item consume resources.
-		if (machine.kind === MachineKind.Belt && machine.record.carried === null)
-			continue;
+		// Belts are advanced together above.
+		if (machine.kind === MachineKind.Belt) continue;
 		tickMachine(
 			machine,
 			1,
@@ -443,10 +466,6 @@ function tickMachine(
 		case MachineKind.Drill:
 			worked = tickDrill(machine, ticks * speed);
 			break;
-		case MachineKind.Belt:
-			tickBelt(machine, ticks);
-			worked = true;
-			break;
 		case MachineKind.Loader:
 			tickLoader(machine);
 			worked = true;
@@ -527,30 +546,6 @@ function tickDrill(machine: TrackedMachine, ticks: number): boolean {
 		}
 	}
 	return true;
-}
-
-function tickBelt(machine: TrackedMachine, ticks: number): void {
-	const record = machine.record;
-	if (record.carried === null) {
-		record.carriedProgress = 0;
-		return;
-	}
-
-	const hopTicks =
-		BELT_HOP_TICKS[machine.blockId as keyof typeof BELT_HOP_TICKS] ?? 10;
-	record.carriedProgress += ticks / hopTicks;
-	if (record.carriedProgress < 1) return;
-
-	// The block id is the source of truth for a directional belt: a stale
-	// record facing must never send items a different way than the arrow.
-	const facing = beltFacingForBlock(machine.blockId) ?? record.facing;
-	const [dx, dz] = facingDelta(facing);
-	if (
-		tryInsertInto(machine.x + dx, machine.y, machine.z + dz, record.carried)
-	) {
-		record.carried = null;
-		record.carriedProgress = 0;
-	}
 }
 
 function tickLoader(machine: TrackedMachine): void {

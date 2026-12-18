@@ -214,7 +214,7 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		const item = this.selectedItem;
 
 		if (!item) {
-			this.#player.use();
+			this.#player.use("mouse");
 			return;
 		}
 
@@ -229,7 +229,7 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 			// Non-bow item: use immediately (previous behavior)
 			item.use(this.#player);
 		} else {
-			this.#player.use();
+			this.#player.use("mouse");
 		}
 	}
 
@@ -533,7 +533,7 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 			this.#controlledEntity.isSneaking = true;
 		} else if (WalkingControls.KEY_USE.includes(key)) {
 			this.#player.setUseHeld(true);
-			this.#player.use();
+			this.#player.use("key");
 		} else if (WalkingControls.KEY_FLASH.includes(key)) {
 			this.#player.flashlight.toggle();
 		}

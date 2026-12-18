@@ -4,15 +4,18 @@ import type { IUsable } from "@/code/Interface/IUsable";
 import { playPlace } from "@/code/Maps/PlayParticles";
 import type { BoatChunk } from "@/code/World/Boat/BoatChunk";
 import {
+	getBlockByWorldCoords,
 	getLightByWorldCoords,
 	setBlock,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
 import {
 	beltBlockFor,
+	beltFacingForBlock,
 	facingFromYaw,
 	isIronBelt,
 } from "@/code/World/Machines/MachineManager";
+import { FACING_DELTAS, type Facing } from "@/code/World/Machines/MachineTypes";
 import {
 	getShapeForBlockId,
 	isRegisteredBlockId,
@@ -89,6 +92,27 @@ export function setOnBlockPlaced(
 	) => void,
 ): void {
 	_onBlockPlaced = callback;
+}
+
+/**
+ * Facing for a belt about to be placed.
+ *
+ * Extending a line must not break it: if a belt behind the new block already
+ * points into it, continue that line. Otherwise face where the player looks.
+ */
+function beltFacingForPlacement(
+	x: number,
+	y: number,
+	z: number,
+	yaw: number,
+): Facing {
+	for (let facing = 0; facing < 4; facing++) {
+		const [dx, dz] = FACING_DELTAS[facing];
+		const behindId = getBlockByWorldCoords(x - dx, y, z - dz);
+		if (behindId === undefined || behindId === 0) continue;
+		if (beltFacingForBlock(behindId) === facing) return facing as Facing;
+	}
+	return facingFromYaw(yaw);
 }
 
 export class Item implements IUsable {
@@ -406,12 +430,16 @@ export class Item implements IUsable {
 			}
 		}
 
-		// Universal belts place as the directional variant the player is
-		// looking along, so the top arrow is correct from the first block.
+		// Universal belts place as the directional variant: continue the line
+		// if a belt behind already points into this block, else face the look
+		// direction. The top arrow is then correct from the first block.
 		let placedBlockId = blockId;
 		let placedState = blockState;
 		if (blockId === BlockType.WoodenBelt || blockId === BlockType.IronBelt) {
-			placedBlockId = beltBlockFor(isIronBelt(blockId), facingFromYaw(yaw));
+			placedBlockId = beltBlockFor(
+				isIronBelt(blockId),
+				beltFacingForPlacement(x, y, z, yaw),
+			);
 			placedState = 0;
 		}
 

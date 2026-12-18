@@ -26,7 +26,10 @@ import {
 	rotateMachine,
 	saveMachineRecord,
 } from "@/code/World/Machines/MachineManager";
-import { refreshTrackedMachine } from "@/code/World/Machines/MachineRuntime";
+import {
+	getLiveMachineRecord,
+	refreshTrackedMachine,
+} from "@/code/World/Machines/MachineRuntime";
 import { MachineKind } from "@/code/World/Machines/MachineTypes";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { IControls } from "../Interface/IControls";
@@ -633,7 +636,14 @@ export class Player {
 	/**
 	 * KEY_USE ("e"): interacts with the usable target under the crosshair.
 	 */
-	public use(): void {
+	/**
+	 * Interact with whatever is under the crosshair.
+	 *
+	 * `source` distinguishes the two triggers: the use key (E) and the mouse
+	 * button. Belts treat them differently - right-click opens the belt
+	 * section, E pops or places the item.
+	 */
+	public use(source: "key" | "mouse" = "key"): void {
 		if (this.#pickInFlight) {
 			return;
 		}
@@ -692,7 +702,7 @@ export class Player {
 
 				default:
 					if (machineKindForBlock(blockHit.blockId) !== undefined) {
-						this.#useMachine(blockHit);
+						this.#useMachine(blockHit, source);
 						return;
 					}
 					if (tntBlastRadius(blockHit.blockId) !== null) {
@@ -765,12 +775,15 @@ export class Player {
 	 * - Drill / generator: holding fuel inserts one unit.
 	 * - Drill / belt / loader with an empty hand rotates the facing.
 	 */
-	#useMachine(blockHit: {
-		x: number;
-		y: number;
-		z: number;
-		blockId: number;
-	}): void {
+	#useMachine(
+		blockHit: {
+			x: number;
+			y: number;
+			z: number;
+			blockId: number;
+		},
+		source: "key" | "mouse",
+	): void {
 		const { x, y, z } = floorBlockPosition(blockHit);
 		const kind = machineKindForBlock(blockHit.blockId);
 		if (kind === undefined) return;
@@ -835,8 +848,13 @@ export class Player {
 		}
 
 		if (kind === MachineKind.Belt) {
-			// Belts get a panel: contents plus rotate / insert / take.
-			this.#playerHud.showBeltUI(x, y, z, blockHit.blockId);
+			// Mouse opens the belt section of the inventory; the use key pops
+			// the item off (or places one held item on an empty belt).
+			if (source === "mouse") {
+				this.#playerHud.showBeltUI(x, y, z, blockHit.blockId);
+				return;
+			}
+			this.#popOrPlaceBeltItem(x, y, z);
 			return;
 		}
 
@@ -848,6 +866,30 @@ export class Player {
 			setBlock(x, y, z, blockHit.blockId, facing);
 			refreshTrackedMachine(x, y, z);
 		}
+	}
+
+	/** Use key on a belt: take the carried stack, or place one held item. */
+	#popOrPlaceBeltItem(x: number, y: number, z: number): void {
+		const record = getLiveMachineRecord(x, y, z, MachineKind.Belt);
+
+		if (record.carried !== null) {
+			this.#playerInventory.createAndAddItem(
+				record.carried.itemId,
+				record.carried.stackSize,
+			);
+			record.carried = null;
+		} else {
+			const held =
+				this.#playerInventory.inventory[0][this.#playerHud.selectedHotbarSlot]
+					?.item ?? null;
+			if (held === null) return;
+			record.carried = { itemId: held.itemId, stackSize: 1 };
+			held.stackSize--;
+			if (held.stackSize <= 0) this.#playerInventory.deleteItem(held);
+		}
+
+		saveMachineRecord(x, y, z, record);
+		refreshTrackedMachine(x, y, z);
 	}
 
 	#igniteBlock(blockHit: WorldBlockPosition): void {
