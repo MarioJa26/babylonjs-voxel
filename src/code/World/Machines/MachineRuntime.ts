@@ -1,5 +1,5 @@
 import type { Vec3 } from "@/code/Engine";
-import { Recipes } from "@/code/Player/Crafting/CraftingManager";
+import { type Recipe, Recipes } from "@/code/Player/Crafting/CraftingManager";
 import {
 	getDroppedBlockId,
 	getOnBlockBroken,
@@ -89,6 +89,25 @@ const tracked = new Map<string, TrackedMachine>();
 let saveAccumulator = 0;
 /** Rolling Y-layer cursor for the incremental scan (see rescan). */
 let scanLayerY = -MAX_SCAN_RADIUS;
+/** Frames between scan layers (see rescan). */
+const SCAN_FRAMES_PER_LAYER = 3;
+let scanFrameCounter = 0;
+/** Block-presence re-validation cadence for tracked machines (seconds). */
+const VALIDATE_INTERVAL_SEC = 1;
+let validationTimer = 0;
+
+/**
+ * Assembler recipe lookup by result id.
+ *
+ * `Recipes.find` scans the table per assembler per tick; first match wins
+ * here too, so behaviour is identical at O(1) average.
+ */
+const recipeByResult = new Map<number, Recipe>();
+for (const recipe of Recipes) {
+	if (!recipeByResult.has(recipe.resultId)) {
+		recipeByResult.set(recipe.resultId, recipe);
+	}
+}
 
 // ─── Belt topology cache ───
 // Rebuilding the belt map and re-sorting the downstream order every 20 Hz
@@ -129,6 +148,7 @@ export function clearMachineTracking(): void {
 	beltNodes.clear();
 	beltOrder = [];
 	beltTopologyDirty = true;
+	validationTimer = 0;
 	saveAccumulator = 0;
 	scanLayerY = -MAX_SCAN_RADIUS;
 	tickAccumulator = 0;
@@ -167,7 +187,7 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	const pz = Math.floor(position.z);
 
 	rescan(px, py, pz);
-	prune(px, py, pz);
+	prune(px, py, pz, dtSec);
 
 	tickAccumulator = Math.min(
 		tickAccumulator + dtSec,
@@ -279,6 +299,13 @@ export function notifyMachineBlockBroken(
  * frames, faster than the player can walk out of it.
  */
 function rescan(px: number, py: number, pz: number): void {
+	// A layer costs (2r+1)^2 block lookups - 4.2k at the default radius 32.
+	// Scanning every third frame still covers the volume in under two
+	// seconds, far faster than the player can build or walk out of it.
+	scanFrameCounter++;
+	if (scanFrameCounter < SCAN_FRAMES_PER_LAYER) return;
+	scanFrameCounter = 0;
+
 	const r = scanRadius();
 
 	// Cursor sweeps one Y layer per frame; re-anchor if the radius changed.
@@ -322,15 +349,24 @@ function rescan(px: number, py: number, pz: number): void {
 	}
 }
 
-function prune(px: number, py: number, pz: number): void {
+function prune(px: number, py: number, pz: number, dtSec: number): void {
 	if (tracked.size === 0) return;
 	const r = scanRadius() + 2;
+
+	// Block-presence re-validation is a world lookup per machine. Broken
+	// machines are rare, so check once a second instead of every frame;
+	// distance pruning below stays per frame (pure arithmetic).
+	validationTimer -= dtSec;
+	const validate = validationTimer <= 0;
+	if (validate) validationTimer = VALIDATE_INTERVAL_SEC;
+
 	for (const [k, machine] of tracked) {
 		// A broken machine must stop ticking even when still in range.
 		if (
+			validate &&
 			getBlockByWorldCoords(machine.x, machine.y, machine.z) !== machine.blockId
 		) {
-			saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+			updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 			forgetMachine(machine.x, machine.y, machine.z);
 			tracked.delete(k);
 			markBeltTopologyDirty();
@@ -340,8 +376,9 @@ function prune(px: number, py: number, pz: number): void {
 		const dy = machine.y - py;
 		const dz = machine.z - pz;
 		if (Math.abs(dx) <= r && Math.abs(dy) <= r && Math.abs(dz) <= r) continue;
-		saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 		tracked.delete(k);
+		markBeltTopologyDirty();
 	}
 }
 
@@ -619,7 +656,7 @@ function tickAssembler(machine: TrackedMachine, ticks: number): boolean {
 	const record = machine.record;
 	if (record.targetId === 0) return false;
 
-	const recipe = Recipes.find((r) => r.resultId === record.targetId);
+	const recipe = recipeByResult.get(record.targetId);
 	if (recipe === undefined) return false;
 
 	// Output room?
