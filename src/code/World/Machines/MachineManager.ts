@@ -180,6 +180,9 @@ function loadAll(): Map<string, MachineRecord> {
 	return allMachines;
 }
 
+/** True when in-memory records have not been written to localStorage yet. */
+let storageDirty = false;
+
 function saveAll(): void {
 	if (typeof window === "undefined") return;
 	try {
@@ -195,6 +198,7 @@ function saveAll(): void {
 /** Discard cached state. Test-only. */
 export function resetMachineStoreForTests(): void {
 	allMachines = null;
+	storageDirty = false;
 }
 
 /** Read-through, creating an empty record if none exists. */
@@ -210,14 +214,38 @@ export function getMachineRecord(
 	return structuredClone(saved);
 }
 
-export function saveMachineRecord(
+/**
+ * Update one record IN MEMORY only; call flushMachineStore to persist.
+ *
+ * Separated because saving each record individually serializes the whole
+ * store per record - O(N^2) work for N records on every save cadence.
+ */
+export function updateMachineRecord(
 	x: number,
 	y: number,
 	z: number,
 	record: MachineRecord,
 ): void {
 	loadAll().set(posKey(x, y, z), structuredClone(record));
+	storageDirty = true;
+}
+
+/** Write every pending record update to localStorage in one pass. */
+export function flushMachineStore(): void {
+	if (!storageDirty) return;
+	storageDirty = false;
 	saveAll();
+}
+
+/** Update and persist immediately (interaction paths). */
+export function saveMachineRecord(
+	x: number,
+	y: number,
+	z: number,
+	record: MachineRecord,
+): void {
+	updateMachineRecord(x, y, z, record);
+	flushMachineStore();
 }
 
 /** Rotate a machine's facing and persist it. */

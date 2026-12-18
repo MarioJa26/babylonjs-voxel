@@ -84,14 +84,14 @@ export function downstreamFirstOrder(
  * @param ticks      simulation ticks this step (20 Hz)
  * @param hopTicksFor ticks a belt needs per block (tier speed)
  * @param handOff    pushes a stack out of the line (machine, chest, ...);
- *                   returns true when accepted
+ *                   returns how many items were accepted (0 when refused)
  * @param order      precomputed downstream-first order (optional)
  */
 export function stepBelts(
 	belts: ReadonlyMap<string, BeltNode>,
 	ticks: number,
 	hopTicksFor: (blockId: number) => number,
-	handOff: (node: BeltNode, stack: ItemStack) => boolean,
+	handOff: (node: BeltNode, stack: ItemStack) => number,
 	order?: readonly string[],
 ): void {
 	const sequence = order ?? downstreamFirstOrder(belts);
@@ -129,9 +129,14 @@ export function stepBelts(
 			continue;
 		}
 
-		if (handOff(node, carried)) {
+		// Partial acceptance must never delete the rest: the sink reports how
+		// many items it took and the remainder stays on the belt.
+		const accepted = handOff(node, carried);
+		if (accepted >= carried.stackSize) {
 			node.record.carried = null;
 			node.record.carriedProgress = 0;
+		} else if (accepted > 0) {
+			carried.stackSize -= accepted;
 		}
 	}
 }

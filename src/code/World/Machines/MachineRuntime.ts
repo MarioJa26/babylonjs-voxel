@@ -24,16 +24,23 @@ import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { getBlockRequiredLevel } from "@/code/World/Texture/TextureDefinitions";
 import { syncBeltItemVisuals } from "./BeltItemVisuals";
-import { type BeltNode, beltKey, stepBelts } from "./BeltSimulation";
+import {
+	type BeltNode,
+	beltKey,
+	downstreamFirstOrder,
+	stepBelts,
+} from "./BeltSimulation";
 import {
 	BELT_HOP_TICKS,
 	beltFacingForBlock,
 	DRILL_SPECS,
+	flushMachineStore,
 	forgetMachine,
 	getMachineRecord,
 	isMachineBlock,
 	machineKindForBlock,
 	saveMachineRecord,
+	updateMachineRecord,
 } from "./MachineManager";
 import {
 	facingDelta,
@@ -83,6 +90,35 @@ let saveAccumulator = 0;
 /** Rolling Y-layer cursor for the incremental scan (see rescan). */
 let scanLayerY = -MAX_SCAN_RADIUS;
 
+// ─── Belt topology cache ───
+// Rebuilding the belt map and re-sorting the downstream order every 20 Hz
+// tick is pure waste: topology only changes when a belt is added, removed,
+// rotated, or enters/leaves the tracked area.
+const beltNodes = new Map<string, BeltNode>();
+let beltOrder: string[] = [];
+let beltTopologyDirty = true;
+
+function markBeltTopologyDirty(): void {
+	beltTopologyDirty = true;
+}
+
+function rebuildBeltGraph(): void {
+	beltTopologyDirty = false;
+	beltNodes.clear();
+	for (const machine of tracked.values()) {
+		if (machine.kind !== MachineKind.Belt) continue;
+		beltNodes.set(beltKey(machine.x, machine.y, machine.z), {
+			x: machine.x,
+			y: machine.y,
+			z: machine.z,
+			blockId: machine.blockId,
+			facing: beltFacingForBlock(machine.blockId) ?? machine.record.facing,
+			record: machine.record,
+		});
+	}
+	beltOrder = downstreamFirstOrder(beltNodes);
+}
+
 function key(x: number, y: number, z: number): string {
 	return `${x},${y},${z}`;
 }
@@ -90,6 +126,9 @@ function key(x: number, y: number, z: number): string {
 /** Forget every tracked machine. Test/teardown helper. */
 export function clearMachineTracking(): void {
 	tracked.clear();
+	beltNodes.clear();
+	beltOrder = [];
+	beltTopologyDirty = true;
 	saveAccumulator = 0;
 	scanLayerY = -MAX_SCAN_RADIUS;
 	tickAccumulator = 0;
@@ -162,9 +201,11 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	saveAccumulator += dtSec;
 	if (saveAccumulator >= SAVE_INTERVAL_SEC) {
 		saveAccumulator = 0;
+		// One in-memory update per record, then a single localStorage write.
 		for (const machine of tracked.values()) {
-			saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+			updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 		}
+		flushMachineStore();
 	}
 }
 
@@ -179,27 +220,18 @@ function runTickStep(): void {
 	}
 
 	// Belts move as one queue, downstream-first: a full line advances together
-	// and extending or removing a belt reorders on the next step.
-	const belts = new Map<string, BeltNode>();
-	for (const machine of tracked.values()) {
-		if (machine.kind !== MachineKind.Belt) continue;
-		belts.set(beltKey(machine.x, machine.y, machine.z), {
-			x: machine.x,
-			y: machine.y,
-			z: machine.z,
-			blockId: machine.blockId,
-			facing: beltFacingForBlock(machine.blockId) ?? machine.record.facing,
-			record: machine.record,
-		});
-	}
+	// and extending or removing a belt reorders on the next step. The graph and
+	// order are cached and only rebuilt when the topology changed.
+	if (beltTopologyDirty) rebuildBeltGraph();
 	stepBelts(
-		belts,
+		beltNodes,
 		1,
 		(blockId) => BELT_HOP_TICKS[blockId as keyof typeof BELT_HOP_TICKS] ?? 10,
 		(node, stack) => {
 			const [dx, dz] = facingDelta(node.facing);
 			return tryInsertInto(node.x + dx, node.y, node.z + dz, stack);
 		},
+		beltOrder,
 	);
 
 	for (const machine of tracked.values()) {
@@ -216,8 +248,9 @@ function runTickStep(): void {
 
 export function flushMachineRuntime(): void {
 	for (const machine of tracked.values()) {
-		saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
+		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 	}
+	flushMachineStore();
 }
 
 if (typeof window !== "undefined") {
@@ -231,6 +264,7 @@ export function notifyMachineBlockBroken(
 	z: number,
 ): void {
 	tracked.delete(key(x, y, z));
+	markBeltTopologyDirty();
 	forgetMachine(x, y, z);
 }
 
@@ -275,6 +309,7 @@ function rescan(px: number, py: number, pz: number): void {
 			record.facing = (beltFacingForBlock(blockId) ??
 				getBlockStateByWorldCoords(x, y, z) & 3) as typeof record.facing;
 
+			markBeltTopologyDirty();
 			tracked.set(k, {
 				x,
 				y,
@@ -298,6 +333,7 @@ function prune(px: number, py: number, pz: number): void {
 			saveMachineRecord(machine.x, machine.y, machine.z, machine.record);
 			forgetMachine(machine.x, machine.y, machine.z);
 			tracked.delete(k);
+			markBeltTopologyDirty();
 			continue;
 		}
 		const dx = machine.x - px;
@@ -322,6 +358,7 @@ export function refreshTrackedMachine(
 	// ticking the old direction until a rescan re-adds it.
 	if (blockId !== undefined) entry.blockId = blockId;
 	entry.record = getMachineRecord(x, y, z, entry.kind);
+	markBeltTopologyDirty();
 }
 
 /**
@@ -538,10 +575,14 @@ function tickDrill(machine: TrackedMachine, ticks: number): boolean {
 		((record.facing + 2) & 3) as typeof record.facing,
 	);
 	if (record.output !== null) {
-		if (
-			tryInsertInto(machine.x + bx, machine.y, machine.z + bz, record.output)
-		) {
-			record.output.stackSize--;
+		const accepted = tryInsertInto(
+			machine.x + bx,
+			machine.y,
+			machine.z + bz,
+			record.output,
+		);
+		if (accepted > 0) {
+			record.output.stackSize -= accepted;
 			if (record.output.stackSize <= 0) record.output = null;
 		}
 	}
@@ -560,10 +601,16 @@ function tickLoader(machine: TrackedMachine): void {
 
 	// Push ahead.
 	if (record.carried !== null) {
-		if (
-			tryInsertInto(machine.x + dx, machine.y, machine.z + dz, record.carried)
-		) {
+		const accepted = tryInsertInto(
+			machine.x + dx,
+			machine.y,
+			machine.z + dz,
+			record.carried,
+		);
+		if (accepted >= record.carried.stackSize) {
 			record.carried = null;
+		} else if (accepted > 0) {
+			record.carried.stackSize -= accepted;
 		}
 	}
 }
@@ -645,26 +692,29 @@ function getLiveRecord(
 
 /**
  * Try to insert `stack` into whatever block is at (x, y, z): a belt, a machine
- * input/fuel, a station input, or a crate. Returns true when at least part of
- * the stack was accepted (the caller drops what moved).
+ * input/fuel, a station input, or a crate.
+ *
+ * Returns how many items were accepted - a belt takes the whole stack, the
+ * other sinks take one per call. Callers subtract exactly what was accepted,
+ * so a partial transfer can never delete items.
  */
 function tryInsertInto(
 	x: number,
 	y: number,
 	z: number,
 	stack: ItemStack,
-): boolean {
+): number {
 	const blockId = getBlockByWorldCoords(x, y, z);
-	if (blockId === 0 || blockId === undefined) return false;
+	if (blockId === 0 || blockId === undefined) return 0;
 
 	// Belt: one stack per block.
 	const kind = machineKindForBlock(blockId);
 	if (kind === MachineKind.Belt) {
 		const { record: target, commit } = getLiveRecord(x, y, z, kind);
-		if (target.carried !== null) return false;
+		if (target.carried !== null) return 0;
 		target.carried = { ...stack };
 		commit();
-		return true;
+		return stack.stackSize;
 	}
 
 	if (
@@ -688,7 +738,7 @@ function tryInsertInto(
 			}
 			target.fuel.stackSize++;
 			commit();
-			return true;
+			return 1;
 		}
 
 		if (kind === MachineKind.Assembler) {
@@ -697,16 +747,16 @@ function tryInsertInto(
 				if (slot === null) {
 					target.inputs[i] = { itemId: stack.itemId, stackSize: 1 };
 					commit();
-					return true;
+					return 1;
 				}
 				if (slot.itemId === stack.itemId && slot.stackSize < maxStack) {
 					slot.stackSize++;
 					commit();
-					return true;
+					return 1;
 				}
 			}
 		}
-		return false;
+		return 0;
 	}
 
 	// Station: feed its input slot.
@@ -723,9 +773,9 @@ function tryInsertInto(
 			}
 			state.input.stackSize++;
 			saveStationState(x, y, z, state);
-			return true;
+			return 1;
 		}
-		return false;
+		return 0;
 	}
 
 	// Crate / container: first free slot.
@@ -739,7 +789,7 @@ function tryInsertInto(
 				if (slot.stackSize < maxStack) {
 					slot.stackSize++;
 					saveBlockInventory(x, y, z, inv);
-					return true;
+					return 1;
 				}
 			}
 		}
@@ -748,12 +798,12 @@ function tryInsertInto(
 				if (row[i] !== null) continue;
 				row[i] = { itemId: stack.itemId, stackSize: 1 };
 				saveBlockInventory(x, y, z, inv);
-				return true;
+				return 1;
 			}
 		}
 	}
 
-	return false;
+	return 0;
 }
 
 /** Pull one item from a belt or machine output into a loader. */
