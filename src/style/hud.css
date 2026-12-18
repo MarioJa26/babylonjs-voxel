@@ -401,6 +401,15 @@
 	flex-direction: column;
 	gap: 0.5em;
 	height: var(--inventory-panel-h);
+
+	/*
+	 * Fixed to the armour-grid width (4 slots + 3 gaps + panel padding and
+	 * frame). Ring slots wrap inside this width, so toggling rows - or
+	 * swapping in the belt section - can never reflow the inventory layout.
+	 */
+	width: calc(
+		4 * var(--slot-size) + 3 * var(--slot-gap) + 12px + 2 * var(--panel-frame-w)
+	);
 }
 
 .player-preview-panel {
@@ -2268,26 +2277,24 @@ body.hud-hidden .b102chat-input {
 	pointer-events: none;
 }
 
-/* ─── Belt panel ────────────────────────────────────────────────────────── */
+/* ─── Belt section (inside the inventory screen) ───────────────────────── */
 .belt-panel {
-	position: fixed;
-	inset: 0;
 	display: flex;
-	align-items: center;
-	justify-content: center;
-	z-index: 30;
-	pointer-events: none;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
 }
 
 .belt-window {
-	pointer-events: auto;
 	display: flex;
 	flex-direction: column;
 	gap: 10px;
-	min-width: 280px;
+	width: 100%;
+	box-sizing: border-box;
 	padding: 14px;
 
-	background-color: var(--hud-bg-modal);
+	background-color: var(--hud-bg-panel);
 	border: var(--panel-frame-w) solid var(--hud-frame);
 	border-radius: var(--hud-radius-md);
 	box-shadow: var(--hud-shadow-panel);
@@ -2326,6 +2333,7 @@ body.hud-hidden .b102chat-input {
 
 .belt-carried {
 	color: var(--hud-accent);
+	text-align: center;
 }
 
 .belt-actions {
@@ -2334,8 +2342,6 @@ body.hud-hidden .b102chat-input {
 }
 
 .belt-slot {
-	width: 48px;
-	height: 48px;
 	align-self: center;
 }
 

@@ -300,6 +300,19 @@ export function refreshTrackedMachine(
 	entry.record = getMachineRecord(x, y, z, entry.kind);
 }
 
+/**
+ * Live record for a position: the tracked instance (in-memory truth, saved on
+ * the runtime cadence) when tracked, otherwise the stored copy.
+ */
+export function getLiveMachineRecord(
+	x: number,
+	y: number,
+	z: number,
+	kind: MachineKind,
+): MachineRecord {
+	return tracked.get(key(x, y, z))?.record ?? getMachineRecord(x, y, z, kind);
+}
+
 // ─── Power ───
 
 /**

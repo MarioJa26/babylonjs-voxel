@@ -335,6 +335,7 @@ export class PlayerHud {
 
 		const previewColumn = document.createElement("div");
 		previewColumn.classList.add("preview-column");
+		this.#previewColumn = previewColumn;
 		previewColumn.appendChild(this.#playerPreview.container);
 		previewColumn.appendChild(this.#armorPanel.container);
 		previewColumn.appendChild(this.#securePanel.container);
@@ -686,6 +687,11 @@ export class PlayerHud {
 			this.#exitPointerLock();
 		} else {
 			closeUi(UiFocus.inventory);
+			// The belt section only exists inside the inventory screen.
+			if (this.#beltUi?.isOpen === true) {
+				this.#beltUi.hide();
+				this.#setBeltSectionVisible(false);
+			}
 			// Restore walking controls regardless of how the inventory was closed
 			// (Tab, Escape, or the close button) so world interactions work again.
 			this.#activateWalkingControls();
@@ -2255,12 +2261,36 @@ export class PlayerHud {
 	// ─── Belt panel ─────────────────────────────────────────────────────────
 
 	#beltUi: BeltUi | null = null;
+	#previewColumn!: HTMLDivElement;
 
 	public showBeltUI(x: number, y: number, z: number, blockId: number): void {
 		if (this.#beltUi === null) {
 			this.#beltUi = new BeltUi(this.#player);
 		}
+		// The belt section lives inside the inventory screen, swapping out the
+		// necklace row and the secure panel.
+		if (!this.#inventoryOpen) {
+			this.toggleInventory();
+		}
 		this.#beltUi.show(x, y, z, blockId);
+		this.#setBeltSectionVisible(true);
+	}
+
+	#setBeltSectionVisible(visible: boolean): void {
+		// The belt section replaces the whole armour panel (armour,
+		// accessories) and the secure panel.
+		this.#armorPanel.container.style.display = visible ? "none" : "";
+		this.#securePanel.container.style.display = visible ? "none" : "";
+
+		const belt = this.#beltUi;
+		if (belt === null) return;
+		if (visible) {
+			if (belt.container.parentElement !== this.#previewColumn) {
+				this.#previewColumn.appendChild(belt.container);
+			}
+		} else {
+			belt.container.remove();
+		}
 	}
 
 	// ─── Mod loadout ────────────────────────────────────────────────────────
