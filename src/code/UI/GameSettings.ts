@@ -52,6 +52,8 @@ export interface GameSettings {
 	farTileDistance: number;
 	/** Radius (blocks) in which factory machines tick and belt items render. */
 	machineScanRadius: number;
+	/** Radius (blocks) for the 2D item markers above belts; 0 hides them. */
+	beltMarkerRadius: number;
 }
 
 const STORAGE_KEY = "b102.settings.v1";
@@ -77,6 +79,7 @@ const DEFAULTS: GameSettings = {
 	distantRenderDistance: SETTING_PARAMS.DISTANT_RENDER_DISTANCE,
 	farTileDistance: SETTING_PARAMS.FAR_TILE_DISTANCE,
 	machineScanRadius: SETTING_PARAMS.MACHINE_SCAN_RADIUS,
+	beltMarkerRadius: SETTING_PARAMS.BELT_MARKER_RADIUS,
 };
 
 function clamp(v: number, min: number, fallback: number, max: number): number {
@@ -194,6 +197,12 @@ export function loadGameSettings(): GameSettings {
 				defaults.machineScanRadius,
 				48,
 			),
+			beltMarkerRadius: clamp(
+				parsed.beltMarkerRadius ?? defaults.beltMarkerRadius,
+				0,
+				defaults.beltMarkerRadius,
+				48,
+			),
 		};
 	} catch {
 		return defaults;
@@ -222,6 +231,7 @@ export function applyGameSettingsToEngine(
 	);
 	SETTING_PARAMS.FAR_TILE_DISTANCE = Math.round(settings.farTileDistance);
 	SETTING_PARAMS.MACHINE_SCAN_RADIUS = Math.round(settings.machineScanRadius);
+	SETTING_PARAMS.BELT_MARKER_RADIUS = Math.round(settings.beltMarkerRadius);
 	for (const key of LOD_OFFSET_KEYS) {
 		const value = settings.lodOffsets[key];
 		if (value !== undefined) SETTING_PARAMS[key] = value;

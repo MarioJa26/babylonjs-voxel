@@ -15,12 +15,12 @@ import {
 	stationKindForBlock,
 } from "@/code/World/BlockInventory/StationManager";
 import { fuelValueFor } from "@/code/World/BlockInventory/StationTypes";
+import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
 	deleteBlock,
 	getBlockByWorldCoords,
 	getBlockStateByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
-import { Chunk } from "@/code/World/Chunk/Chunk";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { getBlockRequiredLevel } from "@/code/World/Texture/TextureDefinitions";
@@ -68,13 +68,24 @@ const MAX_SCAN_RADIUS = 48;
 const SAVE_INTERVAL_SEC = 2;
 
 /**
- * Active scan radius from the persisted setting (8..48 blocks). This is the
- * range in which machines tick AND their belt item markers render.
+ * Active scan radius from the persisted setting (8..48 blocks): the range in
+ * which machines tick.
  */
 function scanRadius(): number {
 	const value = SETTING_PARAMS.MACHINE_SCAN_RADIUS;
 	if (!Number.isFinite(value)) return 32;
 	return Math.max(8, Math.min(MAX_SCAN_RADIUS, Math.round(value)));
+}
+
+/**
+ * Radius for belt item markers (0 = off). Independent of the simulation
+ * radius: chunks are tracked out to whichever radius is larger, machines only
+ * tick within scanRadius(), markers only render within this one.
+ */
+function markerRadius(): number {
+	const value = SETTING_PARAMS.BELT_MARKER_RADIUS;
+	if (!Number.isFinite(value)) return 32;
+	return Math.max(0, Math.min(MAX_SCAN_RADIUS, Math.round(value)));
 }
 
 export interface TrackedMachine {
@@ -129,6 +140,7 @@ let scanJob: {
 	layer: number;
 } | null = null;
 let lastEnqueueChunk = "";
+let lastEnqueueRadius = -1;
 
 /** Block-presence re-validation cadence for tracked machines (seconds). */
 const VALIDATE_INTERVAL_SEC = 1;
@@ -162,8 +174,15 @@ function markBeltTopologyDirty(): void {
 function rebuildBeltGraph(): void {
 	beltTopologyDirty = false;
 	beltNodes.clear();
+	const simRadius = scanRadius();
+	const simRadiusSq = simRadius * simRadius;
 	for (const machine of tracked.values()) {
 		if (machine.kind !== MachineKind.Belt) continue;
+		// Tracked out to the marker radius, but only simulated in range.
+		const dx = machine.x - framePlayerX;
+		const dy = machine.y - framePlayerY;
+		const dz = machine.z - framePlayerZ;
+		if (dx * dx + dy * dy + dz * dz > simRadiusSq) continue;
 		beltNodes.set(beltKey(machine.x, machine.y, machine.z), {
 			x: machine.x,
 			y: machine.y,
@@ -193,6 +212,10 @@ export function clearMachineTracking(): void {
 	pendingChunkSet.clear();
 	scanJob = null;
 	lastEnqueueChunk = "";
+	lastEnqueueRadius = -1;
+	framePlayerX = 0;
+	framePlayerY = 0;
+	framePlayerZ = 0;
 	tickAccumulator = 0;
 	powerCacheTimer = 0;
 	powerCache = new Map();
@@ -220,6 +243,10 @@ let tickAccumulator = 0;
 let powerCacheTimer = 0;
 let powerCache = new Map<string, number>();
 let visualSyncTimer = 0;
+/** Player position of the current frame, shared with the tick step. */
+let framePlayerX = 0;
+let framePlayerY = 0;
+let framePlayerZ = 0;
 
 export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	if (dtSec <= 0) return;
@@ -227,6 +254,10 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	const px = Math.floor(position.x);
 	const py = Math.floor(position.y);
 	const pz = Math.floor(position.z);
+
+	framePlayerX = px;
+	framePlayerY = py;
+	framePlayerZ = pz;
 
 	maybeEnqueueChunks(px, py, pz);
 	scanChunkStep();
@@ -242,14 +273,24 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	}
 
 	// Cheap 2D markers above belts that are carrying something. Reconciled at
-	// 10 Hz, not per frame - nothing here needs frame precision.
+	// 10 Hz, not per frame - nothing here needs frame precision. The marker
+	// radius is its own setting: 0 hides markers without stopping the belts.
 	visualSyncTimer += dtSec;
 	if (visualSyncTimer >= VISUAL_SYNC_SEC) {
 		visualSyncTimer = 0;
+
+		const radius = markerRadius();
+		const markerRadiusSq = radius * radius;
+
 		syncBeltItemVisuals(
 			(function* () {
+				if (radius <= 0) return;
 				for (const machine of tracked.values()) {
 					if (machine.kind !== MachineKind.Belt) continue;
+					const dx = machine.x - px;
+					const dy = machine.y - py;
+					const dz = machine.z - pz;
+					if (dx * dx + dy * dy + dz * dz > markerRadiusSq) continue;
 					yield {
 						x: machine.x,
 						y: machine.y,
@@ -281,6 +322,15 @@ function persistChangedMachines(): void {
 
 /** One 20 Hz simulation step over every tracked machine. */
 function runTickStep(): void {
+	const simRadius = scanRadius();
+	const simRadiusSq = simRadius * simRadius;
+	const isSimulated = (x: number, y: number, z: number): boolean => {
+		const dx = x - framePlayerX;
+		const dy = y - framePlayerY;
+		const dz = z - framePlayerZ;
+		return dx * dx + dy * dy + dz * dz <= simRadiusSq;
+	};
+
 	// The power graph is a connected-component flood fill over cables; it only
 	// changes when blocks are placed or broken, so rebuild it once per second.
 	powerCacheTimer -= TICK_STEP_SEC;
@@ -308,6 +358,8 @@ function runTickStep(): void {
 		if (machine.kind === MachineKind.Cable) continue;
 		// Belts are advanced together above.
 		if (machine.kind === MachineKind.Belt) continue;
+		// Tracked further out for markers, but only simulated in range.
+		if (!isSimulated(machine.x, machine.y, machine.z)) continue;
 		tickMachine(
 			machine,
 			1,
@@ -351,10 +403,15 @@ function chunkKeyOf(x: number, y: number, z: number): string {
 function maybeEnqueueChunks(px: number, py: number, pz: number): void {
 	const size = Chunk.SIZE;
 	const playerChunk = `${Math.floor(px / size)},${Math.floor(py / size)},${Math.floor(pz / size)}`;
-	if (playerChunk === lastEnqueueChunk) return;
+	// Track out to the larger of the two radii: simulation may end at the
+	// scan radius, but markers can extend past it.
+	const r = Math.max(scanRadius(), markerRadius());
+	if (playerChunk === lastEnqueueChunk && r === lastEnqueueRadius) return;
 	lastEnqueueChunk = playerChunk;
-
-	const r = scanRadius();
+	lastEnqueueRadius = r;
+	// The simulated belt set is radius-filtered: re-evaluate it when the
+	// player crosses a chunk boundary.
+	markBeltTopologyDirty();
 	const cx0 = Math.floor((px - r) / size);
 	const cx1 = Math.floor((px + r) / size);
 	const cy0 = Math.floor((py - r) / size);

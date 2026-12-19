@@ -553,6 +553,19 @@ export class PauseMenu {
 			},
 		});
 
+		this.createSlider(graphicsPanel, {
+			label: "Belt Item Display",
+			min: 0,
+			max: 48,
+			step: 4,
+			initialValue: SETTING_PARAMS.BELT_MARKER_RADIUS,
+			format: (value) => (value === 0 ? "off" : `${value} blocks`),
+			onInput: (value) => {
+				SETTING_PARAMS.BELT_MARKER_RADIUS = value;
+				this.persistSetting("beltMarkerRadius", value);
+			},
+		});
+
 		const lodHeader = document.createElement("button");
 		lodHeader.type = "button";
 		lodHeader.className = "collapsible-header";

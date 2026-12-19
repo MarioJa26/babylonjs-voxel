@@ -135,7 +135,6 @@ function isValidRecord(value: unknown): value is MachineRecord {
 	const record = value as Partial<MachineRecord>;
 
 	if (record.v !== 1) return false;
-	if (typeof record.kind !== "string") return false;
 	if (!Number.isInteger(record.facing)) return false;
 	if (!Number.isInteger(record.burnRemaining)) return false;
 	if (!Number.isInteger(record.progress)) return false;
