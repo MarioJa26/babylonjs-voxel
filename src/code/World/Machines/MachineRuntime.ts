@@ -38,7 +38,6 @@ import {
 	flushMachineStore,
 	forgetMachine,
 	getMachineRecord,
-	isMachineBlock,
 	machineKindForBlock,
 	saveMachineRecord,
 	updateMachineRecord,
@@ -97,6 +96,10 @@ export interface TrackedMachine {
 	record: MachineRecord;
 	/** Signature of the record as last persisted ("" = never). */
 	savedSignature: string;
+	/** Position key, computed once so hot paths never rebuild the string. */
+	key: string;
+	/** Network power factor, refreshed once a second (0 = unpowered). */
+	power: number;
 }
 
 /**
@@ -106,19 +109,20 @@ export interface TrackedMachine {
  * change every tick but are not worth a localStorage write. Anything that
  * changes what a save would restore is included.
  */
+function stackSignature(value: ItemStack | null | undefined): string {
+	return value === null || value === undefined
+		? "-"
+		: `${value.itemId}x${value.stackSize}`;
+}
+
 function machineSignature(record: MachineRecord): string {
-	const stack = (value: ItemStack | null): string =>
-		value === null ? "-" : `${value.itemId}x${value.stackSize}`;
-	return [
-		record.facing,
-		record.burnRemaining,
-		record.progress,
-		record.targetId,
-		stack(record.carried),
-		stack(record.output),
-		stack(record.fuel),
-		record.inputs.map(stack).join(","),
-	].join("|");
+	let inputs = "";
+	const list = record.inputs;
+	for (let i = 0; i < list.length; i++) {
+		if (i > 0) inputs += ",";
+		inputs += stackSignature(list[i]);
+	}
+	return `${record.facing}|${record.burnRemaining}|${record.progress}|${record.targetId}|${stackSignature(record.carried)}|${stackSignature(record.output)}|${stackSignature(record.fuel)}|${inputs}`;
 }
 
 const tracked = new Map<string, TrackedMachine>();
@@ -159,25 +163,55 @@ for (const recipe of Recipes) {
 	}
 }
 
-// ─── Belt topology cache ───
-// Rebuilding the belt map and re-sorting the downstream order every 20 Hz
-// tick is pure waste: topology only changes when a belt is added, removed,
-// rotated, or enters/leaves the tracked area.
+// ─── Topology cache ───
+// The belt graph, the machine lists and the power structure are derived from
+// the tracked set. Rebuilding them every 20 Hz tick is pure waste: they change
+// only when a machine is added/removed/rotated or the player's chunk changes.
 const beltNodes = new Map<string, BeltNode>();
 let beltOrder: string[] = [];
 let beltTopologyDirty = true;
+let powerStructureDirty = true;
 
+/** Every tracked belt (marker pass iterates this, not every machine kind). */
+const trackedBelts: TrackedMachine[] = [];
+/** Machines that run through tickMachine: everything but belts and cables. */
+const activeMachines: TrackedMachine[] = [];
+/** Reused per marker sync so it allocates nothing. */
+const markerScratch: TrackedMachine[] = [];
+
+type PowerComponent = {
+	consumers: TrackedMachine[];
+	generators: TrackedMachine[];
+	/** Sum of the demand of everything on the component; constant per layout. */
+	demand: number;
+};
+let powerComponents: PowerComponent[] = [];
+
+/** The belt graph / lists need a rebuild (rotation, player chunk change). */
 function markBeltTopologyDirty(): void {
 	beltTopologyDirty = true;
 }
 
-function rebuildBeltGraph(): void {
+/** A machine entered or left the tracked set: everything derived is stale. */
+function markTrackedSetChanged(): void {
+	beltTopologyDirty = true;
+	powerStructureDirty = true;
+}
+
+function rebuildTopology(): void {
 	beltTopologyDirty = false;
 	beltNodes.clear();
+	trackedBelts.length = 0;
+	activeMachines.length = 0;
 	const simRadius = scanRadius();
 	const simRadiusSq = simRadius * simRadius;
 	for (const machine of tracked.values()) {
-		if (machine.kind !== MachineKind.Belt) continue;
+		if (machine.kind === MachineKind.Cable) continue;
+		if (machine.kind !== MachineKind.Belt) {
+			activeMachines.push(machine);
+			continue;
+		}
+		trackedBelts.push(machine);
 		// Tracked out to the marker radius, but only simulated in range.
 		const dx = machine.x - framePlayerX;
 		const dy = machine.y - framePlayerY;
@@ -193,6 +227,7 @@ function rebuildBeltGraph(): void {
 		});
 	}
 	beltOrder = downstreamFirstOrder(beltNodes);
+	if (powerStructureDirty) rebuildPowerStructure();
 }
 
 function key(x: number, y: number, z: number): string {
@@ -218,8 +253,12 @@ export function clearMachineTracking(): void {
 	framePlayerZ = 0;
 	tickAccumulator = 0;
 	powerCacheTimer = 0;
-	powerCache = new Map();
 	visualSyncTimer = 0;
+	trackedBelts.length = 0;
+	activeMachines.length = 0;
+	markerScratch.length = 0;
+	powerComponents = [];
+	powerStructureDirty = true;
 }
 
 export function getTrackedMachines(): readonly TrackedMachine[] {
@@ -241,7 +280,6 @@ const VISUAL_SYNC_SEC = 0.1;
 
 let tickAccumulator = 0;
 let powerCacheTimer = 0;
-let powerCache = new Map<string, number>();
 let visualSyncTimer = 0;
 /** Player position of the current frame, shared with the tick step. */
 let framePlayerX = 0;
@@ -279,27 +317,23 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	if (visualSyncTimer >= VISUAL_SYNC_SEC) {
 		visualSyncTimer = 0;
 
-		const radius = markerRadius();
-		const markerRadiusSq = radius * radius;
+		// Lists are rebuilt lazily by the tick step; make sure they are current.
+		if (beltTopologyDirty) rebuildTopology();
 
-		syncBeltItemVisuals(
-			(function* () {
-				if (radius <= 0) return;
-				for (const machine of tracked.values()) {
-					if (machine.kind !== MachineKind.Belt) continue;
-					const dx = machine.x - px;
-					const dy = machine.y - py;
-					const dz = machine.z - pz;
-					if (dx * dx + dy * dy + dz * dz > markerRadiusSq) continue;
-					yield {
-						x: machine.x,
-						y: machine.y,
-						z: machine.z,
-						carried: machine.record.carried,
-					};
-				}
-			})(),
-		);
+		markerScratch.length = 0;
+		const radius = markerRadius();
+		if (radius > 0) {
+			const markerRadiusSq = radius * radius;
+			for (let i = 0; i < trackedBelts.length; i++) {
+				const machine = trackedBelts[i];
+				const dx = machine.x - px;
+				const dy = machine.y - py;
+				const dz = machine.z - pz;
+				if (dx * dx + dy * dy + dz * dz > markerRadiusSq) continue;
+				markerScratch.push(machine);
+			}
+		}
+		syncBeltItemVisuals(markerScratch);
 	}
 
 	saveAccumulator += dtSec;
@@ -320,51 +354,44 @@ function persistChangedMachines(): void {
 	flushMachineStore();
 }
 
+const beltHopTicks = (blockId: number): number =>
+	BELT_HOP_TICKS[blockId as keyof typeof BELT_HOP_TICKS] ?? 10;
+
+/** Hoisted so the tick step allocates no closures. */
+function beltInsert(node: BeltNode, stack: ItemStack): number {
+	const delta = facingDelta(node.facing);
+	return tryInsertInto(node.x + delta[0], node.y, node.z + delta[1], stack);
+}
+
 /** One 20 Hz simulation step over every tracked machine. */
 function runTickStep(): void {
-	const simRadius = scanRadius();
-	const simRadiusSq = simRadius * simRadius;
-	const isSimulated = (x: number, y: number, z: number): boolean => {
-		const dx = x - framePlayerX;
-		const dy = y - framePlayerY;
-		const dz = z - framePlayerZ;
-		return dx * dx + dy * dy + dz * dz <= simRadiusSq;
-	};
+	// Lists and belt graph are derived from the tracked set: refresh first.
+	if (beltTopologyDirty) rebuildTopology();
 
-	// The power graph is a connected-component flood fill over cables; it only
-	// changes when blocks are placed or broken, so rebuild it once per second.
+	// Power supply is re-evaluated once a second; the component layout itself
+	// only changes with the tracked set (see rebuildPowerStructure).
 	powerCacheTimer -= TICK_STEP_SEC;
 	if (powerCacheTimer <= 0) {
 		powerCacheTimer = POWER_CACHE_SEC;
-		powerCache = computePowerNetworks();
+		updatePower();
 	}
 
 	// Belts move as one queue, downstream-first: a full line advances together
-	// and extending or removing a belt reorders on the next step. The graph and
-	// order are cached and only rebuilt when the topology changed.
-	if (beltTopologyDirty) rebuildBeltGraph();
-	stepBelts(
-		beltNodes,
-		1,
-		(blockId) => BELT_HOP_TICKS[blockId as keyof typeof BELT_HOP_TICKS] ?? 10,
-		(node, stack) => {
-			const [dx, dz] = facingDelta(node.facing);
-			return tryInsertInto(node.x + dx, node.y, node.z + dz, stack);
-		},
-		beltOrder,
-	);
+	// and extending or removing a belt reorders on the next step.
+	stepBelts(beltNodes, 1, beltHopTicks, beltInsert, beltOrder);
 
-	for (const machine of tracked.values()) {
-		if (machine.kind === MachineKind.Cable) continue;
-		// Belts are advanced together above.
-		if (machine.kind === MachineKind.Belt) continue;
+	const simRadius = scanRadius();
+	const simRadiusSq = simRadius * simRadius;
+	for (let i = 0; i < activeMachines.length; i++) {
+		const machine = activeMachines[i];
+		// A machine broken mid-step (a drill mined it) must not tick again.
+		if (beltTopologyDirty && tracked.get(machine.key) !== machine) continue;
 		// Tracked further out for markers, but only simulated in range.
-		if (!isSimulated(machine.x, machine.y, machine.z)) continue;
-		tickMachine(
-			machine,
-			1,
-			powerCache.get(key(machine.x, machine.y, machine.z)) ?? 0,
-		);
+		const dx = machine.x - framePlayerX;
+		const dy = machine.y - framePlayerY;
+		const dz = machine.z - framePlayerZ;
+		if (dx * dx + dy * dy + dz * dz > simRadiusSq) continue;
+		tickMachine(machine, 1, machine.power);
 	}
 }
 
@@ -383,7 +410,7 @@ export function notifyMachineBlockBroken(
 	z: number,
 ): void {
 	tracked.delete(key(x, y, z));
-	markBeltTopologyDirty();
+	markTrackedSetChanged();
 	forgetMachine(x, y, z);
 }
 
@@ -465,7 +492,6 @@ function scanChunkStep(): void {
 
 			const blockId = getBlockByWorldCoords(x, y, z);
 			if (blockId === 0 || blockId === undefined) continue;
-			if (!isMachineBlock(blockId)) continue;
 
 			const kind = machineKindForBlock(blockId);
 			if (kind === undefined) continue;
@@ -480,7 +506,7 @@ function scanChunkStep(): void {
 			record.facing = (beltFacingForBlock(blockId) ??
 				getBlockStateByWorldCoords(x, y, z) & 3) as typeof record.facing;
 
-			markBeltTopologyDirty();
+			markTrackedSetChanged();
 			tracked.set(k, {
 				x,
 				y,
@@ -489,6 +515,8 @@ function scanChunkStep(): void {
 				kind,
 				record,
 				savedSignature: "",
+				key: k,
+				power: 0,
 			});
 		}
 	}
@@ -540,7 +568,7 @@ function prune(px: number, py: number, pz: number, dtSec: number): void {
 			updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 			forgetMachine(machine.x, machine.y, machine.z);
 			tracked.delete(k);
-			markBeltTopologyDirty();
+			markTrackedSetChanged();
 			invalidateChunkKey(chunkKeyOf(machine.x, machine.y, machine.z));
 			continue;
 		}
@@ -550,7 +578,7 @@ function prune(px: number, py: number, pz: number, dtSec: number): void {
 		if (Math.abs(dx) <= r && Math.abs(dy) <= r && Math.abs(dz) <= r) continue;
 		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 		tracked.delete(k);
-		markBeltTopologyDirty();
+		markTrackedSetChanged();
 		// Re-entering the area must rescan the chunk, or its machines would
 		// never come back.
 		invalidateChunkKey(chunkKeyOf(machine.x, machine.y, machine.z));
@@ -588,33 +616,36 @@ export function getLiveMachineRecord(
 
 // ─── Power ───
 
+const NEIGHBORS: ReadonlyArray<readonly [number, number, number]> = [
+	[0, 0, 1],
+	[1, 0, 0],
+	[0, 0, -1],
+	[-1, 0, 0],
+	[0, 1, 0],
+	[0, -1, 0],
+];
+
 /**
- * Factor per machine position from the cable network it touches.
+ * Group tracked machines into the cable networks they touch.
  *
  * Cables form connected components; a component's supply is the output of
  * burning generators adjacent to it, its demand the draw of adjacent machines.
- * Machines not touching a cable get 0 and fall back to their own fuel.
+ * The flood fill depends only on WHICH machines are tracked, so it runs when
+ * the tracked set changes; updatePower then only re-reads burn state.
  */
-function computePowerNetworks(): Map<string, number> {
-	const result = new Map<string, number>();
+function rebuildPowerStructure(): void {
+	powerStructureDirty = false;
+	powerComponents = [];
 
 	const cablePositions = new Map<string, TrackedMachine>();
 	for (const machine of tracked.values()) {
 		if (machine.kind === MachineKind.Cable) {
-			cablePositions.set(key(machine.x, machine.y, machine.z), machine);
+			cablePositions.set(machine.key, machine);
 		}
 	}
-	if (cablePositions.size === 0) return result;
+	if (cablePositions.size === 0) return;
 
 	const visited = new Set<string>();
-	const neighbors: ReadonlyArray<readonly [number, number, number]> = [
-		[0, 0, 1],
-		[1, 0, 0],
-		[0, 0, -1],
-		[-1, 0, 0],
-		[0, 1, 0],
-		[0, -1, 0],
-	];
 
 	for (const [startKey, start] of cablePositions) {
 		if (visited.has(startKey)) continue;
@@ -626,7 +657,7 @@ function computePowerNetworks(): Map<string, number> {
 		while (queue.length > 0) {
 			const cable = queue.pop() as TrackedMachine;
 			component.push(cable);
-			for (const [ox, oy, oz] of neighbors) {
+			for (const [ox, oy, oz] of NEIGHBORS) {
 				const nk = key(cable.x + ox, cable.y + oy, cable.z + oz);
 				const next = cablePositions.get(nk);
 				if (next === undefined || visited.has(nk)) continue;
@@ -638,35 +669,44 @@ function computePowerNetworks(): Map<string, number> {
 		// Machines and generators touching this component.
 		const members = new Map<string, TrackedMachine>();
 		for (const cable of component) {
-			for (const [ox, oy, oz] of neighbors) {
+			for (const [ox, oy, oz] of NEIGHBORS) {
 				const nk = key(cable.x + ox, cable.y + oy, cable.z + oz);
 				const machine = tracked.get(nk);
 				if (machine !== undefined) members.set(nk, machine);
 			}
 		}
 
-		let supply = 0;
+		const consumers: TrackedMachine[] = [];
+		const generators: TrackedMachine[] = [];
 		let demand = 0;
 		for (const machine of members.values()) {
 			if (machine.kind === MachineKind.Generator) {
-				if (machine.record.burnRemaining > 0) supply += GENERATOR_POWER;
-			} else {
-				demand += MACHINE_POWER_DEMAND[machine.kind];
-			}
-		}
-
-		const factor = powerFactor(supply, demand);
-		for (const [k, machine] of members) {
-			if (
-				machine.kind === MachineKind.Generator ||
-				machine.kind === MachineKind.Cable
-			)
+				generators.push(machine);
 				continue;
-			result.set(k, factor);
+			}
+			demand += MACHINE_POWER_DEMAND[machine.kind];
+			if (machine.kind !== MachineKind.Cable) consumers.push(machine);
 		}
-	}
 
-	return result;
+		powerComponents.push({ consumers, generators, demand });
+	}
+}
+
+/**
+ * Refresh each machine's power factor from the cached component layout.
+ * Machines not touching a cable get 0 and fall back to their own fuel.
+ */
+function updatePower(): void {
+	for (let i = 0; i < activeMachines.length; i++) activeMachines[i].power = 0;
+
+	for (const component of powerComponents) {
+		let supply = 0;
+		for (const generator of component.generators) {
+			if (generator.record.burnRemaining > 0) supply += GENERATOR_POWER;
+		}
+		const factor = powerFactor(supply, component.demand);
+		for (const consumer of component.consumers) consumer.power = factor;
+	}
 }
 
 // ─── Per-machine tick ───
@@ -883,23 +923,40 @@ const ASSEMBLER_TICKS_PER_CRAFT = 60;
 
 // ─── Transfer helpers ───
 
+/** Whether the record last returned by getLiveRecord came from the store. */
+let liveFromStore = false;
+
 /**
  * Live record for a position: the tracked instance when one exists (it owns
  * the in-memory truth and is persisted on the runtime cadence), otherwise a
- * store copy committed immediately.
+ * store copy that commitLive writes back immediately.
+ *
+ * Returns the record directly (no wrapper object or closure per call: this is
+ * on the per-hop belt path). Always pair with commitLive before the next
+ * getLiveRecord call.
  */
 function getLiveRecord(
 	x: number,
 	y: number,
 	z: number,
 	kind: MachineKind,
-): { record: MachineRecord; commit: () => void } {
+): MachineRecord {
 	const entry = tracked.get(key(x, y, z));
 	if (entry !== undefined) {
-		return { record: entry.record, commit: () => {} };
+		liveFromStore = false;
+		return entry.record;
 	}
-	const record = getMachineRecord(x, y, z, kind);
-	return { record, commit: () => saveMachineRecord(x, y, z, record) };
+	liveFromStore = true;
+	return getMachineRecord(x, y, z, kind);
+}
+
+function commitLive(
+	x: number,
+	y: number,
+	z: number,
+	record: MachineRecord,
+): void {
+	if (liveFromStore) saveMachineRecord(x, y, z, record);
 }
 
 /**
@@ -922,10 +979,10 @@ function tryInsertInto(
 	// Belt: one stack per block.
 	const kind = machineKindForBlock(blockId);
 	if (kind === MachineKind.Belt) {
-		const { record: target, commit } = getLiveRecord(x, y, z, kind);
+		const target = getLiveRecord(x, y, z, kind);
 		if (target.carried !== null) return 0;
 		target.carried = { ...stack };
-		commit();
+		commitLive(x, y, z, target);
 		return stack.stackSize;
 	}
 
@@ -934,7 +991,7 @@ function tryInsertInto(
 		kind === MachineKind.Drill ||
 		kind === MachineKind.Generator
 	) {
-		const { record: target, commit } = getLiveRecord(x, y, z, kind);
+		const target = getLiveRecord(x, y, z, kind);
 		const maxStack = getItemMaxStack(stack.itemId);
 
 		// Fuel first for fuel-burning blocks.
@@ -949,7 +1006,7 @@ function tryInsertInto(
 				target.fuel = { itemId: stack.itemId, stackSize: 0 };
 			}
 			target.fuel.stackSize++;
-			commit();
+			commitLive(x, y, z, target);
 			return 1;
 		}
 
@@ -958,12 +1015,12 @@ function tryInsertInto(
 				const slot = target.inputs[i];
 				if (slot === null) {
 					target.inputs[i] = { itemId: stack.itemId, stackSize: 1 };
-					commit();
+					commitLive(x, y, z, target);
 					return 1;
 				}
 				if (slot.itemId === stack.itemId && slot.stackSize < maxStack) {
 					slot.stackSize++;
-					commit();
+					commitLive(x, y, z, target);
 					return 1;
 				}
 			}
@@ -1026,7 +1083,7 @@ function tryExtractFrom(x: number, y: number, z: number): ItemStack | null {
 	const kind = machineKindForBlock(blockId);
 	if (kind === undefined) return null;
 
-	const { record, commit } = getLiveRecord(x, y, z, kind);
+	const record = getLiveRecord(x, y, z, kind);
 	const source = kind === MachineKind.Belt ? record.carried : record.output;
 	if (source === null) return null;
 
@@ -1036,6 +1093,6 @@ function tryExtractFrom(x: number, y: number, z: number): ItemStack | null {
 		if (kind === MachineKind.Belt) record.carried = null;
 		else record.output = null;
 	}
-	commit();
+	commitLive(x, y, z, record);
 	return taken;
 }

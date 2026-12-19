@@ -2,6 +2,7 @@ import { BlockType } from "@/code/World/Texture/BlockType";
 import {
 	createMachineRecord,
 	type Facing,
+	type ItemStack,
 	MachineKind,
 	type MachineRecord,
 } from "./MachineTypes";
@@ -107,8 +108,27 @@ export function facingFromYaw(yaw: number): Facing {
 	return ((2 - quarter + 4) & 3) as Facing;
 }
 
+/**
+ * Block id -> machine kind as a flat typed array (-1 = not a machine).
+ * Scanning reads this once per cell; an indexed load beats a keyed object
+ * lookup there.
+ */
+const KIND_TABLE = (() => {
+	let maxId = 0;
+	for (const id of Object.keys(MACHINE_KIND_BY_BLOCK)) {
+		maxId = Math.max(maxId, Number(id));
+	}
+	const table = new Int8Array(maxId + 1).fill(-1);
+	for (const [id, kind] of Object.entries(MACHINE_KIND_BY_BLOCK)) {
+		table[Number(id)] = kind as number;
+	}
+	return table;
+})();
+
 export function machineKindForBlock(blockId: number): MachineKind | undefined {
-	return MACHINE_KIND_BY_BLOCK[blockId as BlockType];
+	const kind = KIND_TABLE[blockId];
+	if (kind === undefined || kind < 0) return undefined;
+	return kind as MachineKind;
 }
 
 export function isMachineBlock(blockId: number): boolean {
@@ -118,6 +138,38 @@ export function isMachineBlock(blockId: number): boolean {
 // ─── Store ───
 
 let allMachines: Map<string, MachineRecord> | null = null;
+
+/**
+ * Serialized JSON per record. A flush re-stringifies only records that changed
+ * since the last one; everything else is reused as-is.
+ */
+const recordJson = new Map<string, string>();
+
+function cloneStack(stack: ItemStack | null): ItemStack | null {
+	return stack === null
+		? null
+		: { itemId: stack.itemId, stackSize: stack.stackSize };
+}
+
+/** Plain-field clone; much cheaper than structuredClone for this shape. */
+function cloneRecord(record: MachineRecord): MachineRecord {
+	const inputs: (ItemStack | null)[] = new Array(record.inputs.length);
+	for (let i = 0; i < inputs.length; i++)
+		inputs[i] = cloneStack(record.inputs[i]);
+	return {
+		v: 1,
+		kind: record.kind,
+		facing: record.facing,
+		carried: cloneStack(record.carried),
+		carriedProgress: record.carriedProgress,
+		fuel: cloneStack(record.fuel),
+		burnRemaining: record.burnRemaining,
+		inputs,
+		output: cloneStack(record.output),
+		progress: record.progress,
+		targetId: record.targetId,
+	};
+}
 
 function posKey(x: number, y: number, z: number): string {
 	return `${x},${y},${z}`;
@@ -182,13 +234,26 @@ function loadAll(): Map<string, MachineRecord> {
 /** True when in-memory records have not been written to localStorage yet. */
 let storageDirty = false;
 
+function serializeStore(): string {
+	let out = "{";
+	let first = true;
+	for (const [k, record] of loadAll()) {
+		let json = recordJson.get(k);
+		if (json === undefined) {
+			json = JSON.stringify(record);
+			recordJson.set(k, json);
+		}
+		if (!first) out += ",";
+		first = false;
+		out += `${JSON.stringify(k)}:${json}`;
+	}
+	return `${out}}`;
+}
+
 function saveAll(): void {
 	if (typeof window === "undefined") return;
 	try {
-		window.localStorage.setItem(
-			STORAGE_KEY,
-			JSON.stringify(Object.fromEntries(loadAll())),
-		);
+		window.localStorage.setItem(STORAGE_KEY, serializeStore());
 	} catch (error) {
 		console.warn("MachineManager: failed to save machines.", error);
 	}
@@ -197,6 +262,7 @@ function saveAll(): void {
 /** Discard cached state. Test-only. */
 export function resetMachineStoreForTests(): void {
 	allMachines = null;
+	recordJson.clear();
 	storageDirty = false;
 }
 
@@ -210,7 +276,7 @@ export function getMachineRecord(
 	const saved = loadAll().get(posKey(x, y, z));
 	if (saved === undefined) return createMachineRecord(kind);
 	// Copy so callers never mutate the store in place.
-	return structuredClone(saved);
+	return cloneRecord(saved);
 }
 
 /**
@@ -225,7 +291,9 @@ export function updateMachineRecord(
 	z: number,
 	record: MachineRecord,
 ): void {
-	loadAll().set(posKey(x, y, z), structuredClone(record));
+	const k = posKey(x, y, z);
+	loadAll().set(k, cloneRecord(record));
+	recordJson.delete(k);
 	storageDirty = true;
 }
 
@@ -262,5 +330,9 @@ export function rotateMachine(
 
 /** Called when a machine block is broken, so its record does not linger. */
 export function forgetMachine(x: number, y: number, z: number): void {
-	if (loadAll().delete(posKey(x, y, z))) saveAll();
+	const k = posKey(x, y, z);
+	if (loadAll().delete(k)) {
+		recordJson.delete(k);
+		saveAll();
+	}
 }

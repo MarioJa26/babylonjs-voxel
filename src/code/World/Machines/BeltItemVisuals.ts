@@ -45,7 +45,8 @@ type BeltItemSource = {
 	x: number;
 	y: number;
 	z: number;
-	carried: { itemId: number } | null;
+	/** Read live (the machine record can be replaced), never snapshotted. */
+	record: { carried: { itemId: number } | null };
 };
 
 type IconTexture = NonNullable<Awaited<ReturnType<typeof getIconTexture>>>;
@@ -233,7 +234,7 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 		const ck = columnKey(belt.x, belt.z);
 		let column = columns.get(ck);
 		const existing = column?.get(belt.y);
-		const carried = belt.carried;
+		const carried = belt.record.carried;
 
 		if (carried === null) {
 			if (existing && column) {
