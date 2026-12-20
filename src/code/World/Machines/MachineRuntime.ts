@@ -21,6 +21,7 @@ import {
 	getBlockByWorldCoords,
 	getBlockStateByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
+import { packCoords } from "@/code/World/Chunk/DataStructures/ChunkCoords";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { getBlockRequiredLevel } from "@/code/World/Texture/TextureDefinitions";
@@ -62,8 +63,8 @@ import {
  * tick; a factory on the other side of the world costs nothing.
  */
 
-/** Largest scan radius the setting allows; the sweep cursor wraps within it. */
-const MAX_SCAN_RADIUS = 48;
+/** Largest discovery/marker radius the settings allow. */
+const MAX_SCAN_RADIUS = 128;
 const SAVE_INTERVAL_SEC = 2;
 
 /**
@@ -136,6 +137,8 @@ let saveAccumulator = 0;
 const scannedChunks = new Set<string>();
 const pendingChunks: string[] = [];
 const pendingChunkSet = new Set<string>();
+/** Y layers scanned per frame (each layer is one 32x32 block sweep). */
+const SCAN_LAYERS_PER_FRAME = 8;
 let scanJob: {
 	key: string;
 	baseX: number;
@@ -145,6 +148,7 @@ let scanJob: {
 } | null = null;
 let lastEnqueueChunk = "";
 let lastEnqueueRadius = -1;
+let enqueueRetryTimer = 0;
 
 /** Block-presence re-validation cadence for tracked machines (seconds). */
 const VALIDATE_INTERVAL_SEC = 1;
@@ -203,8 +207,6 @@ function rebuildTopology(): void {
 	beltNodes.clear();
 	trackedBelts.length = 0;
 	activeMachines.length = 0;
-	const simRadius = scanRadius();
-	const simRadiusSq = simRadius * simRadius;
 	for (const machine of tracked.values()) {
 		if (machine.kind === MachineKind.Cable) continue;
 		if (machine.kind !== MachineKind.Belt) {
@@ -212,11 +214,9 @@ function rebuildTopology(): void {
 			continue;
 		}
 		trackedBelts.push(machine);
-		// Tracked out to the marker radius, but only simulated in range.
-		const dx = machine.x - framePlayerX;
-		const dy = machine.y - framePlayerY;
-		const dz = machine.z - framePlayerZ;
-		if (dx * dx + dy * dy + dz * dz > simRadiusSq) continue;
+		// Every tracked belt is simulated, wherever it is: a factory keeps
+		// running while the player is away. Only marker RENDERING is
+		// radius-filtered (see the visual sync).
 		beltNodes.set(beltKey(machine.x, machine.y, machine.z), {
 			x: machine.x,
 			y: machine.y,
@@ -248,6 +248,7 @@ export function clearMachineTracking(): void {
 	scanJob = null;
 	lastEnqueueChunk = "";
 	lastEnqueueRadius = -1;
+	enqueueRetryTimer = 0;
 	framePlayerX = 0;
 	framePlayerY = 0;
 	framePlayerZ = 0;
@@ -297,9 +298,12 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	framePlayerY = py;
 	framePlayerZ = pz;
 
-	maybeEnqueueChunks(px, py, pz);
-	scanChunkStep();
-	prune(px, py, pz, dtSec);
+	maybeEnqueueChunks(px, py, pz, dtSec);
+	// Several layers per frame: a 32-layer chunk then registers in a few
+	// frames instead of half a second, which is what made machines take
+	// forever to appear at larger radii.
+	for (let i = 0; i < SCAN_LAYERS_PER_FRAME; i++) scanChunkStep();
+	prune(dtSec);
 
 	tickAccumulator = Math.min(
 		tickAccumulator + dtSec,
@@ -380,17 +384,10 @@ function runTickStep(): void {
 	// and extending or removing a belt reorders on the next step.
 	stepBelts(beltNodes, 1, beltHopTicks, beltInsert, beltOrder);
 
-	const simRadius = scanRadius();
-	const simRadiusSq = simRadius * simRadius;
 	for (let i = 0; i < activeMachines.length; i++) {
 		const machine = activeMachines[i];
 		// A machine broken mid-step (a drill mined it) must not tick again.
 		if (beltTopologyDirty && tracked.get(machine.key) !== machine) continue;
-		// Tracked further out for markers, but only simulated in range.
-		const dx = machine.x - framePlayerX;
-		const dy = machine.y - framePlayerY;
-		const dz = machine.z - framePlayerZ;
-		if (dx * dx + dy * dy + dz * dz > simRadiusSq) continue;
 		tickMachine(machine, 1, machine.power);
 	}
 }
@@ -427,18 +424,39 @@ function chunkKeyOf(x: number, y: number, z: number): string {
  * Runs only when the player's chunk changes (plus explicit invalidation):
  * scanning is per chunk now, so standing still needs no re-enqueue.
  */
-function maybeEnqueueChunks(px: number, py: number, pz: number): void {
+function maybeEnqueueChunks(
+	px: number,
+	py: number,
+	pz: number,
+	dtSec: number,
+): void {
 	const size = Chunk.SIZE;
 	const playerChunk = `${Math.floor(px / size)},${Math.floor(py / size)},${Math.floor(pz / size)}`;
 	// Track out to the larger of the two radii: simulation may end at the
 	// scan radius, but markers can extend past it.
 	const r = Math.max(scanRadius(), markerRadius());
-	if (playerChunk === lastEnqueueChunk && r === lastEnqueueRadius) return;
+
+	// Re-offer once a second even while standing still: chunks (LOD 0 and 1,
+	// which keep voxel data) finish streaming in after the first enqueue, and
+	// their machines must be discovered without the player moving.
+	enqueueRetryTimer -= dtSec;
+	if (
+		playerChunk === lastEnqueueChunk &&
+		r === lastEnqueueRadius &&
+		enqueueRetryTimer > 0
+	) {
+		return;
+	}
+	enqueueRetryTimer = 1;
 	lastEnqueueChunk = playerChunk;
 	lastEnqueueRadius = r;
 	// The simulated belt set is radius-filtered: re-evaluate it when the
 	// player crosses a chunk boundary.
 	markBeltTopologyDirty();
+
+	// Snapshot loaded chunk ids once per enqueue (at most once a second).
+	const loadedChunkIds = new Set<bigint>();
+	for (const chunk of Chunk.loadedChunks) loadedChunkIds.add(chunk.id);
 	const cx0 = Math.floor((px - r) / size);
 	const cx1 = Math.floor((px + r) / size);
 	const cy0 = Math.floor((py - r) / size);
@@ -451,18 +469,30 @@ function maybeEnqueueChunks(px: number, py: number, pz: number): void {
 			for (let cx = cx0; cx <= cx1; cx++) {
 				const k = `${cx},${cy},${cz}`;
 				if (scannedChunks.has(k) || pendingChunkSet.has(k)) continue;
-				// Loaded check: unloaded chunks read undefined and are skipped;
-				// they are offered again when the player's chunk changes.
-				if (
-					getBlockByWorldCoords(cx * size, cy * size, cz * size) === undefined
-				) {
-					continue;
-				}
+				// Loaded check by chunk identity: a block probe returns 0 both
+				// for air and for unloaded chunks, so it would mark a chunk as
+				// scanned before it loaded and hide its machines forever.
+				if (!loadedChunkIds.has(packCoords(cx, cy, cz))) continue;
 				pendingChunkSet.add(k);
 				pendingChunks.push(k);
 			}
 		}
 	}
+
+	// Nearest chunks first: the factory you are standing in registers at
+	// once instead of after every far chunk.
+	const distanceSq = (chunkKey: string): number => {
+		const [cx, cy, cz] = chunkKey.split(",").map(Number);
+		const dx = cx * size + size / 2 - px;
+		const dy = cy * size + size / 2 - py;
+		const dz = cz * size + size / 2 - pz;
+		return dx * dx + dy * dy + dz * dz;
+	};
+	const distances = new Map<string, number>();
+	for (const k of pendingChunks) distances.set(k, distanceSq(k));
+	pendingChunks.sort(
+		(a, b) => (distances.get(a) ?? 0) - (distances.get(b) ?? 0),
+	);
 }
 
 /** Scan one Y layer of the current chunk job (one chunk at a time). */
@@ -548,40 +578,48 @@ export function invalidateMachineChunkAt(
 	}
 }
 
-function prune(px: number, py: number, pz: number, dtSec: number): void {
+/**
+ * Retire machines whose block is gone.
+ *
+ * Once discovered, a machine stays tracked for the session - simulation and
+ * markers are radius-filtered elsewhere. Removing them by distance and then
+ * rescanning the chunk churned records against the store (fresh inserts were
+ * overwritten by older copies), so distance is no longer a reason to forget.
+ *
+ * Unloaded chunks read as air: validation skips them, or every machine in an
+ * unloaded chunk would be mistaken for a broken one.
+ */
+function prune(dtSec: number): void {
 	if (tracked.size === 0) return;
-	const r = scanRadius() + 2;
 
-	// Block-presence re-validation is a world lookup per machine. Broken
-	// machines are rare, so check once a second instead of every frame;
-	// distance pruning below stays per frame (pure arithmetic).
 	validationTimer -= dtSec;
-	const validate = validationTimer <= 0;
-	if (validate) validationTimer = VALIDATE_INTERVAL_SEC;
+	if (validationTimer > 0) return;
+	validationTimer = VALIDATE_INTERVAL_SEC;
+
+	// Snapshot loaded chunk ids once per pass.
+	const loadedChunkIds = new Set<bigint>();
+	for (const chunk of Chunk.loadedChunks) loadedChunkIds.add(chunk.id);
+	const size = Chunk.SIZE;
 
 	for (const [k, machine] of tracked) {
-		// A broken machine must stop ticking even when still in range.
+		const chunkId = packCoords(
+			Math.floor(machine.x / size),
+			Math.floor(machine.y / size),
+			Math.floor(machine.z / size),
+		);
+		// Unloaded chunks read as air, not as a broken block.
+		if (!loadedChunkIds.has(chunkId)) continue;
+
 		if (
-			validate &&
-			getBlockByWorldCoords(machine.x, machine.y, machine.z) !== machine.blockId
+			getBlockByWorldCoords(machine.x, machine.y, machine.z) === machine.blockId
 		) {
-			updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
-			forgetMachine(machine.x, machine.y, machine.z);
-			tracked.delete(k);
-			markTrackedSetChanged();
-			invalidateChunkKey(chunkKeyOf(machine.x, machine.y, machine.z));
 			continue;
 		}
-		const dx = machine.x - px;
-		const dy = machine.y - py;
-		const dz = machine.z - pz;
-		if (Math.abs(dx) <= r && Math.abs(dy) <= r && Math.abs(dz) <= r) continue;
+
 		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
+		forgetMachine(machine.x, machine.y, machine.z);
 		tracked.delete(k);
 		markTrackedSetChanged();
-		// Re-entering the area must rescan the chunk, or its machines would
-		// never come back.
-		invalidateChunkKey(chunkKeyOf(machine.x, machine.y, machine.z));
 	}
 }
 

@@ -971,13 +971,37 @@ export class ChunkWorkerPool {
 	private lightRegDrain = new LightRegistrationDrain();
 	private _lightRegDrainScheduled = false;
 
-	private onLightChunkLoaded(chunk: Chunk, fromChannel: boolean): void {
+	private onLightChunkLoaded(chunk: Chunk, fromStorage: boolean): void {
 		this.invalidateNeighborMasks(chunk);
 		this.lightChunkByHeaderSlot.set(chunk.lightHeaderSlot, chunk);
-		this.lightRegDrain.stage(chunk, fromChannel);
+		this.lightRegDrain.stage(chunk, fromStorage);
 		if (!this._lightRegDrainScheduled) {
 			this._lightRegDrainScheduled = true;
 			this._scheduleCentralWork(ChunkWorkerPool.WORK_LIGHT_REG);
+		}
+
+		/*
+		 * A chunk hydrated from local storage remeshes only itself
+		 * (Chunk.loadFromStorage), so its already-meshed face neighbours keep
+		 * border faces baked against this chunk being absent: holes where
+		 * this chunk is solid, and stale walls this chunk now hides.
+		 *
+		 * Server-delivered chunks are fanned out by RemoteGenerationPump and
+		 * generated chunks by the terrain path, which is why this is only
+		 * visible in single player. Heals are debounced so a join burst still
+		 * collapses into one rebuild per neighbour.
+		 */
+		if (fromStorage) {
+			for (let face = 0; face < 6; face++) {
+				const neighbor = chunk.getNeighborChunk(face);
+
+				if (neighbor !== undefined) {
+					this.scheduleDeferredNeighborHeal(
+						neighbor,
+						(neighbor.lodLevel ?? 0) === 0,
+					);
+				}
+			}
 		}
 	}
 

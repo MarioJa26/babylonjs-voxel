@@ -195,13 +195,13 @@ export function loadGameSettings(): GameSettings {
 				parsed.machineScanRadius ?? defaults.machineScanRadius,
 				8,
 				defaults.machineScanRadius,
-				48,
+				128,
 			),
 			beltMarkerRadius: clamp(
 				parsed.beltMarkerRadius ?? defaults.beltMarkerRadius,
 				0,
 				defaults.beltMarkerRadius,
-				48,
+				128,
 			),
 		};
 	} catch {

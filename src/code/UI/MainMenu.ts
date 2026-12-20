@@ -614,7 +614,7 @@ export class MainMenu {
 		this.optMachineRadius = this.makeOptionSlider(
 			"Machine / Belt Range",
 			8,
-			48,
+			256,
 			4,
 			settings.machineScanRadius,
 			(v) => `${v} blocks`,
@@ -622,8 +622,8 @@ export class MainMenu {
 		this.optBeltMarkerRadius = this.makeOptionSlider(
 			"Belt Item Display",
 			0,
-			48,
-			4,
+			512,
+			8,
 			settings.beltMarkerRadius,
 			(v) => (v === 0 ? "off" : `${v} blocks`),
 		);

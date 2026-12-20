@@ -10,7 +10,7 @@ export const SETTING_PARAMS = {
 	// scales with the cube of this, so it is player-adjustable (8..48).
 	MACHINE_SCAN_RADIUS: 32,
 	// Independent radius for the 2D item markers above belts. 0 hides them.
-	BELT_MARKER_RADIUS: 32,
+	BELT_MARKER_RADIUS: 128,
 	MIN_CHUNK_Y: -32,
 	MAX_CHUNK_HEIGHT: 64,
 	CHUNK_UNLOAD_DISTANCE_BUFFER: 1, // How many extra chunks to keep before unloading
