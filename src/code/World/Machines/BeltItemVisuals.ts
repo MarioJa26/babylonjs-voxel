@@ -26,6 +26,7 @@ import {
 	setMeshVisible,
 	setShaderTexture,
 	setShaderUniform,
+	setShaderVector3,
 } from "@/code/Engine";
 import { Map1 } from "@/code/Maps/Map1";
 import {
@@ -35,18 +36,26 @@ import {
 	releaseSpriteMaterial,
 } from "@/code/Player/Inventory/DroppedItem";
 import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
+import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
+import { packedLightToTint } from "@/code/World/Chunk/LightTint";
 import { getAtlasTile } from "@/code/World/Texture/BlockTextures";
 import {
 	atlasSize,
 	atlasTileSize,
 } from "@/code/World/Texture/TextureAtlasFactory";
+import { beltFacingForBlock } from "./MachineManager";
+import { facingDelta } from "./MachineTypes";
 
 type BeltItemSource = {
 	x: number;
 	y: number;
 	z: number;
+	blockId: number;
 	/** Read live (the machine record can be replaced), never snapshotted. */
-	record: { carried: { itemId: number } | null };
+	record: {
+		carried: { itemId: number } | null;
+		carriedProgress: number;
+	};
 };
 
 type IconTexture = NonNullable<Awaited<ReturnType<typeof getIconTexture>>>;
@@ -62,6 +71,10 @@ type Visual = {
 	material: ShaderMaterial;
 	iconUrl: string;
 	itemId: number;
+	/** Live belt backing this marker: its record drives the glide. */
+	belt: BeltItemSource;
+	/** Quantized tint currently bound to the material. */
+	tint: [number, number, number];
 	/** False once disposed; guards late texture callbacks. */
 	alive: boolean;
 	/** Generation of the last sync that saw this marker. */
@@ -153,15 +166,68 @@ function attach(visual: Visual, texture: IconTexture): void {
 	setMeshVisible(visual.mesh, true);
 }
 
+/**
+ * Put a marker where its belt's hop progress says it is: 0 = centered on this
+ * belt, 1 = centered on the next block.
+ *
+ * Progress is clamped because a belt blocked by a full downstream belt keeps
+ * accumulating past 1 in the simulation. Reading the live record each frame
+ * is what makes the item glide instead of hopping block to block.
+ */
+function setMarkerPosition(visual: Visual): void {
+	const belt = visual.belt;
+	const progress = Math.max(0, Math.min(1, belt.record.carriedProgress));
+	const [dx, dz] = facingDelta(beltFacingForBlock(belt.blockId) ?? 0);
+	visual.mesh.position.x = belt.x + 0.5 + dx * progress;
+	visual.mesh.position.z = belt.z + 0.5 + dz * progress;
+}
+
+/** Slide every existing marker along its belt. Runs per frame, allocates nothing. */
+export function updateBeltItemPositions(): void {
+	for (const column of columns.values()) {
+		for (const visual of column.values()) setMarkerPosition(visual);
+	}
+}
+
+/** Reused tint buffer so the per-marker light sync allocates nothing. */
+const scratchTint: [number, number, number] = [0, 0, 0];
+/** Tint steps: float noise beyond this is invisible but would write uniforms. */
+const TINT_QUANTIZE = 16;
+
+/**
+ * Keep a marker's tint in step with the block light under it.
+ *
+ * One world lookup per marker per reconcile (10 Hz), pure math after it, and
+ * the material uniform is only written when the quantized colour changed.
+ * That is the basic caching that keeps a large factory from churning uniform
+ * writes; light transitions are smooth, so the quantization is invisible.
+ */
+function syncMarkerLight(visual: Visual): void {
+	const belt = visual.belt;
+	packedLightToTint(getLightByWorldCoords(belt.x, belt.y, belt.z), scratchTint);
+	for (let i = 0; i < 3; i++) {
+		scratchTint[i] = Math.round(scratchTint[i] * TINT_QUANTIZE) / TINT_QUANTIZE;
+	}
+	if (
+		scratchTint[0] === visual.tint[0] &&
+		scratchTint[1] === visual.tint[1] &&
+		scratchTint[2] === visual.tint[2]
+	) {
+		return;
+	}
+	visual.tint[0] = scratchTint[0];
+	visual.tint[1] = scratchTint[1];
+	visual.tint[2] = scratchTint[2];
+	setShaderVector3(visual.material, "tintColor", visual.tint);
+}
+
 function createVisual(
-	x: number,
-	y: number,
-	z: number,
+	belt: BeltItemSource,
 	itemId: number,
 	spec: SpriteSpec,
 ): Visual {
 	const mesh = createMarkerMesh();
-	mesh.position.set(x + 0.5, y + MARKER_Y_OFFSET, z + 0.5);
+	mesh.position.y = belt.y + MARKER_Y_OFFSET;
 	if (!Number.isNaN(lastRotation)) mesh.rotation.y = lastRotation;
 
 	const material = acquireSpriteMaterial(spec.url);
@@ -177,9 +243,13 @@ function createVisual(
 		material,
 		iconUrl: spec.url,
 		itemId,
+		belt,
+		tint: [0, 0, 0],
 		alive: true,
 		stamp: generation,
 	};
+	setMarkerPosition(visual);
+	syncMarkerLight(visual);
 
 	const ready = readyTextures.get(spec.url);
 	if (ready) {
@@ -248,6 +318,10 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 
 		if (existing) {
 			if (existing.itemId === carried.itemId) {
+				// The tracked machine can be replaced in place; keep the
+				// reference current so the glide reads the live record.
+				existing.belt = belt;
+				syncMarkerLight(existing);
 				existing.stamp = stamp;
 				touched++;
 				continue;
@@ -259,9 +333,7 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 		}
 
 		const visual = createVisual(
-			belt.x,
-			belt.y,
-			belt.z,
+			belt,
 			carried.itemId,
 			spriteSpecFor(carried.itemId),
 		);

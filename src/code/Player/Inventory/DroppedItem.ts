@@ -25,6 +25,7 @@ import {
 	getLightByWorldCoords,
 	resolveBlockAtWorldCoordsInto,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
+import { packedLightToTint } from "@/code/World/Chunk/LightTint";
 import {
 	_voxelResolveScratch,
 	Axis as ColliderAxis,
@@ -32,7 +33,6 @@ import {
 	UNLOADED_SOLID_RESOLVE,
 	VoxelAabbCollider,
 } from "@/code/World/Collision/VoxelAabbCollider";
-import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 import {
 	FACE_NX,
 	FACE_NY,
@@ -513,7 +513,6 @@ const ITEM_NAME_AABB: string = "droppedItemAABB";
 
 // Pre-compute constants
 const REACH_DISTANCE_SQ = REACH_AURA;
-const LIGHT_NORMALIZE_MUL = 1.0 / 15.0;
 
 // OPTIMIZATION: Share a single block sampler to prevent function closures per item
 const SHARED_BLOCK_SAMPLER = createVoxelColliderBlockSampler(
@@ -635,8 +634,6 @@ export class DroppedItem implements IUsable {
 	static readonly AIR_DAMPING_PER_SEC = 1.8;
 	static readonly GROUND_DAMPING_PER_SEC = 8.0;
 	static readonly MIN_SPEED = 0.03;
-	static readonly SKY_LIGHT_COLOR = vec3(0.8, 0.8, 0.8);
-	static readonly BLOCK_LIGHT_COLOR = vec3(0.9, 0.6, 0.2);
 
 	static sizeFor(stackSize: number): number {
 		return 0.25 + stackSize * 0.009;
@@ -1115,25 +1112,7 @@ export class DroppedItem implements IUsable {
 	}
 
 	private _applyTintFromPackedLight(packedLight: number): void {
-		const skyLight = ((packedLight >> 4) & 0xf) * LIGHT_NORMALIZE_MUL;
-		const blockLight = (packedLight & 0xf) * LIGHT_NORMALIZE_MUL;
-
-		const sunElevation = -GLOBAL_VALUES.skyLightDirection.y + 0.1;
-		const sunLightIntensity = Math.min(1.0, Math.max(0.0, sunElevation * 4.0));
-		const skyScale = sunLightIntensity + 0.3;
-
-		const skyR = skyLight * DroppedItem.SKY_LIGHT_COLOR.x * skyScale;
-		const skyG = skyLight * DroppedItem.SKY_LIGHT_COLOR.y * skyScale;
-		const skyB = skyLight * DroppedItem.SKY_LIGHT_COLOR.z * skyScale;
-
-		const blockR = blockLight * DroppedItem.BLOCK_LIGHT_COLOR.x;
-		const blockG = blockLight * DroppedItem.BLOCK_LIGHT_COLOR.y;
-		const blockB = blockLight * DroppedItem.BLOCK_LIGHT_COLOR.z;
-
-		this._tint[0] = Math.min(1.0, Math.max(0.3, skyR + blockR));
-		this._tint[1] = Math.min(1.0, Math.max(0.3, skyG + blockG));
-		this._tint[2] = Math.min(1.0, Math.max(0.3, skyB + blockB));
-
+		packedLightToTint(packedLight, this._tint);
 		setShaderVector3(this._material, "tintColor", this._tint);
 	}
 

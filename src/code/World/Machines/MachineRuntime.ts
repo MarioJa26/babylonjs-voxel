@@ -1,5 +1,8 @@
 import type { Vec3 } from "@/code/Engine";
-import { syncBeltItemVisuals } from "./BeltItemVisuals";
+import {
+	syncBeltItemVisuals,
+	updateBeltItemPositions,
+} from "./BeltItemVisuals";
 import {
 	type BeltNode,
 	beltKey,
@@ -212,6 +215,10 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 		}
 		syncBeltItemVisuals(markerScratch);
 	}
+
+	// Glide: positions follow the belt progress every frame; the (more
+	// expensive) marker reconcile above stays at 10 Hz.
+	updateBeltItemPositions();
 
 	saveAccumulator += dtSec;
 	if (saveAccumulator >= SAVE_INTERVAL_SEC) {
