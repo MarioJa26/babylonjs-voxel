@@ -138,3 +138,28 @@ export function moveStack(
 
 	return { source: nextSource, target: nextTarget, moved };
 }
+
+// ─── Record fingerprints ───
+
+function stackSignature(value: ItemStack | null | undefined): string {
+	return value === null || value === undefined
+		? "-"
+		: `${value.itemId}x${value.stackSize}`;
+}
+
+/**
+ * Cheap fingerprint of the persisted parts of a record.
+ *
+ * Progress fractions and carried progress are excluded on purpose: they
+ * change every tick but are not worth a localStorage write. Anything that
+ * changes what a save would restore is included.
+ */
+export function machineSignature(record: MachineRecord): string {
+	let inputs = "";
+	const list = record.inputs;
+	for (let i = 0; i < list.length; i++) {
+		if (i > 0) inputs += ",";
+		inputs += stackSignature(list[i]);
+	}
+	return `${record.facing}|${record.burnRemaining}|${record.progress}|${record.targetId}|${stackSignature(record.carried)}|${stackSignature(record.output)}|${stackSignature(record.fuel)}|${inputs}`;
+}

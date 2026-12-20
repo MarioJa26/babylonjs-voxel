@@ -336,3 +336,72 @@ export function forgetMachine(x: number, y: number, z: number): void {
 		saveAll();
 	}
 }
+
+// ─── Machine index ───
+//
+// A flat list of every known machine position. Restored at startup so a
+// factory comes back without a chunk scan; the belt graph and power networks
+// are derived from it. Kept separate from the records so it stays tiny.
+
+const INDEX_KEY = "b102.machineIndex.v1";
+
+export type SavedMachineIndexEntry = {
+	x: number;
+	y: number;
+	z: number;
+	blockId: number;
+};
+
+/** Read a record without knowing its kind (used by the index restore). */
+export function peekMachineRecord(
+	x: number,
+	y: number,
+	z: number,
+): MachineRecord | undefined {
+	const saved = loadAll().get(posKey(x, y, z));
+	return saved === undefined ? undefined : structuredClone(saved);
+}
+
+export function saveMachineIndex(
+	entries: Iterable<SavedMachineIndexEntry>,
+): void {
+	if (typeof window === "undefined") return;
+	try {
+		window.localStorage.setItem(INDEX_KEY, JSON.stringify([...entries]));
+	} catch (error) {
+		console.warn("MachineManager: failed to save the machine index.", error);
+	}
+}
+
+export function loadMachineIndex(): SavedMachineIndexEntry[] {
+	if (typeof window === "undefined") return [];
+	try {
+		const raw = window.localStorage.getItem(INDEX_KEY);
+		if (!raw) return [];
+		const parsed: unknown = JSON.parse(raw);
+		if (!Array.isArray(parsed)) return [];
+		const entries: SavedMachineIndexEntry[] = [];
+		for (const value of parsed) {
+			if (value === null || typeof value !== "object") continue;
+			const entry = value as Partial<SavedMachineIndexEntry>;
+			if (
+				!Number.isInteger(entry.x) ||
+				!Number.isInteger(entry.y) ||
+				!Number.isInteger(entry.z) ||
+				!Number.isInteger(entry.blockId)
+			) {
+				continue;
+			}
+			entries.push({
+				x: entry.x as number,
+				y: entry.y as number,
+				z: entry.z as number,
+				blockId: entry.blockId as number,
+			});
+		}
+		return entries;
+	} catch (error) {
+		console.warn("MachineManager: failed to load the machine index.", error);
+		return [];
+	}
+}
