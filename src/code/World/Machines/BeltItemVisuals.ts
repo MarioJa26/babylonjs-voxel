@@ -1,13 +1,18 @@
 /**
  * Cheap 2D item marker above belts.
  *
- * One billboard quad per carrying belt block, using the same shared geometry
- * and pooled sprite material as dropped items, and one cached icon texture per
+ * One billboard quad per carried item, using the same shared geometry and
+ * pooled sprite material as dropped items, and one cached icon texture per
  * item type. No physics; this is a readability aid, not a full item entity.
  *
+ * Markers key on the carried stack object, not the belt block: the simulation
+ * moves that object along the line, so a marker follows its item across
+ * hand-offs instead of resetting to the back of the next belt.
+ *
  * Performance notes (hot path is syncBeltItemVisuals):
- * - Zero steady-state allocations: numeric keys (no template strings), a
- *   generation stamp instead of a per-call Set, no closures when nothing changes.
+ * - Zero steady-state allocations: object-identity keys (no template strings),
+ *   a generation stamp instead of a per-call Set, no closures when nothing
+ *   changes.
  * - Quad meshes are not pooled: removing a mesh from its last scene retires
  *   its GPU buffers permanently, so a recycled mesh would be disposed (or
  *   have its buffers destroyed under a live marker). Each marker owns one.
@@ -92,8 +97,13 @@ const GLIDE_SPAN = 0.9;
 /** Radians. Below this the yaw rewrite is visually imperceptible. */
 const ROTATION_EPSILON = 1e-3;
 
-/** x/z column key -> (y -> marker). Exact for any y; no packed-range limit. */
-const columns = new Map<number, Map<number, Visual>>();
+/**
+ * Marker per carried stack object. Keying by identity (not by belt block)
+ * means a marker follows its item across hand-offs: on a packed line every
+ * belt replaces its item in the same tick, and a position key would reset
+ * each marker from the front edge to the back edge.
+ */
+const items = new Map<object, Visual>();
 let visualCount = 0;
 const spriteSpecCache = new Map<number, SpriteSpec>();
 /** Loaded icon textures, so repeat markers bind with no async hop. */
@@ -101,14 +111,6 @@ const readyTextures = new Map<string, IconTexture>();
 
 let generation = 0;
 let lastRotation = Number.NaN;
-
-/**
- * Pack x/z into one safe-integer key (26 bits each, +-33M blocks). y is not
- * packed; it indexes the inner map, so it is unbounded.
- */
-function columnKey(x: number, z: number): number {
-	return (x + 33554432) * 67108864 + (z + 33554432);
-}
 
 /**
  * How to draw an item's marker.
@@ -193,9 +195,7 @@ function setMarkerPosition(visual: Visual): void {
 
 /** Slide every existing marker along its belt. Runs per frame, allocates nothing. */
 export function updateBeltItemPositions(): void {
-	for (const column of columns.values()) {
-		for (const visual of column.values()) setMarkerPosition(visual);
-	}
+	for (const visual of items.values()) setMarkerPosition(visual);
 }
 
 /** Reused tint buffer so the per-marker light sync allocates nothing. */
@@ -315,71 +315,51 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 	let touched = 0;
 
 	for (const belt of belts) {
-		const ck = columnKey(belt.x, belt.z);
-		let column = columns.get(ck);
-		const existing = column?.get(belt.y);
 		const carried = belt.record.carried;
+		if (carried === null) continue;
 
-		if (carried === null) {
-			if (existing && column) {
-				disposeVisual(existing);
-				column.delete(belt.y);
-				visualCount--;
-				if (column.size === 0) columns.delete(ck);
-			}
-			continue;
+		let visual = items.get(carried);
+		if (visual !== undefined && visual.itemId !== carried.itemId) {
+			// Defensive: a stack object should never change its item id, but
+			// a stale binding must not show the wrong icon.
+			disposeVisual(visual);
+			items.delete(carried);
+			visualCount--;
+			visual = undefined;
 		}
 
-		if (existing) {
-			if (existing.itemId === carried.itemId) {
-				// The tracked machine can be replaced in place; keep the
-				// reference current so the glide reads the live record.
-				existing.belt = belt;
-				syncMarkerLight(existing);
-				existing.stamp = stamp;
-				touched++;
-				continue;
-			}
-			// Replaced in place below: the marker count is unchanged.
-			disposeVisual(existing);
-		} else {
+		if (visual === undefined) {
+			visual = createVisual(
+				belt,
+				carried.itemId,
+				spriteSpecFor(carried.itemId),
+			);
+			items.set(carried, visual);
 			visualCount++;
+		} else {
+			// The tracked machine can be replaced in place; keep the
+			// reference current so the glide reads the live record.
+			visual.belt = belt;
+			syncMarkerLight(visual);
 		}
-
-		const visual = createVisual(
-			belt,
-			carried.itemId,
-			spriteSpecFor(carried.itemId),
-		);
 		visual.stamp = stamp;
-		if (!column) {
-			column = new Map();
-			columns.set(ck, column);
-		}
-		column.set(belt.y, visual);
 		touched++;
 	}
 
-	// Drop markers for belts that left the tracked set. Every surviving marker
+	// Drop markers whose item left the tracked set. Every surviving marker
 	// was stamped above, so when the counts match there is nothing to sweep.
 	if (touched !== visualCount) {
-		for (const [ck, column] of columns) {
-			for (const [y, visual] of column) {
-				if (visual.stamp !== stamp) {
-					disposeVisual(visual);
-					column.delete(y);
-					visualCount--;
-				}
-			}
-			if (column.size === 0) columns.delete(ck);
+		for (const [stack, visual] of items) {
+			if (visual.stamp === stamp) continue;
+			disposeVisual(visual);
+			items.delete(stack);
+			visualCount--;
 		}
 	}
 
 	if (rotationDirty) {
-		for (const column of columns.values()) {
-			for (const visual of column.values()) {
-				visual.mesh.rotation.y = lastRotation;
-			}
+		for (const visual of items.values()) {
+			visual.mesh.rotation.y = lastRotation;
 		}
 	}
 }

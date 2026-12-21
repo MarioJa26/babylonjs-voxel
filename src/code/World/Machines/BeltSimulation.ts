@@ -121,8 +121,12 @@ export function stepBelts(
 		if (next !== undefined) {
 			// The next belt is the only path: wait when it is occupied.
 			if (next.record.carried !== null) continue;
-			// Copy: belts must never share a stack object.
-			next.record.carried = { ...carried };
+			// Move the stack object itself: the source is cleared in the same
+			// step, so no two belts ever share it, and the item keeps its
+			// identity across the hop. Belt markers key on that identity, so
+			// a marker follows its item instead of resetting to the back of
+			// the next belt.
+			next.record.carried = carried;
 			next.record.carriedProgress = 0;
 			node.record.carried = null;
 			node.record.carriedProgress = 0;
