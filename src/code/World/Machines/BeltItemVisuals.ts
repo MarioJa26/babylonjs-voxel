@@ -213,7 +213,12 @@ const TINT_QUANTIZE = 16;
  */
 function syncMarkerLight(visual: Visual): void {
 	const belt = visual.belt;
-	packedLightToTint(getLightByWorldCoords(belt.x, belt.y, belt.z), scratchTint);
+	// The belt block is solid and stores no light: sample the air block the
+	// marker actually hovers in, one above the belt.
+	packedLightToTint(
+		getLightByWorldCoords(belt.x, belt.y + 1, belt.z),
+		scratchTint,
+	);
 	for (let i = 0; i < 3; i++) {
 		scratchTint[i] = Math.round(scratchTint[i] * TINT_QUANTIZE) / TINT_QUANTIZE;
 	}
