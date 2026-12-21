@@ -84,6 +84,11 @@ type Visual = {
 const DIFFUSE_ATLAS_URL = "/texture/diffuse_atlas.png";
 const MARKER_SCALE = 0.5;
 const MARKER_Y_OFFSET = 1.25;
+/**
+ * Fraction of a block an item travels across its belt (back edge → front
+ * edge). Kept just under 1 so the sprite never straddles the block boundary.
+ */
+const GLIDE_SPAN = 0.9;
 /** Radians. Below this the yaw rewrite is visually imperceptible. */
 const ROTATION_EPSILON = 1e-3;
 
@@ -167,19 +172,23 @@ function attach(visual: Visual, texture: IconTexture): void {
 }
 
 /**
- * Put a marker where its belt's hop progress says it is: 0 = centered on this
- * belt, 1 = centered on the next block.
+ * Put a marker where its belt's hop progress says it is: progress 0 is the
+ * belt's back edge, 1 its front edge.
  *
- * Progress is clamped because a belt blocked by a full downstream belt keeps
- * accumulating past 1 in the simulation. Reading the live record each frame
- * is what makes the item glide instead of hopping block to block.
+ * Mapping the full block (not center → next center) keeps the item ON its
+ * belt: a jammed belt accumulates progress past 1, and the next block may not
+ * even be a belt (line end into a machine), so gliding into it would float the
+ * item past the belt end. The span is slightly under a block so the sprite
+ * never straddles the boundary; at a hand-off the next belt starts at its own
+ * back edge, a few centimetres away, so the step is barely visible.
  */
 function setMarkerPosition(visual: Visual): void {
 	const belt = visual.belt;
 	const progress = Math.max(0, Math.min(1, belt.record.carriedProgress));
 	const [dx, dz] = facingDelta(beltFacingForBlock(belt.blockId) ?? 0);
-	visual.mesh.position.x = belt.x + 0.5 + dx * progress;
-	visual.mesh.position.z = belt.z + 0.5 + dz * progress;
+	const offset = (progress - 0.5) * GLIDE_SPAN;
+	visual.mesh.position.x = belt.x + 0.5 + dx * offset;
+	visual.mesh.position.z = belt.z + 0.5 + dz * offset;
 }
 
 /** Slide every existing marker along its belt. Runs per frame, allocates nothing. */
