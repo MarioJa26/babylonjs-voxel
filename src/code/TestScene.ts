@@ -12,9 +12,11 @@ import {
 } from "@/code/Engine";
 import { applyAudioSettings } from "./Audio/AudioManager";
 import { Arrow } from "./Entities/Arrow/Arrow";
+import { CustomBoat } from "./Entities/Boats/CustomBoat";
 import { createMayaDungeonEncounter } from "./Entities/Maya/MayaDungeonEncounter";
 import { preloadMobSkins } from "./Entities/Mobs/MobInstancePool";
 import { createMobCoordinator } from "./Entities/Mobs/MobSetup";
+import { GenerationParams } from "./Generation/NoiseAndParameters/GenerationParams";
 import { setTerrainSeed } from "./Generation/Surface/TerrainHeightMap";
 import { computeSeedAsInt } from "./Generation/WorldSeed";
 import { beginFrameClock } from "./Lib/FrameClock";
@@ -152,6 +154,14 @@ export class TestScene {
 				serverNick,
 			);
 		}
+
+		// Register the boat chunk-entity loader before chunks restore their
+		// saved entities. It used to be registered lazily from a CustomBoat
+		// constructor - but after a reload no boat exists yet to register it,
+		// so every saved boat stayed unresolved and vanished from the world.
+		// Registering now both covers future chunk loads and retries chunks
+		// that were already loaded during world init.
+		CustomBoat.configureChunkReloadContext(player, GenerationParams.SEA_LEVEL);
 
 		/*
 		 * Initialization can involve world loading and network setup. Check

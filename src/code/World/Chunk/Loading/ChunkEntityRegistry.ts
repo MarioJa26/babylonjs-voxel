@@ -48,7 +48,7 @@ export class ChunkEntityRegistry<TEntity> {
 	private readonly pendingReloads = new Map<bigint, SavedChunkEntityData[]>();
 	private readonly loaders = new Map<string, ChunkEntityLoader>();
 
-	private restoringChunkEntities = false;
+	private restoringChunkIds = new Set<bigint>();
 	private chunkLoadedHookInstalled = false;
 	private previousChunkLoadedHook: ((chunk: Chunk) => void) | null = null;
 
@@ -144,9 +144,12 @@ export class ChunkEntityRegistry<TEntity> {
 	 * Any payloads with no registered loader are kept so they can be retried later.
 	 */
 	public async restoreEntitiesForChunk(chunk: Chunk): Promise<void> {
-		if (this.restoringChunkEntities) return;
+		// Per chunk, not global: a loader registration retries every loaded
+		// chunk at once, and a global guard would restore only the first one
+		// (the rest would stay pending until their chunk reloaded).
+		if (this.restoringChunkIds.has(chunk.id)) return;
 
-		this.restoringChunkEntities = true;
+		this.restoringChunkIds.add(chunk.id);
 		try {
 			const inMemory = this.pendingReloads.get(chunk.id);
 			const serializedEntities =
@@ -168,7 +171,7 @@ export class ChunkEntityRegistry<TEntity> {
 				this.pendingReloads.delete(chunk.id);
 			}
 		} finally {
-			this.restoringChunkEntities = false;
+			this.restoringChunkIds.delete(chunk.id);
 		}
 	}
 
