@@ -1005,6 +1005,18 @@ export class LevelDbChunkStore implements ChunkStorage {
 		const value = await db.get(storageKey);
 		if (value == null) return undefined;
 
+		/*
+		 * The browser backend compresses binary values on put (the node
+		 * backend stores them raw), so only there must the bytes be decoded.
+		 * Handing back compressed bytes made deserializeEntities fail its
+		 * JSON parse and silently return an empty entity list (boats and
+		 * mobs never came back after a reload).
+		 */
+		if (this.isBrowser && value instanceof Uint8Array) {
+			const decoded = await this.decodeStoredValue(value);
+			if (decoded !== undefined) return decoded;
+		}
+
 		return value instanceof Uint8Array
 			? value
 			: metaTextEncoder.encode(String(value));
