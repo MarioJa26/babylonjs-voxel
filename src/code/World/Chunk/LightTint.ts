@@ -14,16 +14,28 @@ const SKY_LIGHT_COLOR = [0.8, 0.8, 0.8] as const;
 const BLOCK_LIGHT_COLOR = [0.9, 0.6, 0.2] as const;
 /** Darkest a sprite can get: keeps items readable in unlit caves. */
 const MIN_TINT = 0.3;
+/**
+ * Diffuse darkening per unit wetness, matching the entity/terrain-cutout
+ * rain shading (`PlayerModel.packedLightToLightColor`, ChunkMesher's
+ * `cutoutWetDiffuseMul`) so sprites dim like the ground they sit on.
+ */
+const WET_DIFFUSE_DARKENING = 0.35;
 
 /**
  * Convert a packed light value into an RGB tint, written into `out`.
  *
  * Sky light is scaled by the sun elevation (dimmer at night, warm block light
  * unaffected); `out` is reused by callers to avoid per-frame allocations.
+ *
+ * `wetness` (0..1, the environment's effective wetness) applies the same
+ * rain dimming as the terrain shaders, after the minimum-tint clamp so even
+ * unlit sprites darken in the rain. Callers that keep their previous look
+ * (dropped items) omit it, which leaves the tint exactly as before.
  */
 export function packedLightToTint(
 	packedLight: number,
 	out: [number, number, number],
+	wetness = 0,
 ): [number, number, number] {
 	const skyLight = ((packedLight >> 4) & 0xf) * LIGHT_NORMALIZE_MUL;
 	const blockLight = (packedLight & 0xf) * LIGHT_NORMALIZE_MUL;
@@ -41,8 +53,10 @@ export function packedLightToTint(
 	const blockG = blockLight * BLOCK_LIGHT_COLOR[1];
 	const blockB = blockLight * BLOCK_LIGHT_COLOR[2];
 
-	out[0] = Math.min(1, Math.max(MIN_TINT, skyR + blockR));
-	out[1] = Math.min(1, Math.max(MIN_TINT, skyG + blockG));
-	out[2] = Math.min(1, Math.max(MIN_TINT, skyB + blockB));
+	const wetScale = 1 - wetness * WET_DIFFUSE_DARKENING;
+
+	out[0] = Math.min(1, Math.max(MIN_TINT, skyR + blockR)) * wetScale;
+	out[1] = Math.min(1, Math.max(MIN_TINT, skyG + blockG)) * wetScale;
+	out[2] = Math.min(1, Math.max(MIN_TINT, skyB + blockB)) * wetScale;
 	return out;
 }

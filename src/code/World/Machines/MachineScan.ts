@@ -19,14 +19,23 @@ import {
 import { packCoords } from "@/code/World/Chunk/DataStructures/ChunkCoords";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 import {
+	getMachineHosts,
+	hostRuntimeCoords,
+	isMachineHostRegistered,
+	type MachineAddress,
+	type MachineHost,
+} from "./MachineHost";
+import {
 	beltFacingForBlock,
 	forgetMachine,
 	getMachineRecord,
 	machineKindForBlock,
+	splitterFacingForBlock,
 } from "./MachineManager";
 import {
 	createTracked,
 	key,
+	markBeltTopologyDirty,
 	markTrackedSetChanged,
 	type TrackedMachine,
 	tracked,
@@ -197,6 +206,7 @@ function scanChunkStep(): void {
 			// (the machine shape rotates with it).
 			const record = getMachineRecord(x, y, z, kind);
 			record.facing = (beltFacingForBlock(blockId) ??
+				splitterFacingForBlock(blockId) ??
 				getBlockStateByWorldCoords(x, y, z) & 3) as typeof record.facing;
 
 			markTrackedSetChanged();
@@ -228,6 +238,140 @@ export function invalidateMachineChunkAt(
 	if (!pendingChunkSet.has(k)) {
 		pendingChunkSet.add(k);
 		pendingChunks.push(k);
+	}
+}
+
+// ─── Machine hosts (boats) ───
+// A host registers itself when created (BoatChunk constructor). The runtime
+// subscribes once per host, scans its local block grid and then follows its
+// block changes. Host machine records live with the host, not in the store.
+
+const hostUnsubscribes = new Map<MachineHost, () => void>();
+/** Scratch address for host coordinate conversion (never retained). */
+const hostAddress: MachineAddress = {
+	host: null,
+	x: 0,
+	y: 0,
+	z: 0,
+	lx: 0,
+	ly: 0,
+	lz: 0,
+};
+
+function addHostMachine(
+	host: MachineHost,
+	lx: number,
+	ly: number,
+	lz: number,
+	blockId: number,
+	blockState: number,
+): void {
+	const kind = machineKindForBlock(blockId);
+	if (kind === undefined) return;
+
+	hostRuntimeCoords(host, lx, ly, lz, hostAddress);
+	const k = key(hostAddress.x, hostAddress.y, hostAddress.z);
+	if (tracked.has(k)) return;
+
+	const record = host.getHostMachineRecord(lx, ly, lz, kind);
+	record.facing = (beltFacingForBlock(blockId) ??
+		blockState & 3) as typeof record.facing;
+
+	markTrackedSetChanged();
+	tracked.set(
+		k,
+		createTracked(
+			hostAddress.x,
+			hostAddress.y,
+			hostAddress.z,
+			blockId,
+			kind,
+			record,
+			host,
+			lx,
+			ly,
+			lz,
+		),
+	);
+}
+
+/** One-time full scan of a host's block grid (32^3, only on creation). */
+function scanHost(host: MachineHost): void {
+	for (let ly = 0; ly < Chunk.SIZE; ly++) {
+		for (let lz = 0; lz < Chunk.SIZE; lz++) {
+			for (let lx = 0; lx < Chunk.SIZE; lx++) {
+				const blockId = host.getBlockLocal(lx, ly, lz);
+				if (blockId === 0) continue;
+				addHostMachine(
+					host,
+					lx,
+					ly,
+					lz,
+					blockId,
+					host.getBlockStateLocal(lx, ly, lz),
+				);
+			}
+		}
+	}
+}
+
+/** A block was placed/broken/rotated on a host: follow it. */
+function onHostBlockChanged(
+	host: MachineHost,
+	lx: number,
+	ly: number,
+	lz: number,
+	blockId: number,
+	blockState: number,
+): void {
+	const kind = machineKindForBlock(blockId);
+	hostRuntimeCoords(host, lx, ly, lz, hostAddress);
+	const k = key(hostAddress.x, hostAddress.y, hostAddress.z);
+	const existing = tracked.get(k);
+
+	if (kind === undefined) {
+		if (existing !== undefined) {
+			host.forgetHostMachineRecord(lx, ly, lz);
+			tracked.delete(k);
+			markTrackedSetChanged();
+		}
+		return;
+	}
+
+	if (existing !== undefined) {
+		if (existing.kind === kind) {
+			// Rotation or same-machine swap: keep the record, update the block.
+			existing.blockId = blockId;
+			existing.record.facing = (beltFacingForBlock(blockId) ??
+				blockState & 3) as typeof existing.record.facing;
+			existing.sleep = 0;
+			markBeltTopologyDirty();
+			return;
+		}
+		// A different machine kind: the old record does not apply.
+		host.forgetHostMachineRecord(lx, ly, lz);
+		tracked.delete(k);
+	}
+
+	addHostMachine(host, lx, ly, lz, blockId, blockState);
+}
+
+function syncMachineHosts(): void {
+	for (const host of getMachineHosts()) {
+		if (hostUnsubscribes.has(host)) continue;
+		hostUnsubscribes.set(
+			host,
+			host.subscribeBlockChanges((lx, ly, lz, blockId, blockState) =>
+				onHostBlockChanged(host, lx, ly, lz, blockId, blockState),
+			),
+		);
+		scanHost(host);
+	}
+	// Drop hosts that were disposed (delete while iterating is safe).
+	for (const host of hostUnsubscribes.keys()) {
+		if (isMachineHostRegistered(host)) continue;
+		hostUnsubscribes.get(host)?.();
+		hostUnsubscribes.delete(host);
 	}
 }
 
@@ -281,6 +425,22 @@ function prune(dtSec: number): void {
 		}
 		const machine = step.value;
 
+		// Host machines (boats) validate against the host grid, not chunks.
+		if (machine.host !== null) {
+			const host = machine.host;
+			if (
+				isMachineHostRegistered(host) &&
+				host.getBlockLocal(machine.lx, machine.ly, machine.lz) ===
+					machine.blockId
+			) {
+				continue;
+			}
+			host.forgetHostMachineRecord(machine.lx, machine.ly, machine.lz);
+			tracked.delete(machine.key);
+			markTrackedSetChanged();
+			continue;
+		}
+
 		// Position never changes, so the packed chunk id is computed once.
 		let chunkId = machine.chunkId;
 		if (chunkId === null) {
@@ -317,6 +477,8 @@ export function updateMachineScan(
 	pz: number,
 	dtSec: number,
 ): void {
+	// Boats register themselves; follow any that appeared or were disposed.
+	syncMachineHosts();
 	maybeEnqueueChunks(px, py, pz, dtSec);
 	// Several layers per frame: a 32-layer chunk then registers in a few
 	// frames instead of half a second, which is what made machines take
@@ -327,6 +489,8 @@ export function updateMachineScan(
 
 /** Forget every chunk scanned so far (world reload / teardown). */
 export function clearScanState(): void {
+	for (const unsubscribe of hostUnsubscribes.values()) unsubscribe();
+	hostUnsubscribes.clear();
 	scannedChunks.clear();
 	pendingChunks.length = 0;
 	pendingChunkSet.clear();

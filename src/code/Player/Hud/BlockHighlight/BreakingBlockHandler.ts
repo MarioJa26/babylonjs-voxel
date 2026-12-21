@@ -14,14 +14,18 @@ import { notifyStationBlockBroken } from "@/code/World/BlockInventory/StationRun
 import type { StationKind } from "@/code/World/BlockInventory/StationTypes";
 import {
 	deleteBlock,
+	getBlockByWorldCoords,
 	getLightByWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import {
 	forgetMachine,
 	getMachineRecord,
 	isMachineBlock,
+	isSplitterBlock,
 	machineKindForBlock,
+	splitterFacingForBlock,
 } from "@/code/World/Machines/MachineManager";
+import { FACING_DELTAS } from "@/code/World/Machines/MachineTypes";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import {
 	canHarvestBlock,
@@ -137,6 +141,10 @@ export function getDroppedBlockId(
 	}
 	if (blockId >= BlockType.IronBeltNorth && blockId <= BlockType.IronBeltWest) {
 		return BlockType.IronBelt;
+	}
+	// Both splitter cells are one item in the economy.
+	if (isSplitterBlock(blockId)) {
+		return BlockType.Splitter;
 	}
 
 	if (blockId === BlockType.Grass001 || blockId === 14 || blockId === 51) {
@@ -667,6 +675,33 @@ export class BlockBreakingHandler {
 		if (stationKind !== undefined) {
 			notifyStationBlockBroken(x, y, z);
 			this.#spillStation(x, y, z, stationKind);
+		}
+
+		// A splitter is two cells but one machine: breaking either cell
+		// removes the pair (one drop, handled above) and spills the
+		// anchor's carried stack whichever cell was mined. The broken
+		// cell itself is already deleted above; clear+spill the other.
+		if (isSplitterBlock(blockId) && boatContext === null) {
+			const facing = splitterFacingForBlock(blockId) ?? 0;
+			const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
+			const leftId = getBlockByWorldCoords(x - rdx, y, z - rdz);
+			const rightId = getBlockByWorldCoords(x + rdx, y, z + rdz);
+			let other: { x: number; z: number; blockId: number } | null = null;
+			if (
+				leftId !== undefined &&
+				splitterFacingForBlock(leftId) === facing
+			) {
+				other = { x: x - rdx, z: z - rdz, blockId: leftId };
+			} else if (
+				rightId !== undefined &&
+				splitterFacingForBlock(rightId) === facing
+			) {
+				other = { x: x + rdx, z: z + rdz, blockId: rightId };
+			}
+			if (other !== null) {
+				deleteBlock(other.x, y, other.z);
+				this.#spillMachine(other.x, y, other.z, other.blockId);
+			}
 		}
 
 		if (isMachineBlock(blockId)) {

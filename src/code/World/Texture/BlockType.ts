@@ -176,6 +176,14 @@ export enum BlockType {
 	IronBeltEast = 180,
 	IronBeltSouth = 181,
 	IronBeltWest = 182,
+	// Splitter: a 2-wide belt block (anchor + partner cell to its right).
+	// Universal form plus directional variants, same pattern as belts.
+	// Order per tier is North, East, South, West (= facing 0-3).
+	Splitter = 183,
+	SplitterNorth = 184,
+	SplitterEast = 185,
+	SplitterSouth = 186,
+	SplitterWest = 187,
 }
 
 export const Hardness = {

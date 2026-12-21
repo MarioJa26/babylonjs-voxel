@@ -21,6 +21,10 @@ import {
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { tntBlastRadius } from "@/code/World/Explosion/ExplosionSim";
 import {
+	hostRuntimeCoords,
+	type MachineAddress,
+} from "@/code/World/Machines/MachineHost";
+import {
 	getMachineRecord,
 	isMachineBlock,
 	machineKindForBlock,
@@ -95,6 +99,9 @@ interface WorldBlockPosition {
 interface BoatDynamicContext {
 	kind?: unknown;
 	boatChunk?: BoatChunk;
+	localX?: number;
+	localY?: number;
+	localZ?: number;
 }
 
 interface BlockEditCallbacks {
@@ -168,6 +175,16 @@ export class Player {
 	#loopController!: PlayerLoopController;
 
 	#pickInFlight = false;
+	/** Scratch address for boat machine interactions (never retained). */
+	#boatMachineAddress: MachineAddress = {
+		host: null,
+		x: 0,
+		y: 0,
+		z: 0,
+		lx: 0,
+		ly: 0,
+		lz: 0,
+	};
 	#useHeld = false;
 	#lastUseRepeatMs = 0;
 
@@ -789,12 +806,35 @@ export class Player {
 			y: number;
 			z: number;
 			blockId: number;
+			dynamicContext?: unknown;
 		},
 		source: "key" | "mouse",
 	): void {
 		const { x, y, z } = floorBlockPosition(blockHit);
 		const kind = machineKindForBlock(blockHit.blockId);
 		if (kind === undefined) return;
+
+		// Boat blocks are addressed in the boat's local grid: their world
+		// position moves with the boat and is not a stable machine key.
+		const boatContext = blockHit.dynamicContext as BoatDynamicContext | null;
+		const boatChunk =
+			boatContext?.kind === "boatChunk" &&
+			boatContext.boatChunk !== undefined &&
+			boatContext.localX !== undefined &&
+			boatContext.localY !== undefined &&
+			boatContext.localZ !== undefined
+				? boatContext.boatChunk
+				: null;
+		const address: MachineAddress | null =
+			boatChunk === null
+				? null
+				: hostRuntimeCoords(
+						boatChunk,
+						boatContext?.localX as number,
+						boatContext?.localY as number,
+						boatContext?.localZ as number,
+						this.#boatMachineAddress,
+					);
 
 		const held =
 			this.#playerInventory.inventory[0][this.#playerHud.selectedHotbarSlot]
@@ -858,11 +898,21 @@ export class Player {
 		if (kind === MachineKind.Belt) {
 			// Mouse opens the belt section of the inventory; the use key pops
 			// the item off (or places one held item on an empty belt).
+			const bx = address?.x ?? x;
+			const by = address?.y ?? y;
+			const bz = address?.z ?? z;
 			if (source === "mouse") {
-				this.#playerHud.showBeltUI(x, y, z, blockHit.blockId);
+				this.#playerHud.showBeltUI(
+					bx,
+					by,
+					bz,
+					blockHit.blockId,
+					boatChunk,
+					address?.ly ?? y,
+				);
 				return;
 			}
-			this.#popOrPlaceBeltItem(x, y, z);
+			this.#popOrPlaceBeltItem(bx, by, bz, boatChunk, address?.ly ?? y);
 			return;
 		}
 
@@ -877,7 +927,13 @@ export class Player {
 	}
 
 	/** Use key on a belt: take the carried stack, or place one held item. */
-	#popOrPlaceBeltItem(x: number, y: number, z: number): void {
+	#popOrPlaceBeltItem(
+		x: number,
+		y: number,
+		z: number,
+		host: BoatChunk | null = null,
+		localY = y,
+	): void {
 		const record = getLiveMachineRecord(x, y, z, MachineKind.Belt);
 
 		if (record.carried !== null) {
@@ -896,7 +952,11 @@ export class Player {
 			if (held.stackSize <= 0) this.#playerInventory.deleteItem(held);
 		}
 
-		saveMachineRecord(x, y, z, record);
+		if (host !== null) {
+			host.saveHostMachineRecord(x, localY, z, record);
+		} else {
+			saveMachineRecord(x, y, z, record);
+		}
 		refreshTrackedMachine(x, y, z);
 	}
 

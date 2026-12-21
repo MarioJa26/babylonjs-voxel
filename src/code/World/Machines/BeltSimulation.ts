@@ -29,10 +29,42 @@ export type BeltNode = {
 	z: number;
 	blockId: number;
 	facing: Facing;
-	/** The live record fields a belt uses. */
-	record: { carried: ItemStack | null; carriedProgress: number };
+	/**
+	 * The live record fields a belt uses. `progress` is the splitter
+	 * alternation parity (0 = try primary output first, 1 = try the alt
+	 * output first); plain belts never touch it (see MachineTypes).
+	 */
+	record: {
+		carried: ItemStack | null;
+		carriedProgress: number;
+		progress?: number;
+		/**
+		 * Splitter only: entry lane of the carried stack (0 = behind the
+		 * anchor cell, 1 = behind the partner cell), set on entry. The
+		 * alternation parity in `progress` is kept per lane (bit 0/1), so
+		 * items arriving on one lane flip-flop outputs independently of
+		 * the other lane instead of phase-locking to it in a chain.
+		 */
+		targetId?: number;
+	};
 	/** Set by compileBelts: the belt this one feeds (null = line end). */
 	next?: BeltNode | null;
+	/**
+	 * Set by compileBelts: a splitter's second (partner-cell) output belt.
+	 * Null for plain belts and when no belt sits at the alt output.
+	 */
+	nextAlt?: BeltNode | null;
+	/**
+	 * Splitter only: offset from this node to the second output cell.
+	 * Presence marks the node as a splitter (two candidate outputs).
+	 */
+	altOffset?: readonly [number, number];
+	/**
+	 * Splitter only: offset to the partner cell. compileBelts registers
+	 * that position in its index pointing at this node, so a belt behind
+	 * the partner cell also feeds this splitter.
+	 */
+	aliasPos?: readonly [number, number];
 	/** Set by compileBelts: hop progress gained per tick. */
 	progressPerTick?: number;
 };
@@ -61,12 +93,28 @@ export function compileBelts(
 		index.set(packPos(node.x, node.y, node.z), list.length);
 		list.push(node);
 	}
+	// A splitter's partner cell aliases to the splitter node itself, so a
+	// belt behind the partner feeds the splitter. Never shadow a real node.
+	for (let i = 0; i < list.length; i++) {
+		const node = list[i];
+		if (node.aliasPos === undefined) continue;
+		const aliasKey = packPos(
+			node.x + node.aliasPos[0],
+			node.y,
+			node.z + node.aliasPos[1],
+		);
+		if (!index.has(aliasKey)) index.set(aliasKey, i);
+	}
 
 	const n = list.length;
 	// Reverse adjacency as intrusive linked lists: head[j] is the first belt
-	// feeding j, link[i] the next belt feeding the same target as i.
+	// feeding j, link[i] the next belt feeding the same target as i. A
+	// splitter has a second edge, so it needs a second pair of lists:
+	// one link slot per node cannot put it in two targets' lists at once.
 	const head = new Int32Array(n).fill(-1);
 	const link = new Int32Array(n).fill(-1);
+	const headAlt = new Int32Array(n).fill(-1);
+	const linkAlt = new Int32Array(n).fill(-1);
 	const queue = new Int32Array(n);
 	let tail = 0;
 
@@ -75,22 +123,45 @@ export function compileBelts(
 		const [dx, dz] = facingDelta(node.facing);
 		const j = index.get(packPos(node.x + dx, node.y, node.z + dz)) ?? -1;
 		node.next = j < 0 ? null : list[j];
+		node.nextAlt = null;
+		let k = -1;
+		if (node.altOffset !== undefined) {
+			k =
+				index.get(
+					packPos(node.x + node.altOffset[0], node.y, node.z + node.altOffset[1]),
+				) ?? -1;
+			node.nextAlt = k < 0 ? null : list[k];
+		}
 		node.progressPerTick = 1 / Math.max(1, hopTicksFor(node.blockId));
-		if (j < 0) {
+		if (j < 0 && k < 0) {
 			queue[tail++] = i;
 		} else {
-			link[i] = head[j];
-			head[j] = i;
+			if (j >= 0) {
+				link[i] = head[j];
+				head[j] = i;
+			}
+			if (k >= 0 && k !== j) {
+				linkAlt[i] = headAlt[k];
+				headAlt[k] = i;
+			}
 		}
 	}
 
 	// dist[i] = hops to the nearest line end (-1 = on a loop, never reached).
+	// Both of a splitter's edges enqueue it, so its distance is the minimum
+	// over its outputs.
 	const dist = new Int32Array(n).fill(-1);
 	for (let h = 0; h < tail; h++) dist[queue[h]] = 0;
 	let maxDist = 0;
 	for (let h = 0; h < tail; h++) {
 		const i = queue[h];
 		for (let u = head[i]; u >= 0; u = link[u]) {
+			if (dist[u] >= 0) continue;
+			dist[u] = dist[i] + 1;
+			if (dist[u] > maxDist) maxDist = dist[u];
+			queue[tail++] = u;
+		}
+		for (let u = headAlt[i]; u >= 0; u = linkAlt[u]) {
 			if (dist[u] >= 0) continue;
 			dist[u] = dist[i] + 1;
 			if (dist[u] > maxDist) maxDist = dist[u];
@@ -126,17 +197,50 @@ export function downstreamFirstOrder(
 const HOP_EPSILON = 1e-6;
 
 /**
+ * Entry lane for an item moving from `source` into splitter `target`:
+ * 1 when the item lands on the partner cell, 0 when it lands on the
+ * anchor. The landing cell is derived from the source's output (its
+ * front cell, or its alt-offset cell for a splitter feeder) — NOT from
+ * the source's own position, since a directly-chained splitter feeder
+ * sits behind the anchor yet delivers onto the partner cell.
+ */
+function splitterEntryLane(
+	source: BeltNode,
+	target: BeltNode,
+	outputIndex: number,
+): number {
+	if (target.aliasPos === undefined) return 0;
+	let landedX: number;
+	let landedZ: number;
+	if (outputIndex === 1 && source.altOffset !== undefined) {
+		landedX = source.x + source.altOffset[0];
+		landedZ = source.z + source.altOffset[1];
+	} else {
+		const [dx, dz] = facingDelta(source.facing);
+		landedX = source.x + dx;
+		landedZ = source.z + dz;
+	}
+	return landedX === target.x + target.aliasPos[0] &&
+		landedZ === target.z + target.aliasPos[1]
+		? 1
+		: 0;
+}
+
+/**
  * One simulation step over a compiled line (see compileBelts).
  *
  * @param order   belts, downstream-first, already linked
  * @param ticks   simulation ticks this step (20 Hz)
  * @param handOff pushes a stack out of the line (machine, chest, ...);
- *                returns how many items were accepted (0 when refused)
+ *                returns how many items were accepted (0 when refused).
+ *                `outputIndex` is 0 for the primary output, 1 for a
+ *                splitter's alt output (only differs when the front cell
+ *                in that direction is not a belt).
  */
 export function stepBeltsCompiled(
 	order: readonly BeltNode[],
 	ticks: number,
-	handOff: (node: BeltNode, stack: ItemStack) => number,
+	handOff: (node: BeltNode, stack: ItemStack, outputIndex: number) => number,
 ): void {
 	for (let i = 0; i < order.length; i++) {
 		const node = order[i];
@@ -152,31 +256,72 @@ export function stepBeltsCompiled(
 		record.carriedProgress = progress;
 		if (progress < 1 - HOP_EPSILON) continue;
 
-		const next = node.next;
-		if (next !== null && next !== undefined) {
-			const target = next.record;
-			// The next belt is the only path: wait when it is occupied.
-			if (target.carried !== null) continue;
-			// Move the stack object itself: the source is cleared in the same
-			// step, so no two belts ever share it, and the item keeps its
-			// identity across the hop. Belt markers key on that identity, so
-			// a marker follows its item instead of resetting to the back of
-			// the next belt.
-			target.carried = carried;
-			target.carriedProgress = 0;
-			record.carried = null;
-			record.carriedProgress = 0;
-			continue;
-		}
+		// A splitter tries its outputs in parity order and falls through to
+		// the other when the preferred one refuses; a plain belt has just
+		// the primary candidate. Parity lives in record.progress, one bit
+		// per ENTRY lane (bit 0 = items that entered behind the anchor,
+		// bit 1 = behind the partner; record.targetId holds the carried
+		// stack's lane), and a lane's bit is set to the OTHER output after
+		// a complete move. Per-lane parity matters in chains: with a
+		// single global bit, a splitter fed from both lines by an upstream
+		// splitter phase-locks — anchor-lane items always exit primary
+		// and partner-lane items always exit alt, never flip-flopping
+		// within their own line.
+		const isSplitter = node.altOffset !== undefined;
+		const lane = isSplitter ? ((record.targetId ?? 0) & 1) : 0;
+		const parity = isSplitter ? ((record.progress ?? 0) >> lane) & 1 : 0;
+		for (let attempt = 0; attempt < (isSplitter ? 2 : 1); attempt++) {
+			const outputIndex = isSplitter ? (parity + attempt) & 1 : 0;
+			const next = outputIndex === 0 ? node.next : node.nextAlt;
+			if (next !== null && next !== undefined) {
+				const target = next.record;
+				// Occupied output belt: wait — or, on a splitter, fall
+				// through to the other output this same tick.
+				if (target.carried !== null) continue;
+				// Move the stack object itself: the source is cleared in the
+				// same step, so no two belts ever share it, and the item
+				// keeps its identity across the hop. Belt markers key on
+				// that identity, so a marker follows its item instead of
+				// resetting to the back of the next belt.
+				target.carried = carried;
+				target.carriedProgress = 0;
+				// Arriving on a splitter: stamp the entry lane (behind the
+				// anchor vs behind its partner cell) for its parity bit.
+				if (next.altOffset !== undefined) {
+					target.targetId = splitterEntryLane(node, next, outputIndex);
+				}
+				record.carried = null;
+				record.carriedProgress = 0;
+				if (isSplitter) {
+					record.progress =
+						((record.progress ?? 0) & ~(1 << lane)) |
+						((outputIndex ^ 1) << lane);
+				}
+				break;
+			}
 
-		// Partial acceptance must never delete the rest: the sink reports how
-		// many items it took and the remainder stays on the belt.
-		const accepted = handOff(node, carried);
-		if (accepted >= carried.stackSize) {
-			record.carried = null;
-			record.carriedProgress = 0;
-		} else if (accepted > 0) {
-			carried.stackSize -= accepted;
+			// Line end in that direction: push out of the line.
+			// Partial acceptance must never delete the rest: the sink
+			// reports how many items it took and the remainder stays.
+			// A partial accept ends this node's step (no fall-through, no
+			// parity flip) so one stack never splits across two sinks in
+			// a single tick.
+			const accepted = handOff(node, carried, outputIndex);
+			if (accepted >= carried.stackSize) {
+				record.carried = null;
+				record.carriedProgress = 0;
+				if (isSplitter) {
+					record.progress =
+						((record.progress ?? 0) & ~(1 << lane)) |
+						((outputIndex ^ 1) << lane);
+				}
+				break;
+			}
+			if (accepted > 0) {
+				carried.stackSize -= accepted;
+				break;
+			}
+			// Refused: fall through to the splitter's other output.
 		}
 	}
 }
@@ -193,7 +338,7 @@ export function stepBelts(
 	belts: ReadonlyMap<string, BeltNode>,
 	ticks: number,
 	hopTicksFor: (blockId: number) => number,
-	handOff: (node: BeltNode, stack: ItemStack) => number,
+	handOff: (node: BeltNode, stack: ItemStack, outputIndex: number) => number,
 	order?: readonly string[],
 ): void {
 	const compiled = compileBelts(belts.values(), hopTicksFor);

@@ -14,6 +14,8 @@ import {
 	beltFacingForBlock,
 	facingFromYaw,
 	isIronBelt,
+	splitterBlockFor,
+	splitterFacingForBlock,
 } from "@/code/World/Machines/MachineManager";
 import { FACING_DELTAS, type Facing } from "@/code/World/Machines/MachineTypes";
 import {
@@ -110,7 +112,43 @@ function beltFacingForPlacement(
 		const [dx, dz] = FACING_DELTAS[facing];
 		const behindId = getBlockByWorldCoords(x - dx, y, z - dz);
 		if (behindId === undefined || behindId === 0) continue;
-		if (beltFacingForBlock(behindId) === facing) return facing as Facing;
+		if (
+			beltFacingForBlock(behindId) === facing ||
+			splitterFacingForBlock(behindId) === facing
+		) {
+			return facing as Facing;
+		}
+	}
+	return facingFromYaw(yaw);
+}
+
+/**
+ * Facing for a splitter about to be placed at (x, z) (its anchor cell).
+ * Like belts, continue an incoming line: a belt (or splitter) behind
+ * either cell already pointing along `facing`. Otherwise face the look
+ * direction.
+ */
+function splitterFacingForPlacement(
+	x: number,
+	y: number,
+	z: number,
+	yaw: number,
+): Facing {
+	for (let facing = 0; facing < 4; facing++) {
+		const [dx, dz] = FACING_DELTAS[facing];
+		const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
+		for (const behindId of [
+			getBlockByWorldCoords(x - dx, y, z - dz),
+			getBlockByWorldCoords(x + rdx - dx, y, z + rdz - dz),
+		]) {
+			if (behindId === undefined || behindId === 0) continue;
+			if (
+				beltFacingForBlock(behindId) === facing ||
+				splitterFacingForBlock(behindId) === facing
+			) {
+				return facing as Facing;
+			}
+		}
 	}
 	return facingFromYaw(yaw);
 }
@@ -414,7 +452,28 @@ export class Item implements IUsable {
 					worldCenter.y,
 					worldCenter.z,
 				);
-				boatCtx.boatChunk.setBlockLocal(plX, plY, plZ, blockId, blockState);
+				// Belts place as their directional variant (the top arrow is
+				// baked per direction); the boat's machine host registers the
+				// factory record from the block change.
+				let placedBoatBlockId = blockId;
+				let placedBoatState = blockState;
+				if (
+					blockId === BlockType.WoodenBelt ||
+					blockId === BlockType.IronBelt
+				) {
+					placedBoatBlockId = beltBlockFor(
+						isIronBelt(blockId),
+						facingFromYaw(yaw),
+					);
+					placedBoatState = 0;
+				}
+				boatCtx.boatChunk.setBlockLocal(
+					plX,
+					plY,
+					plZ,
+					placedBoatBlockId,
+					placedBoatState,
+				);
 				playPlace(
 					worldCenter.x,
 					worldCenter.y,
@@ -435,12 +494,24 @@ export class Item implements IUsable {
 		// direction. The top arrow is then correct from the first block.
 		let placedBlockId = blockId;
 		let placedState = blockState;
+		// A splitter is two cells: anchor here, partner one step right of
+		// facing. Both cells are written (and reported) for one item.
+		let splitterPartner: { x: number; z: number } | null = null;
 		if (blockId === BlockType.WoodenBelt || blockId === BlockType.IronBelt) {
 			placedBlockId = beltBlockFor(
 				isIronBelt(blockId),
 				beltFacingForPlacement(x, y, z, yaw),
 			);
 			placedState = 0;
+		} else if (blockId === BlockType.Splitter) {
+			const facing = splitterFacingForPlacement(x, y, z, yaw);
+			placedBlockId = splitterBlockFor(facing);
+			placedState = 0;
+			const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
+			const partnerId = getBlockByWorldCoords(x + rdx, y, z + rdz);
+			// Partner cell must be free (0 = air); refuse without consuming.
+			if (partnerId === undefined || partnerId !== 0) return;
+			splitterPartner = { x: x + rdx, z: z + rdz };
 		}
 
 		// Sample light BEFORE setBlock: the placed voxel is solid afterwards
@@ -450,6 +521,16 @@ export class Item implements IUsable {
 		playPlace(x + 0.5, y + 0.5, z + 0.5, blockId, packedLight);
 		playBlockPlace(blockId);
 		_onBlockPlaced?.(x, y, z, placedBlockId, placedState);
+		if (splitterPartner !== null) {
+			setBlock(splitterPartner.x, y, splitterPartner.z, placedBlockId, 0);
+			_onBlockPlaced?.(
+				splitterPartner.x,
+				y,
+				splitterPartner.z,
+				placedBlockId,
+				0,
+			);
+		}
 		if (player.stats.gamemode !== Gamemodes.Creative) {
 			player.playerInventory.removeItems(item.itemId, 1);
 		}

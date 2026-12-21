@@ -18,6 +18,7 @@ import {
 	BoatChunk,
 	type BoatChunkBlock,
 	type BoatChunkBounds,
+	type BoatMachineSnapshot,
 } from "@/code/World/Boat/BoatChunk";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
@@ -59,6 +60,8 @@ type SerializedBoatChunk = {
 		y: number;
 		z: number;
 	};
+	/** Factory machines built on the boat (they move and save with it). */
+	machines?: BoatMachineSnapshot[];
 };
 
 type CustomBoatSerializedPayload = {
@@ -314,6 +317,7 @@ export class CustomBoat implements IUsable {
 				);
 
 				restoredCustomVisualRoot = restoredBoatChunk.visualRoot;
+				restoredBoatChunk.restoreMachineRecords(data.boatChunk.machines);
 			}
 
 			new CustomBoat(context.player, context.waterLevel, spawnPosition, {
@@ -1027,6 +1031,7 @@ export class CustomBoat implements IUsable {
 							y: boatChunkSnapshot.center.y,
 							z: boatChunkSnapshot.center.z,
 						},
+						machines: boatChunkSnapshot.machines,
 					}
 				: undefined,
 		};

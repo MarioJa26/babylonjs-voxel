@@ -1,6 +1,7 @@
 import { BlockType } from "@/code/World/Texture/BlockType";
 import {
 	createMachineRecord,
+	FACING_DELTAS,
 	type Facing,
 	type ItemStack,
 	MachineKind,
@@ -37,6 +38,11 @@ export const MACHINE_KIND_BY_BLOCK: Readonly<
 	[BlockType.IronBeltEast]: MachineKind.Belt,
 	[BlockType.IronBeltSouth]: MachineKind.Belt,
 	[BlockType.IronBeltWest]: MachineKind.Belt,
+	[BlockType.Splitter]: MachineKind.Belt,
+	[BlockType.SplitterNorth]: MachineKind.Belt,
+	[BlockType.SplitterEast]: MachineKind.Belt,
+	[BlockType.SplitterSouth]: MachineKind.Belt,
+	[BlockType.SplitterWest]: MachineKind.Belt,
 	[BlockType.Loader]: MachineKind.Loader,
 	[BlockType.Assembler]: MachineKind.Assembler,
 	[BlockType.BurnerGenerator]: MachineKind.Generator,
@@ -62,6 +68,12 @@ export const BELT_HOP_TICKS: Readonly<Partial<Record<BlockType, number>>> = {
 	[BlockType.IronBeltEast]: 5,
 	[BlockType.IronBeltSouth]: 5,
 	[BlockType.IronBeltWest]: 5,
+	// Splitters run at the wooden tier speed in v1.
+	[BlockType.Splitter]: 10,
+	[BlockType.SplitterNorth]: 10,
+	[BlockType.SplitterEast]: 10,
+	[BlockType.SplitterSouth]: 10,
+	[BlockType.SplitterWest]: 10,
 };
 
 /** Whether a belt block belongs to the iron tier (legacy or directional). */
@@ -96,6 +108,59 @@ export function beltBlockFor(iron: boolean, facing: Facing): number {
 	const first = iron ? BlockType.IronBeltNorth : BlockType.WoodenBeltNorth;
 	return first + facing;
 }
+
+/** Whether a block is any splitter form (universal or directional). */
+export function isSplitterBlock(blockId: number): boolean {
+	return (
+		blockId === BlockType.Splitter ||
+		(blockId >= BlockType.SplitterNorth && blockId <= BlockType.SplitterWest)
+	);
+}
+
+/** Facing encoded in a splitter block. The universal splitter always faces 0. */
+export function splitterFacingForBlock(blockId: number): Facing | null {
+	if (
+		blockId >= BlockType.SplitterNorth &&
+		blockId <= BlockType.SplitterWest
+	) {
+		return (blockId - BlockType.SplitterNorth) as Facing;
+	}
+	if (blockId === BlockType.Splitter) return 0;
+	return null;
+}
+
+/** Block id for a splitter at a facing. */
+export function splitterBlockFor(facing: Facing): number {
+	return BlockType.SplitterNorth + facing;
+}
+
+/**
+ * Anchor cell of the splitter pair containing (x, y, z): a cell is the
+ * partner when the cell to its left (relative to facing) is a same-facing
+ * splitter, and the anchor otherwise. `blockIdAt` abstracts the lookup
+ * (tracked map in the runtime/transfer paths, world blocks in UI paths).
+ * Returns the position itself for non-splitter blocks.
+ */
+export function splitterAnchorPos(
+	x: number,
+	y: number,
+	z: number,
+	blockId: number,
+	blockIdAt: (x: number, y: number, z: number) => number | undefined,
+): { x: number; y: number; z: number } {
+	const facing = splitterFacingForBlock(blockId);
+	if (facing === null) return { x, y, z };
+	const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
+	const leftId = blockIdAt(x - rdx, y, z - rdz);
+	if (
+		leftId !== undefined &&
+		splitterFacingForBlock(leftId) === facing
+	) {
+		return { x: x - rdx, y, z: z - rdz };
+	}
+	return { x, y, z };
+}
+
 
 /**
  * Machine facing for a player looking along `yaw`.

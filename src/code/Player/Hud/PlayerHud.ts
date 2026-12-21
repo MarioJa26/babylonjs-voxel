@@ -32,6 +32,7 @@ import {
 } from "@/code/World/BlockInventory/BlockInventoryManager";
 import { StationUi } from "@/code/World/BlockInventory/StationUi";
 import { getLightByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
+import type { MachineHost } from "@/code/World/Machines/MachineHost";
 import { TextureDefinitions } from "@/code/World/Texture/TextureDefinitions";
 import MapFog from "../../Maps/MapFog";
 import { WorldEnvironment } from "../../Maps/WorldEnvironment";
@@ -2263,7 +2264,14 @@ export class PlayerHud {
 	#beltUi: BeltUi | null = null;
 	#previewColumn!: HTMLDivElement;
 
-	public showBeltUI(x: number, y: number, z: number, blockId: number): void {
+	public showBeltUI(
+		x: number,
+		y: number,
+		z: number,
+		blockId: number,
+		host: MachineHost | null = null,
+		localY = y,
+	): void {
 		if (this.#beltUi === null) {
 			this.#beltUi = new BeltUi(this.#player);
 		}
@@ -2272,7 +2280,7 @@ export class PlayerHud {
 		if (!this.#inventoryOpen) {
 			this.toggleInventory();
 		}
-		this.#beltUi.show(x, y, z, blockId);
+		this.#beltUi.show(x, y, z, blockId, host, localY);
 		this.#setBeltSectionVisible(true);
 	}
 

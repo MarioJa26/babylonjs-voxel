@@ -7,6 +7,7 @@
  * import it without creating a cycle through the orchestrator.
  */
 
+import type { MachineHost } from "./MachineHost";
 import { type MachineKind, type MachineRecord, packPos } from "./MachineTypes";
 
 export interface TrackedMachine {
@@ -16,6 +17,15 @@ export interface TrackedMachine {
 	blockId: number;
 	kind: MachineKind;
 	record: MachineRecord;
+	/**
+	 * Movable base owning this machine (null = the world). `x,y,z` are the
+	 * runtime coordinates (a synthetic slice for a host); `lx,ly,lz` are the
+	 * block coordinates inside the host (equal to x,y,z in the world).
+	 */
+	host: MachineHost | null;
+	lx: number;
+	ly: number;
+	lz: number;
 	/** Fingerprint of the record as last persisted (null = never). */
 	saved: Float64Array | null;
 	/** Numeric position key, computed once (see packPos). */
@@ -39,6 +49,10 @@ export function createTracked(
 	blockId: number,
 	kind: MachineKind,
 	record: MachineRecord,
+	host: MachineHost | null = null,
+	lx = x,
+	ly = y,
+	lz = z,
 ): TrackedMachine {
 	return {
 		x,
@@ -47,6 +61,10 @@ export function createTracked(
 		blockId,
 		kind,
 		record,
+		host,
+		lx,
+		ly,
+		lz,
 		saved: null,
 		key: packPos(x, y, z),
 		power: 0,

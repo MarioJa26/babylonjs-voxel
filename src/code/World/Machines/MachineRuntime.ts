@@ -8,16 +8,20 @@ import {
 	compileBelts,
 	stepBeltsCompiled,
 } from "./BeltSimulation";
+import { isHostRuntimeY, resolveMachineAddress } from "./MachineHost";
 import {
 	BELT_HOP_TICKS,
 	beltFacingForBlock,
 	flushMachineStore,
 	forgetMachine,
 	getMachineRecord,
+	isSplitterBlock,
 	loadMachineIndex,
 	machineKindForBlock,
 	peekMachineRecord,
 	saveMachineIndex,
+	splitterAnchorPos,
+	splitterFacingForBlock,
 	updateMachineRecord,
 } from "./MachineManager";
 import { clearPowerState, refreshPower } from "./MachinePower";
@@ -72,6 +76,8 @@ const beltNodeScratch: BeltNode[] = [];
 const trackedBelts: TrackedMachine[] = [];
 /** Reused per marker sync so it allocates nothing. */
 const markerScratch: TrackedMachine[] = [];
+/** Scratch for host-local -> world conversion in the marker radius check. */
+const markerWorldPoint = { x: 0, y: 0, z: 0 };
 
 let saveAccumulator = 0;
 /** Tracked-set version the saved machine index reflects (-1 = never). */
@@ -108,6 +114,45 @@ function rebuildTopology(): void {
 			activeMachines.push(machine);
 			continue;
 		}
+		const facing =
+			beltFacingForBlock(machine.blockId) ??
+			splitterFacingForBlock(machine.blockId) ??
+			machine.record.facing;
+		// Splitter pairing: the partner cell (a same-facing splitter to
+		// the anchor's right) is not a node of its own — the anchor node
+		// aliases it and gains a second output. An unpaired splitter
+		// (partner missing or untracked) simulates as a plain belt.
+		let altOffset: readonly [number, number] | undefined;
+		let aliasPos: readonly [number, number] | undefined;
+		if (isSplitterBlock(machine.blockId)) {
+			const trackedBlockAt = (
+				x: number,
+				y: number,
+				z: number,
+			): number | undefined => tracked.get(key(x, y, z))?.blockId;
+			const anchor = splitterAnchorPos(
+				machine.x,
+				machine.y,
+				machine.z,
+				machine.blockId,
+				trackedBlockAt,
+			);
+			if (anchor.x !== machine.x || anchor.z !== machine.z) continue;
+			const [rdx, rdz] = facingDelta(((facing + 1) & 3) as typeof facing);
+			const partnerId = trackedBlockAt(
+				machine.x + rdx,
+				machine.y,
+				machine.z + rdz,
+			);
+			if (
+				partnerId !== undefined &&
+				splitterFacingForBlock(partnerId) === facing
+			) {
+				const [fdx, fdz] = facingDelta(facing);
+				altOffset = [rdx + fdx, rdz + fdz];
+				aliasPos = [rdx, rdz];
+			}
+		}
 		trackedBelts.push(machine);
 		// Every tracked belt is simulated, wherever it is: a factory keeps
 		// running while the player is away. Only marker RENDERING is
@@ -117,11 +162,14 @@ function rebuildTopology(): void {
 			y: machine.y,
 			z: machine.z,
 			blockId: machine.blockId,
-			facing: beltFacingForBlock(machine.blockId) ?? machine.record.facing,
+			facing,
 			record: machine.record,
 			// Filled in by compileBelts; declared here so every node has the
 			// same shape.
 			next: null,
+			nextAlt: null,
+			altOffset,
+			aliasPos,
 			progressPerTick: 0,
 		});
 	}
@@ -162,6 +210,8 @@ function restoreMachineIndex(): void {
 	indexRestored = true;
 
 	for (const entry of loadMachineIndex()) {
+		// Host machines are restored with their host, never from the world index.
+		if (isHostRuntimeY(entry.y)) continue;
 		const k = key(entry.x, entry.y, entry.z);
 		if (tracked.has(k)) continue;
 		const kind = machineKindForBlock(entry.blockId);
@@ -214,9 +264,25 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 				const machine = trackedBelts[i];
 				// Empty belts have no marker; the reconcile only needs carriers.
 				if (machine.record.carried === null) continue;
-				const dx = machine.x - px;
-				const dy = machine.y - py;
-				const dz = machine.z - pz;
+				// Host machines use runtime coordinates far outside the world:
+				// compare against where the host actually is.
+				let mx = machine.x;
+				let my = machine.y;
+				let mz = machine.z;
+				if (machine.host !== null) {
+					machine.host.localToWorldCenterToRef(
+						machine.lx,
+						machine.ly,
+						machine.lz,
+						markerWorldPoint,
+					);
+					mx = markerWorldPoint.x;
+					my = markerWorldPoint.y;
+					mz = markerWorldPoint.z;
+				}
+				const dx = mx - px;
+				const dy = my - py;
+				const dz = mz - pz;
 				if (dx * dx + dy * dy + dz * dz > markerRadiusSq) continue;
 				markerScratch.push(machine);
 			}
@@ -251,6 +317,8 @@ function persistChangedMachines(): void {
 /** Copy every machine whose fingerprint changed into the in-memory store. */
 function recordChangedMachines(): void {
 	for (const machine of tracked.values()) {
+		// Host-owned records live (and save) with their host, not the store.
+		if (machine.host !== null) continue;
 		let saved = machine.saved;
 		if (saved === null) {
 			saved = createFingerprint();
@@ -271,6 +339,8 @@ function writeIndexIfChanged(): void {
 	saveMachineIndex(
 		(function* () {
 			for (const machine of tracked.values()) {
+				// Host machines are restored with their host, not from the index.
+				if (machine.host !== null) continue;
 				yield {
 					x: machine.x,
 					y: machine.y,
@@ -302,7 +372,21 @@ const beltHopTicks = (blockId: number): number =>
 	BELT_HOP_TICKS[blockId as keyof typeof BELT_HOP_TICKS] ?? 10;
 
 /** Hoisted so the tick step allocates no closures. */
-function beltInsert(node: BeltNode, stack: ItemStack): number {
+function beltInsert(
+	node: BeltNode,
+	stack: ItemStack,
+	outputIndex: number,
+): number {
+	// A splitter's alt output cell is the partner cell pushed forward;
+	// altOffset is relative to the anchor, so it gives that cell directly.
+	if (outputIndex === 1 && node.altOffset !== undefined) {
+		return tryInsertInto(
+			node.x + node.altOffset[0],
+			node.y,
+			node.z + node.altOffset[1],
+			stack,
+		);
+	}
 	const delta = facingDelta(node.facing);
 	return tryInsertInto(node.x + delta[0], node.y, node.z + delta[1], stack);
 }
@@ -374,7 +458,15 @@ export function refreshTrackedMachine(
 	// A belt rotation replaces the block id; without this the entry keeps
 	// ticking the old direction until a rescan re-adds it.
 	if (blockId !== undefined) entry.blockId = blockId;
-	entry.record = getMachineRecord(x, y, z, entry.kind);
+	entry.record =
+		entry.host !== null
+			? entry.host.getHostMachineRecord(
+					entry.lx,
+					entry.ly,
+					entry.lz,
+					entry.kind,
+				)
+			: getMachineRecord(x, y, z, entry.kind);
 	entry.sleep = 0;
 	markBeltTopologyDirty();
 }
@@ -389,5 +481,35 @@ export function getLiveMachineRecord(
 	z: number,
 	kind: MachineKind,
 ): MachineRecord {
-	return tracked.get(key(x, y, z))?.record ?? getMachineRecord(x, y, z, kind);
+	const entry = tracked.get(key(x, y, z));
+	if (entry !== undefined) {
+		// A splitter's partner cell shares the anchor's record (the pair
+		// is one logical belt); resolve so UI/interactions on either cell
+		// see the carried stack and parity.
+		if (isSplitterBlock(entry.blockId)) {
+			const anchor = splitterAnchorPos(
+				x,
+				y,
+				z,
+				entry.blockId,
+				(ax, ay, az) => tracked.get(key(ax, ay, az))?.blockId,
+			);
+			if (anchor.x !== x || anchor.z !== z) {
+				const anchorEntry = tracked.get(key(anchor.x, anchor.y, anchor.z));
+				if (anchorEntry !== undefined) return anchorEntry.record;
+			}
+		}
+		return entry.record;
+	}
+	// Not tracked: boat machines read from their host's record map.
+	const address = resolveMachineAddress(x, y, z);
+	if (address.host !== null) {
+		return address.host.getHostMachineRecord(
+			address.lx,
+			address.ly,
+			address.lz,
+			kind,
+		);
+	}
+	return getMachineRecord(x, y, z, kind);
 }

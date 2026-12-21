@@ -22,6 +22,16 @@ import {
 	unpackBlockId,
 	unpackBlockState,
 } from "../Chunk/DataStructures/BlockEncoding";
+import {
+	type MachineHost,
+	registerMachineHost,
+	unregisterMachineHost,
+} from "../Machines/MachineHost";
+import {
+	createMachineRecord,
+	type MachineKind,
+	type MachineRecord,
+} from "../Machines/MachineTypes";
 
 export type BoatChunkBlock = {
 	x: number;
@@ -31,6 +41,14 @@ export type BoatChunkBlock = {
 	blockState?: number;
 	packedBlock?: number;
 	lightLevel?: number;
+};
+
+/** A machine record saved with the boat, in boat-local coordinates. */
+export type BoatMachineSnapshot = {
+	x: number;
+	y: number;
+	z: number;
+	record: MachineRecord;
 };
 
 type ChunkCoords = {
@@ -57,7 +75,7 @@ export type BoatChunkBounds = {
 	maxZ: number;
 };
 
-export class BoatChunk {
+export class BoatChunk implements MachineHost {
 	private static activeChunks = new Set<BoatChunk>();
 	private static readonly CHUNK_Y_BASE = 670_000;
 	private static readonly CHUNK_COORD_GRID_WIDTH = 256;
@@ -86,9 +104,15 @@ export class BoatChunk {
 	#attachedTransparentMesh: Mesh | null = null;
 	#attachedCutoutMesh: Mesh | null = null;
 	#blockChangeListeners = new Set<BoatChunkBlockChangeListener>();
+	/**
+	 * Factory machines on this boat, by "x,y,z" local block key. The boat owns
+	 * them (they move with it) and saves them in its snapshot.
+	 */
+	#machineRecords = new Map<string, MachineRecord>();
 
 	constructor(blocks: BoatChunkBlock[], center: Vec3) {
 		BoatChunk.activeChunks.add(this);
+		registerMachineHost(this);
 		this.#scene = Map1.mainScene;
 		copyVec3(this.#center, center);
 		this.#visualRoot = createMeshFromData(
@@ -566,7 +590,77 @@ export class BoatChunk {
 		};
 	}
 
-	public toSnapshot(): { blocks: BoatChunkBlock[]; center: Vec3 } {
+	/** MachineHost: block edits without the chunk argument. */
+	public subscribeBlockChanges(
+		listener: (
+			localX: number,
+			localY: number,
+			localZ: number,
+			blockId: number,
+			blockState: number,
+		) => void,
+	): () => void {
+		return this.onBlockChanged(
+			(_chunk, localX, localY, localZ, blockId, state) =>
+				listener(localX, localY, localZ, blockId, state),
+		);
+	}
+
+	/** MachineHost: the boat owns its machine records. */
+	public getHostMachineRecord(
+		x: number,
+		y: number,
+		z: number,
+		kind: MachineKind,
+	): MachineRecord {
+		const k = `${x},${y},${z}`;
+		const existing = this.#machineRecords.get(k);
+		if (existing !== undefined) return existing;
+		const record = createMachineRecord(kind);
+		this.#machineRecords.set(k, record);
+		return record;
+	}
+
+	public saveHostMachineRecord(
+		x: number,
+		y: number,
+		z: number,
+		record: MachineRecord,
+	): void {
+		this.#machineRecords.set(`${x},${y},${z}`, record);
+	}
+
+	public forgetHostMachineRecord(x: number, y: number, z: number): void {
+		this.#machineRecords.delete(`${x},${y},${z}`);
+	}
+
+	/** Machine records to save with the boat. */
+	public getMachineRecordsSnapshot(): BoatMachineSnapshot[] {
+		const result: BoatMachineSnapshot[] = [];
+		for (const [k, record] of this.#machineRecords) {
+			const [x, y, z] = k.split(",").map(Number);
+			result.push({ x, y, z, record });
+		}
+		return result;
+	}
+
+	public restoreMachineRecords(
+		machines: readonly BoatMachineSnapshot[] | undefined,
+	): void {
+		if (!machines) return;
+		for (const machine of machines) {
+			this.#machineRecords.set(
+				`${machine.x},${machine.y},${machine.z}`,
+				machine.record,
+			);
+		}
+	}
+
+	public toSnapshot(): {
+		blocks: BoatChunkBlock[];
+		center: Vec3;
+		machines: BoatMachineSnapshot[];
+	} {
 		const blocks: BoatChunkBlock[] = [];
 
 		for (let y = 0; y < Chunk.SIZE; y++) {
@@ -594,11 +688,14 @@ export class BoatChunk {
 		return {
 			blocks,
 			center: vec3(this.#center.x, this.#center.y, this.#center.z),
+			machines: this.getMachineRecordsSnapshot(),
 		};
 	}
 
 	public dispose(): void {
 		BoatChunk.activeChunks.delete(this);
+		unregisterMachineHost(this);
+		this.#machineRecords.clear();
 		this.#blockChangeListeners.clear();
 
 		this.#centerChunk.dispose();

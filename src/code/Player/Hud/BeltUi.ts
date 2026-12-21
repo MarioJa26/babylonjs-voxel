@@ -8,17 +8,26 @@
 import { Item } from "@/code/Player/Inventory/Item";
 import { getRegisteredItemById } from "@/code/Player/Inventory/ItemRegistry";
 import { ItemSlot } from "@/code/Player/Inventory/ItemSlot";
-import { setBlock } from "@/code/World/Chunk/ChunkLoadingSystem";
+import {
+	deleteBlock,
+	getBlockByWorldCoords,
+	setBlock,
+} from "@/code/World/Chunk/ChunkLoadingSystem";
+import type { MachineHost } from "@/code/World/Machines/MachineHost";
 import {
 	beltBlockFor,
 	beltFacingForBlock,
 	isIronBelt,
+	isSplitterBlock,
 	saveMachineRecord,
+	splitterBlockFor,
+	splitterFacingForBlock,
 } from "@/code/World/Machines/MachineManager";
 import {
 	getLiveMachineRecord,
 	refreshTrackedMachine,
 } from "@/code/World/Machines/MachineRuntime";
+import type { MachineRecord } from "@/code/World/Machines/MachineTypes";
 import { FACING_DELTAS, MachineKind } from "@/code/World/Machines/MachineTypes";
 import type { Player } from "../Player";
 
@@ -38,6 +47,12 @@ export class BeltUi {
 	#x = 0;
 	#y = 0;
 	#z = 0;
+	/**
+	 * Movable base owning the opened belt (null = world). For a host, `#x/#z`
+	 * are already host-local block coordinates; `#localY` is the local Y.
+	 */
+	#host: MachineHost | null = null;
+	#localY = 0;
 	#blockId = 0;
 	readonly #content: HTMLDivElement;
 	/** Single chest-like slot showing the belt's carried stack. */
@@ -106,7 +121,7 @@ export class BeltUi {
 				item === null
 					? null
 					: { itemId: item.itemId, stackSize: item.stackSize };
-			saveMachineRecord(this.#x, this.#y, this.#z, record);
+			this.#saveRecordAt(this.#x, this.#z, record);
 			refreshTrackedMachine(this.#x, this.#y, this.#z, this.#blockId);
 		};
 
@@ -118,10 +133,19 @@ export class BeltUi {
 		return this.#open;
 	}
 
-	public show(x: number, y: number, z: number, blockId: number): void {
+	public show(
+		x: number,
+		y: number,
+		z: number,
+		blockId: number,
+		host: MachineHost | null = null,
+		localY = y,
+	): void {
 		this.#x = x;
 		this.#y = y;
 		this.#z = z;
+		this.#host = host;
+		this.#localY = host !== null ? localY : y;
 		this.#blockId = blockId;
 
 		// The inventory screen owns the overlay, pointer lock and Escape key;
@@ -142,6 +166,40 @@ export class BeltUi {
 	#heldItem() {
 		const inventory = this.player.playerInventory.inventory;
 		return inventory[0][this.player.playerHud.selectedHotbarSlot]?.item ?? null;
+	}
+
+	// World blocks and boat blocks differ only in where they live: on a host,
+	// x/z are already local block coordinates and y comes from #localY.
+
+	#blockAt(x: number, z: number): number {
+		return this.#host !== null
+			? this.#host.getBlockLocal(x, this.#localY, z)
+			: getBlockByWorldCoords(x, this.#y, z);
+	}
+
+	#setBlockAt(x: number, z: number, blockId: number): void {
+		if (this.#host !== null) {
+			this.#host.setBlockLocal(x, this.#localY, z, blockId, 0);
+			return;
+		}
+		setBlock(x, this.#y, z, blockId, 0);
+	}
+
+	#deleteBlockAt(x: number, z: number): void {
+		if (this.#host !== null) {
+			this.#host.setBlockLocal(x, this.#localY, z, 0, 0);
+			return;
+		}
+		deleteBlock(x, this.#y, z);
+	}
+
+	/** Save a belt record wherever it lives: host record map or world store. */
+	#saveRecordAt(x: number, z: number, record: MachineRecord): void {
+		if (this.#host !== null) {
+			this.#host.saveHostMachineRecord(x, this.#localY, z, record);
+			return;
+		}
+		saveMachineRecord(x, this.#y, z, record);
 	}
 
 	/** Shift-click: belt -> inventory, or held item -> empty belt. */
@@ -214,7 +272,10 @@ export class BeltUi {
 
 		const facing = document.createElement("div");
 		facing.className = "belt-row";
-		const facingIndex = beltFacingForBlock(this.#blockId) ?? record.facing;
+		const facingIndex =
+			beltFacingForBlock(this.#blockId) ??
+			splitterFacingForBlock(this.#blockId) ??
+			record.facing;
 		const [dx, dz] = FACING_DELTAS[facingIndex];
 		facing.textContent = `Facing: ${FACING_NAMES[facingIndex]} (\u0394x ${dx}, \u0394z ${dz})`;
 
@@ -249,12 +310,49 @@ export class BeltUi {
 		rotate.className = "belt-button";
 		rotate.textContent = "Rotate";
 		rotate.onclick = () => {
+			if (isSplitterBlock(this.#blockId)) {
+				const current = splitterFacingForBlock(this.#blockId) ?? record.facing;
+				const facingIndex = ((current + 1) & 3) as typeof record.facing;
+				const [rdx, rdz] = FACING_DELTAS[(current + 1) & 3];
+				// The opened cell may be the partner; rotate around the anchor.
+				const leftId = this.#blockAt(this.#x - rdx, this.#z - rdz);
+				const anchor =
+					leftId !== undefined && splitterFacingForBlock(leftId) === current
+						? { x: this.#x - rdx, z: this.#z - rdz }
+						: { x: this.#x, z: this.#z };
+				const oldPartner = { x: anchor.x + rdx, z: anchor.z + rdz };
+				const [nrdx, nrdz] = FACING_DELTAS[(facingIndex + 1) & 3];
+				const newPartner = { x: anchor.x + nrdx, z: anchor.z + nrdz };
+				const partnerMoved =
+					newPartner.x !== oldPartner.x || newPartner.z !== oldPartner.z;
+				if (partnerMoved) {
+					const occupied = this.#blockAt(newPartner.x, newPartner.z);
+					if (occupied === undefined || occupied !== 0) return;
+				}
+				record.facing = facingIndex;
+				this.#saveRecordAt(anchor.x, anchor.z, record);
+				this.#blockId = splitterBlockFor(facingIndex);
+				if (partnerMoved) this.#deleteBlockAt(oldPartner.x, oldPartner.z);
+				this.#setBlockAt(anchor.x, anchor.z, this.#blockId);
+				this.#setBlockAt(newPartner.x, newPartner.z, this.#blockId);
+				refreshTrackedMachine(anchor.x, this.#y, anchor.z, this.#blockId);
+				refreshTrackedMachine(
+					newPartner.x,
+					this.#y,
+					newPartner.z,
+					this.#blockId,
+				);
+				this.#x = anchor.x;
+				this.#z = anchor.z;
+				this.#render();
+				return;
+			}
 			const current = beltFacingForBlock(this.#blockId) ?? record.facing;
 			const facingIndex = ((current + 1) & 3) as typeof record.facing;
 			record.facing = facingIndex;
-			saveMachineRecord(this.#x, this.#y, this.#z, record);
+			this.#saveRecordAt(this.#x, this.#z, record);
 			this.#blockId = beltBlockFor(isIronBelt(this.#blockId), facingIndex);
-			setBlock(this.#x, this.#y, this.#z, this.#blockId, 0);
+			this.#setBlockAt(this.#x, this.#z, this.#blockId);
 			refreshTrackedMachine(this.#x, this.#y, this.#z, this.#blockId);
 			this.#render();
 		};
@@ -267,7 +365,7 @@ export class BeltUi {
 			const item = this.#heldItem();
 			if (item === null || record.carried !== null) return;
 			record.carried = { itemId: item.itemId, stackSize: 1 };
-			saveMachineRecord(this.#x, this.#y, this.#z, record);
+			this.#saveRecordAt(this.#x, this.#z, record);
 			refreshTrackedMachine(this.#x, this.#y, this.#z);
 			item.stackSize--;
 			if (item.stackSize <= 0) this.player.playerInventory.deleteItem(item);
@@ -285,7 +383,7 @@ export class BeltUi {
 				record.carried.stackSize,
 			);
 			record.carried = null;
-			saveMachineRecord(this.#x, this.#y, this.#z, record);
+			this.#saveRecordAt(this.#x, this.#z, record);
 			refreshTrackedMachine(this.#x, this.#y, this.#z);
 			this.#render();
 		};

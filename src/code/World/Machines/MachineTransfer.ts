@@ -21,9 +21,16 @@ import { fuelValueFor } from "@/code/World/BlockInventory/StationTypes";
 import { getBlockByWorldCoords } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import {
+	type MachineAddress,
+	type MachineHost,
+	resolveMachineAddress,
+} from "./MachineHost";
+import {
 	getMachineRecord,
+	isSplitterBlock,
 	machineKindForBlock,
 	saveMachineRecord,
+	splitterAnchorPos,
 } from "./MachineManager";
 import { key, tracked } from "./MachineState";
 import {
@@ -34,23 +41,27 @@ import {
 
 /** Whether the record last returned by getLiveRecord came from the store. */
 let liveFromStore = false;
+/** Host of that store record (null = the world store). */
+let liveHost: MachineHost | null = null;
+let liveLx = 0;
+let liveLy = 0;
+let liveLz = 0;
 
 /**
- * Live record for a position: the tracked instance when one exists (it owns
+ * Live record for an address: the tracked instance when one exists (it owns
  * the in-memory truth and is persisted on the runtime cadence), otherwise a
- * store copy that commitLive writes back immediately.
+ * store copy that commitLive writes back immediately. Host machines fall back
+ * to the host's own record map, world machines to the global store.
  *
  * Returns the record directly (no wrapper object or closure per call: this is
  * on the per-hop belt path). Always pair with commitLive before the next
  * getLiveRecord call.
  */
 function getLiveRecord(
-	x: number,
-	y: number,
-	z: number,
+	address: MachineAddress,
 	kind: MachineKind,
 ): MachineRecord {
-	const entry = tracked.get(key(x, y, z));
+	const entry = tracked.get(key(address.x, address.y, address.z));
 	if (entry !== undefined) {
 		liveFromStore = false;
 		// Something is being put into or taken out of this machine: whatever
@@ -59,16 +70,50 @@ function getLiveRecord(
 		return entry.record;
 	}
 	liveFromStore = true;
-	return getMachineRecord(x, y, z, kind);
+	if (address.host !== null) {
+		liveHost = address.host;
+		liveLx = address.lx;
+		liveLy = address.ly;
+		liveLz = address.lz;
+		return address.host.getHostMachineRecord(
+			address.lx,
+			address.ly,
+			address.lz,
+			kind,
+		);
+	}
+	liveHost = null;
+	return getMachineRecord(address.x, address.y, address.z, kind);
 }
 
-function commitLive(
+function commitLive(address: MachineAddress, record: MachineRecord): void {
+	if (!liveFromStore) return;
+	if (liveHost !== null) {
+		liveHost.saveHostMachineRecord(liveLx, liveLy, liveLz, record);
+		return;
+	}
+	saveMachineRecord(address.x, address.y, address.z, record);
+}
+
+/**
+ * Splitter partner cells share the anchor's record (one logical belt), so
+ * inserts/extraction addressed at the partner redirect to the anchor when
+ * the anchor is tracked. Non-splitter positions pass through unchanged.
+ */
+function resolveSplitterAnchor(
 	x: number,
 	y: number,
 	z: number,
-	record: MachineRecord,
-): void {
-	if (liveFromStore) saveMachineRecord(x, y, z, record);
+	blockId: number,
+): { x: number; y: number; z: number } {
+	if (!isSplitterBlock(blockId)) return { x, y, z };
+	return splitterAnchorPos(
+		x,
+		y,
+		z,
+		blockId,
+		(ax, ay, az) => tracked.get(key(ax, ay, az))?.blockId,
+	);
 }
 
 /**
@@ -85,19 +130,30 @@ export function tryInsertInto(
 	z: number,
 	stack: ItemStack,
 ): number {
-	const blockId = getBlockByWorldCoords(x, y, z);
+	const address = resolveMachineAddress(x, y, z);
+	const blockId =
+		address.host !== null
+			? address.host.getBlockLocal(address.lx, address.ly, address.lz)
+			: getBlockByWorldCoords(x, y, z);
 	if (blockId === 0 || blockId === undefined) return 0;
 
 	// Belt: one stack per block.
 	const kind = machineKindForBlock(blockId);
 	if (kind === MachineKind.Belt) {
-		const target = getLiveRecord(x, y, z, kind);
+		const anchor = resolveSplitterAnchor(x, y, z, blockId);
+		const anchorAddress = resolveMachineAddress(anchor.x, anchor.y, anchor.z);
+		const target = getLiveRecord(anchorAddress, kind);
 		if (target.carried !== null) return 0;
 		target.carried = { itemId: stack.itemId, stackSize: stack.stackSize };
 		// A fresh item always enters at the back, whatever progress the belt
 		// had left over from its previous item.
 		target.carriedProgress = 0;
-		commitLive(x, y, z, target);
+		// Splitter: stamp the entry lane (partner cell = lane 1) so its
+		// per-lane alternation parity applies to this stack.
+		if (isSplitterBlock(blockId)) {
+			target.targetId = anchor.x !== x || anchor.z !== z ? 1 : 0;
+		}
+		commitLive(anchorAddress, target);
 		return stack.stackSize;
 	}
 
@@ -106,7 +162,7 @@ export function tryInsertInto(
 		kind === MachineKind.Drill ||
 		kind === MachineKind.Generator
 	) {
-		const target = getLiveRecord(x, y, z, kind);
+		const target = getLiveRecord(address, kind);
 		const maxStack = getItemMaxStack(stack.itemId);
 
 		// Fuel first for fuel-burning blocks.
@@ -121,7 +177,7 @@ export function tryInsertInto(
 				target.fuel = { itemId: stack.itemId, stackSize: 0 };
 			}
 			target.fuel.stackSize++;
-			commitLive(x, y, z, target);
+			commitLive(address, target);
 			return 1;
 		}
 
@@ -130,18 +186,22 @@ export function tryInsertInto(
 				const slot = target.inputs[i];
 				if (slot === null) {
 					target.inputs[i] = { itemId: stack.itemId, stackSize: 1 };
-					commitLive(x, y, z, target);
+					commitLive(address, target);
 					return 1;
 				}
 				if (slot.itemId === stack.itemId && slot.stackSize < maxStack) {
 					slot.stackSize++;
-					commitLive(x, y, z, target);
+					commitLive(address, target);
 					return 1;
 				}
 			}
 		}
 		return 0;
 	}
+
+	// Stations and crates are world structures keyed by world position: a
+	// moving host has no stable key for their inventories yet.
+	if (address.host !== null) return 0;
 
 	// Station: feed its input slot.
 	const stationKind = stationKindForBlock(blockId);
@@ -202,7 +262,12 @@ export function tryExtractFrom(
 	const kind = machineKindForBlock(blockId);
 	if (kind === undefined) return null;
 
-	const record = getLiveRecord(x, y, z, kind);
+	const anchor =
+		kind === MachineKind.Belt
+			? resolveSplitterAnchor(x, y, z, blockId)
+			: { x, y, z };
+	const anchorAddress = resolveMachineAddress(anchor.x, anchor.y, anchor.z);
+	const record = getLiveRecord(anchorAddress, kind);
 	const source = kind === MachineKind.Belt ? record.carried : record.output;
 	if (source === null) return null;
 
@@ -212,6 +277,6 @@ export function tryExtractFrom(
 		if (kind === MachineKind.Belt) record.carried = null;
 		else record.output = null;
 	}
-	commitLive(x, y, z, record);
+	commitLive(anchorAddress, record);
 	return taken;
 }

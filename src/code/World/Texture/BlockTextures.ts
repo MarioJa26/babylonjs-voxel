@@ -193,6 +193,25 @@ function buildBlockTextures(
 		);
 	}
 
+	// Splitters reuse the belt arrow tiles in v1 (dedicated fork art is a
+	// follow-up in the atlas script); placement is always directional, so
+	// the universal form's facing-0 arrow is only a fallback.
+	for (let facingIndex = 0; facingIndex < 4; facingIndex++) {
+		const tile = BELT_ARROW_TILE_START + facingIndex;
+		writeFaceDirect(
+			BlockType.SplitterNorth + facingIndex,
+			FaceName.Top,
+			tile & 15,
+			tile >> 4,
+		);
+	}
+	writeFaceDirect(
+		BlockType.Splitter,
+		FaceName.Top,
+		BELT_ARROW_TILE_START & 15,
+		BELT_ARROW_TILE_START >> 4,
+	);
+
 	return result;
 }
 

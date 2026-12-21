@@ -1151,6 +1151,13 @@
 		"preferredTool": "pickaxe"
 	},
 	{
+		"id": "Splitter",
+		"name": "splitter",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
 		"id": "Loader",
 		"name": "loader",
 		"shape": "machine",
@@ -1180,8 +1187,7 @@
 		"path": "/texture/machines/cable_1k",
 		"hardness": 0.5,
 		"preferredTool": "pickaxe"
-	}
-,
+	},
 	{
 		"id": "WoodenBeltNorth",
 		"name": "wooden_belt_north",
@@ -1235,6 +1241,34 @@
 		"id": "IronBeltWest",
 		"name": "iron_belt_west",
 		"path": "/texture/machines/iron_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "SplitterNorth",
+		"name": "splitter_north",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "SplitterEast",
+		"name": "splitter_east",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "SplitterSouth",
+		"name": "splitter_south",
+		"path": "/texture/machines/wooden_belt_1k",
+		"hardness": 1.0,
+		"preferredTool": "pickaxe"
+	},
+	{
+		"id": "SplitterWest",
+		"name": "splitter_west",
+		"path": "/texture/machines/wooden_belt_1k",
 		"hardness": 1.0,
 		"preferredTool": "pickaxe"
 	}

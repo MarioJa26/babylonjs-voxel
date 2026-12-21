@@ -106,7 +106,14 @@ export type MachineRecord = {
 	inputs: (ItemStack | null)[];
 	/** Drill/assembler output buffer. */
 	output: ItemStack | null;
-	/** Ticks of work done on the current cycle. */
+	/**
+	 * Ticks of work done on the current cycle. On splitter belts this field
+	 * is reused as the per-entry-lane output-alternation parity (bit 0 =
+	 * items entering behind the anchor, bit 1 = behind the partner; the
+	 * carried stack's lane is in targetId): plain belts are excluded from
+	 * the per-machine tick, so nothing else writes it, and the existing
+	 * fingerprint/clone plumbing persists it for free.
+	 */
 	progress: number;
 	/** Assembler target result item id (0 = unset). */
 	targetId: number;

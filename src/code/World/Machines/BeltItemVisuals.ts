@@ -55,7 +55,8 @@ import {
 	atlasSize,
 	atlasTileSize,
 } from "@/code/World/Texture/TextureAtlasFactory";
-import { beltFacingForBlock } from "./MachineManager";
+import type { MachineHost } from "./MachineHost";
+import { beltFacingForBlock, splitterFacingForBlock } from "./MachineManager";
 import { facingDelta } from "./MachineTypes";
 
 type BeltItemSource = {
@@ -63,6 +64,11 @@ type BeltItemSource = {
 	y: number;
 	z: number;
 	blockId: number;
+	/** Movable base owning the belt (null = the world). */
+	host: MachineHost | null;
+	lx: number;
+	ly: number;
+	lz: number;
 	/** Read live (the machine record can be replaced), never snapshotted. */
 	record: {
 		carried: { itemId: number } | null;
@@ -100,6 +106,11 @@ type Visual = {
 	baseZ: number;
 	dx: number;
 	dz: number;
+	/** Host of the belt (null = world); local block coords follow the boat. */
+	host: MachineHost | null;
+	lx: number;
+	ly: number;
+	lz: number;
 	/** Progress last written to the mesh (-1 = force a write). */
 	lastProgress: number;
 };
@@ -212,23 +223,50 @@ function setMarkerPosition(visual: Visual): void {
 	if (record.carried !== visual.stack) return;
 	let progress = record.carriedProgress;
 	progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
-	// Jammed items and frames between 20 Hz sim steps: nothing moved.
-	if (progress === visual.lastProgress) return;
-	visual.lastProgress = progress;
 	const offset = (progress - 0.5) * GLIDE_SPAN;
+	const host = visual.host;
+
+	if (host === null) {
+		// Jammed items and frames between 20 Hz sim steps: nothing moved.
+		if (progress === visual.lastProgress) return;
+		visual.lastProgress = progress;
+		const position = visual.mesh.position;
+		position.x = visual.baseX + visual.dx * offset;
+		position.z = visual.baseZ + visual.dz * offset;
+		return;
+	}
+
+	// A host moves: its local position must be re-projected every frame,
+	// whatever the belt progress did.
+	visual.lastProgress = progress;
+	host.localToWorldCenterToRef(
+		visual.lx + visual.dx * offset,
+		visual.ly + MARKER_Y_OFFSET - 0.5,
+		visual.lz + visual.dz * offset,
+		markerWorld,
+	);
 	const position = visual.mesh.position;
-	position.x = visual.baseX + visual.dx * offset;
-	position.z = visual.baseZ + visual.dz * offset;
+	position.x = markerWorld.x;
+	position.y = markerWorld.y;
+	position.z = markerWorld.z;
 }
 
 /** Cache the belt-derived constants and force the next position write. */
 function bindBelt(visual: Visual, belt: BeltItemSource): void {
 	visual.belt = belt;
-	const [dx, dz] = facingDelta(beltFacingForBlock(belt.blockId) ?? 0);
+	const [dx, dz] = facingDelta(
+		beltFacingForBlock(belt.blockId) ??
+			splitterFacingForBlock(belt.blockId) ??
+			0,
+	);
 	visual.dx = dx;
 	visual.dz = dz;
 	visual.baseX = belt.x + 0.5;
 	visual.baseZ = belt.z + 0.5;
+	visual.host = belt.host;
+	visual.lx = belt.lx;
+	visual.ly = belt.ly;
+	visual.lz = belt.lz;
 	visual.lastProgress = -1;
 }
 
@@ -239,26 +277,45 @@ export function updateBeltItemPositions(): void {
 
 /** Reused tint buffer so the per-marker light sync allocates nothing. */
 const scratchTint: [number, number, number] = [0, 0, 0];
+/** Reused host-local -> world scratch (never retained). */
+const markerWorld = { x: 0, y: 0, z: 0 };
 /** Tint steps: float noise beyond this is invisible but would write uniforms. */
 const TINT_QUANTIZE = 16;
 /** Re-sample a marker's light every 8th reconcile (0.8 s at 10 Hz). */
 const LIGHT_STAGGER_MASK = 7;
 
 /**
- * Keep a marker's tint in step with the block light under it.
+ * Keep a marker's tint in step with the block light under it and the rain
+ * wetness, so markers darken with the terrain while it rains instead of
+ * holding full brightness.
  *
  * One world lookup per marker per reconcile (10 Hz), pure math after it, and
  * the material uniform is only written when the quantized colour changed.
  * That is the basic caching that keeps a large factory from churning uniform
- * writes; light transitions are smooth, so the quantization is invisible.
+ * writes; light transitions are smooth (rain ramps over ~14 s), so neither
+ * the quantization nor the 8-reconcile sampling stagger is visible.
  */
-function syncMarkerLight(visual: Visual): void {
-	const belt = visual.belt;
-	// The belt block is solid and stores no light: sample the air block the
-	// marker actually hovers in, one above the belt.
+function syncMarkerLight(visual: Visual, wetness: number): void {
+	let lightX = visual.belt.x;
+	let lightY = visual.belt.y + 1;
+	let lightZ = visual.belt.z;
+	if (visual.host !== null) {
+		// The belt block is solid and stores no light: sample the air block
+		// the marker hovers in, projected into the world for a boat.
+		visual.host.localToWorldCenterToRef(
+			visual.lx,
+			visual.ly + 1,
+			visual.lz,
+			markerWorld,
+		);
+		lightX = Math.floor(markerWorld.x);
+		lightY = Math.floor(markerWorld.y);
+		lightZ = Math.floor(markerWorld.z);
+	}
 	packedLightToTint(
-		getLightByWorldCoords(belt.x, belt.y + 1, belt.z),
+		getLightByWorldCoords(lightX, lightY, lightZ),
 		scratchTint,
+		wetness,
 	);
 	for (let i = 0; i < 3; i++) {
 		scratchTint[i] = Math.round(scratchTint[i] * TINT_QUANTIZE) / TINT_QUANTIZE;
@@ -280,6 +337,7 @@ function createVisual(
 	belt: BeltItemSource,
 	stack: { itemId: number },
 	spec: SpriteSpec,
+	wetness: number,
 ): Visual {
 	const mesh = createMarkerMesh();
 	mesh.position.y = belt.y + MARKER_Y_OFFSET;
@@ -308,11 +366,15 @@ function createVisual(
 		baseZ: 0,
 		dx: 0,
 		dz: 0,
+		host: null,
+		lx: 0,
+		ly: 0,
+		lz: 0,
 		lastProgress: -1,
 	};
 	bindBelt(visual, belt);
 	setMarkerPosition(visual);
-	syncMarkerLight(visual);
+	syncMarkerLight(visual, wetness);
 
 	const ready = readyTextures.get(spec.url);
 	if (ready) {
@@ -370,6 +432,9 @@ export function syncBeltItemVisuals(
 	}
 
 	const stamp = ++generation;
+	// Wetness is global to the pass: read it once here instead of per sampled
+	// marker in syncMarkerLight.
+	const wetness = Map1.environment?.effectiveWetness ?? 0;
 	let touched = 0;
 
 	for (let b = 0; b < belts.length; b++) {
@@ -387,7 +452,12 @@ export function syncBeltItemVisuals(
 		}
 
 		if (visual === undefined) {
-			visual = createVisual(belt, carried, spriteSpecFor(carried.itemId));
+			visual = createVisual(
+				belt,
+				carried,
+				spriteSpecFor(carried.itemId),
+				wetness,
+			);
 			items.set(carried, visual);
 		} else {
 			// The tracked machine can be replaced in place, and an item that
@@ -395,7 +465,7 @@ export function syncBeltItemVisuals(
 			// reads the live record and the right geometry.
 			bindBelt(visual, belt);
 			if (((visual.index + stamp) & LIGHT_STAGGER_MASK) === 0) {
-				syncMarkerLight(visual);
+				syncMarkerLight(visual, wetness);
 			}
 		}
 		visual.stamp = stamp;

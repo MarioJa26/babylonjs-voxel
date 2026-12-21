@@ -457,12 +457,24 @@ function ensureIndirectCapacity(slots: number): void {
 			);
 		}
 
-		// Re-record render bundles against the new allocation.
+		// Re-record render bundles against the new allocation. Only retire
+		// the previous allocation AFTER the rebuild lands: bundles recorded
+		// against it keep reading it until then, and destroying it while a
+		// stale bundle is still live surfaces as "[Buffer] used in submit
+		// while destroyed" on the next frame's submit — the retirement
+		// fence alone cannot cover draws that have not been re-recorded yet.
 		if (sceneRef) {
-			void rebuildSceneRenderables(sceneRef);
+			const retired = previous;
+			const retirePrevious = (): void => {
+				GPU_RETIREMENT_QUEUE.retireStorageBuffer(retired);
+			};
+			void rebuildSceneRenderables(sceneRef).then(
+				retirePrevious,
+				retirePrevious,
+			);
+		} else {
+			GPU_RETIREMENT_QUEUE.retireStorageBuffer(previous);
 		}
-
-		GPU_RETIREMENT_QUEUE.retireStorageBuffer(previous);
 	}
 }
 
