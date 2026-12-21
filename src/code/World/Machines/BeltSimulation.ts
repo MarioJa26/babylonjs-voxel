@@ -128,7 +128,11 @@ export function compileBelts(
 		if (node.altOffset !== undefined) {
 			k =
 				index.get(
-					packPos(node.x + node.altOffset[0], node.y, node.z + node.altOffset[1]),
+					packPos(
+						node.x + node.altOffset[0],
+						node.y,
+						node.z + node.altOffset[1],
+					),
 				) ?? -1;
 			node.nextAlt = k < 0 ? null : list[k];
 		}
@@ -268,7 +272,7 @@ export function stepBeltsCompiled(
 		// and partner-lane items always exit alt, never flip-flopping
 		// within their own line.
 		const isSplitter = node.altOffset !== undefined;
-		const lane = isSplitter ? ((record.targetId ?? 0) & 1) : 0;
+		const lane = isSplitter ? (record.targetId ?? 0) & 1 : 0;
 		const parity = isSplitter ? ((record.progress ?? 0) >> lane) & 1 : 0;
 		for (let attempt = 0; attempt < (isSplitter ? 2 : 1); attempt++) {
 			const outputIndex = isSplitter ? (parity + attempt) & 1 : 0;

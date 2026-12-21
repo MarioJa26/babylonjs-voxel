@@ -49,6 +49,10 @@ import {
 const _scratchLightPos = vec3Zero();
 const _scratchParticlePos = vec3Zero();
 const _scratchMiningPos = vec3Zero();
+/** Reused for every drop velocity: a break or spill allocates no vector. */
+const _scratchDropVelocity = { x: 0, y: 0, z: 0 };
+
+type ItemStackLike = { itemId: number; stackSize: number };
 
 let variation = 1834927911;
 
@@ -184,20 +188,36 @@ function stirVariation(seed: number): void {
 	variation ^= variation >>> 2;
 }
 
+/**
+ * Allocation-free form of computeDeterministicDropVelocity: writes into `out`
+ * and returns it. Advances the shared variation state exactly like the
+ * allocating form, so both produce the same sequence.
+ */
+export function writeDeterministicDropVelocity(
+	seed: number,
+	baseY: number,
+	out: { x: number; y: number; z: number },
+): { x: number; y: number; z: number } {
+	stirVariation(seed);
+
+	out.x = ((variation & 7) - 3.5) * 0.44;
+	out.y = baseY + ((variation >>> 3) & 3);
+	out.z = (((variation >>> 5) & 7) - 3.5) * 0.44;
+
+	return out;
+}
+
 export function computeDeterministicDropVelocity(
 	seed: number,
 	baseY: number,
 ): { x: number; y: number; z: number } {
-	stirVariation(seed);
-
-	const pushX = ((variation & 7) - 3.5) * 0.44;
-	const pushY = baseY + ((variation >>> 3) & 3);
-	const pushZ = (((variation >>> 5) & 7) - 3.5) * 0.44;
-
-	return { x: pushX, y: pushY, z: pushZ };
+	return writeDeterministicDropVelocity(seed, baseY, { x: 0, y: 0, z: 0 });
 }
 
 function isBoatBlockContext(context: unknown): context is BoatBlockHitContext {
+	// Almost every hit is a plain world block with no dynamic context; this
+	// runs every frame while mining, so skip the resolver for it.
+	if (context === null || context === undefined) return false;
 	return (
 		resolveBoatBlockContext(context) !== null &&
 		typeof (context as Partial<BoatBlockHitContext>).boatChunk
@@ -223,6 +243,10 @@ export class BlockBreakingHandler {
 	#cachedLocalZ = 0;
 
 	#hasCachedBlock = false;
+	/** Last break-time lookup, keyed by (block, tool): see #breakTimeFor. */
+	#btBlockId = -1;
+	#btTool: number | undefined = -1;
+	#btValue = 0;
 	#breakTimer = 0;
 	#lastUpdateMs = 0;
 
@@ -300,10 +324,7 @@ export class BlockBreakingHandler {
 		// stops being able to harvest gated blocks without a special case here.
 		const toolLookupId = item?.getToolLookupId();
 
-		const breakTime =
-			this.#player.stats.gamemode === Gamemodes.Creative
-				? 0.1
-				: getBlockBreakTime(blockId, toolLookupId) || 0.001;
+		const breakTime = this.#breakTimeFor(blockId, toolLookupId);
 
 		if (this.#isSameTarget(hit, boatContext)) {
 			this.#breakTimer += dt;
@@ -350,6 +371,25 @@ export class BlockBreakingHandler {
 			hit.dynamicContext,
 		);
 		this.#emitMiningParticles(hit, x, y, z, blockId);
+	}
+
+	/**
+	 * Break time for a block with the held tool, recomputed only when the block
+	 * or the tool changes. update() runs every frame while mining, and the
+	 * answer is constant for the whole swing.
+	 */
+	#breakTimeFor(blockId: number, toolLookupId: number | undefined): number {
+		if (this.#player.stats.gamemode === Gamemodes.Creative) return 0.1;
+
+		if (blockId === this.#btBlockId && toolLookupId === this.#btTool) {
+			return this.#btValue;
+		}
+
+		const value = getBlockBreakTime(blockId, toolLookupId) || 0.001;
+		this.#btBlockId = blockId;
+		this.#btTool = toolLookupId;
+		this.#btValue = value;
+		return value;
 	}
 
 	#isSameTarget(
@@ -513,27 +553,8 @@ export class BlockBreakingHandler {
 	#spillStation(x: number, y: number, z: number, kind: StationKind): void {
 		const state = getStationState(x, y, z, kind);
 
-		for (const stack of [state.input, state.fuel]) {
-			if (stack === null || stack.stackSize <= 0) continue;
-
-			try {
-				const item = Item.createById(stack.itemId);
-				item.stackSize = stack.stackSize;
-				const v = computeDeterministicDropVelocity(stack.itemId, 0.5);
-				dropWorldItem(
-					item,
-					x + 0.5,
-					y + 0.5,
-					z + 0.5,
-					v.x,
-					v.y,
-					v.z,
-					this.#player,
-				);
-			} catch {
-				// Item id no longer registered; drop nothing rather than throw.
-			}
-		}
+		this.#dropStack(x, y, z, state.input);
+		this.#dropStack(x, y, z, state.fuel);
 	}
 
 	/**
@@ -549,35 +570,54 @@ export class BlockBreakingHandler {
 		}
 
 		const record = getMachineRecord(x, y, z, kind);
-		const stacks = [
-			record.carried,
-			record.output,
-			record.fuel,
-			...record.inputs,
-		];
 
-		for (const stack of stacks) {
-			if (stack === null || stack.stackSize <= 0) continue;
-			try {
-				const item = Item.createById(stack.itemId);
-				item.stackSize = stack.stackSize;
-				const v = computeDeterministicDropVelocity(stack.itemId, 0.5);
-				dropWorldItem(
-					item,
-					x + 0.5,
-					y + 0.5,
-					z + 0.5,
-					v.x,
-					v.y,
-					v.z,
-					this.#player,
-				);
-			} catch {
-				// Item id no longer registered; drop nothing rather than throw.
-			}
+		this.#dropStack(x, y, z, record.carried);
+		this.#dropStack(x, y, z, record.output);
+		this.#dropStack(x, y, z, record.fuel);
+		const inputs = record.inputs;
+		for (let i = 0; i < inputs.length; i++) {
+			this.#dropStack(x, y, z, inputs[i]);
 		}
 
 		forgetMachine(x, y, z);
+	}
+
+	/**
+	 * Drop one stack at a block centre (no-op for null/empty). Shared by the
+	 * station, machine and crate paths. When `packedLight` is given the dropped
+	 * item is tinted with it, like the main drop.
+	 */
+	#dropStack(
+		x: number,
+		y: number,
+		z: number,
+		stack: ItemStackLike | null,
+		packedLight?: number,
+	): void {
+		if (stack === null || stack.stackSize <= 0) return;
+
+		try {
+			const item = Item.createById(stack.itemId);
+			item.stackSize = stack.stackSize;
+			const v = writeDeterministicDropVelocity(
+				stack.itemId,
+				0.5,
+				_scratchDropVelocity,
+			);
+			const dropped = dropWorldItem(
+				item,
+				x + 0.5,
+				y + 0.5,
+				z + 0.5,
+				v.x,
+				v.y,
+				v.z,
+				this.#player,
+			);
+			if (packedLight !== undefined) dropped?.setInitialLight(packedLight);
+		} catch {
+			// Item id no longer registered; drop nothing rather than throw.
+		}
 	}
 
 	#breakBlock(
@@ -620,7 +660,11 @@ export class BlockBreakingHandler {
 			}
 		}
 
-		const v = computeDeterministicDropVelocity(blockId, 0.67);
+		const v = writeDeterministicDropVelocity(
+			blockId,
+			0.67,
+			_scratchDropVelocity,
+		);
 		const di = worldItem
 			? dropWorldItem(
 					worldItem,
@@ -686,21 +730,24 @@ export class BlockBreakingHandler {
 			const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
 			const leftId = getBlockByWorldCoords(x - rdx, y, z - rdz);
 			const rightId = getBlockByWorldCoords(x + rdx, y, z + rdz);
-			let other: { x: number; z: number; blockId: number } | null = null;
-			if (
-				leftId !== undefined &&
-				splitterFacingForBlock(leftId) === facing
-			) {
-				other = { x: x - rdx, z: z - rdz, blockId: leftId };
+			let otherX = 0;
+			let otherZ = 0;
+			let otherId = -1;
+			if (leftId !== undefined && splitterFacingForBlock(leftId) === facing) {
+				otherX = x - rdx;
+				otherZ = z - rdz;
+				otherId = leftId;
 			} else if (
 				rightId !== undefined &&
 				splitterFacingForBlock(rightId) === facing
 			) {
-				other = { x: x + rdx, z: z + rdz, blockId: rightId };
+				otherX = x + rdx;
+				otherZ = z + rdz;
+				otherId = rightId;
 			}
-			if (other !== null) {
-				deleteBlock(other.x, y, other.z);
-				this.#spillMachine(other.x, y, other.z, other.blockId);
+			if (otherId !== -1) {
+				deleteBlock(otherX, y, otherZ);
+				this.#spillMachine(otherX, y, otherZ, otherId);
 			}
 		}
 
@@ -721,29 +768,9 @@ export class BlockBreakingHandler {
 			}
 			const blockInventory = getBlockInventory(x, y, z);
 
-			const dropX = x + 0.5;
-			const dropY = y + 0.5;
-			const dropZ = z + 0.5;
-
 			for (const row of blockInventory.slots) {
-				for (const savedItem of row) {
-					if (!savedItem) continue;
-
-					const item = Item.createById(savedItem.itemId);
-					item.stackSize = savedItem.stackSize;
-
-					const v = computeDeterministicDropVelocity(savedItem.itemId, 0.5);
-					const droppedItem = dropWorldItem(
-						item,
-						dropX,
-						dropY,
-						dropZ,
-						v.x,
-						v.y,
-						v.z,
-						this.#player,
-					);
-					droppedItem?.setInitialLight(packedLight);
+				for (let i = 0; i < row.length; i++) {
+					this.#dropStack(x, y, z, row[i], packedLight);
 				}
 			}
 

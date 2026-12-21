@@ -1817,6 +1817,10 @@ export class LevelDbChunkStore implements ChunkStorage {
 			 * faster than they retire, in which case we simply skip caching
 			 * and accept the read.
 			 */
+			// The previous version must not stay readable while the new one is
+			// still compressed: scheduleCacheInflate can be skipped (saturated) or
+			// fail, and reads would then keep serving the old cached bytes.
+			this.deleteCachedWithoutRevision(nk);
 			this.scheduleCacheInflate(nk, operation.value);
 		}
 	}
@@ -2044,7 +2048,12 @@ export class LevelDbChunkStore implements ChunkStorage {
 
 	private addToCache(key: number, data: Uint8Array): void {
 		const maxCacheBytes = this.maxCacheBytes;
-		if (maxCacheBytes === 0 || data.byteLength > maxCacheBytes) return;
+		if (maxCacheBytes === 0 || data.byteLength > maxCacheBytes) {
+			// Not cacheable, but an older cached version of this key must not
+			// outlive the write that replaced it.
+			this.deleteCachedWithoutRevision(key);
+			return;
+		}
 
 		const cache = this.cache;
 		const previous = cache.get(key);

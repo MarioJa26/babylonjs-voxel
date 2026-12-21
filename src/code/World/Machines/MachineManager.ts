@@ -119,10 +119,7 @@ export function isSplitterBlock(blockId: number): boolean {
 
 /** Facing encoded in a splitter block. The universal splitter always faces 0. */
 export function splitterFacingForBlock(blockId: number): Facing | null {
-	if (
-		blockId >= BlockType.SplitterNorth &&
-		blockId <= BlockType.SplitterWest
-	) {
+	if (blockId >= BlockType.SplitterNorth && blockId <= BlockType.SplitterWest) {
 		return (blockId - BlockType.SplitterNorth) as Facing;
 	}
 	if (blockId === BlockType.Splitter) return 0;
@@ -152,15 +149,11 @@ export function splitterAnchorPos(
 	if (facing === null) return { x, y, z };
 	const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
 	const leftId = blockIdAt(x - rdx, y, z - rdz);
-	if (
-		leftId !== undefined &&
-		splitterFacingForBlock(leftId) === facing
-	) {
+	if (leftId !== undefined && splitterFacingForBlock(leftId) === facing) {
 		return { x: x - rdx, y, z: z - rdz };
 	}
 	return { x, y, z };
 }
-
 
 /**
  * Machine facing for a player looking along `yaw`.
