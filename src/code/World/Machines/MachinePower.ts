@@ -48,7 +48,7 @@ export function rebuildPowerStructure(): void {
 	clearPowerStructureDirty();
 	powerComponents = [];
 
-	const cablePositions = new Map<string, TrackedMachine>();
+	const cablePositions = new Map<number, TrackedMachine>();
 	for (const machine of tracked.values()) {
 		if (machine.kind === MachineKind.Cable) {
 			cablePositions.set(machine.key, machine);
@@ -56,7 +56,7 @@ export function rebuildPowerStructure(): void {
 	}
 	if (cablePositions.size === 0) return;
 
-	const visited = new Set<string>();
+	const visited = new Set<number>();
 
 	for (const [startKey, start] of cablePositions) {
 		if (visited.has(startKey)) continue;
@@ -78,7 +78,7 @@ export function rebuildPowerStructure(): void {
 		}
 
 		// Machines and generators touching this component.
-		const members = new Map<string, TrackedMachine>();
+		const members = new Map<number, TrackedMachine>();
 		for (const cable of component) {
 			for (const [ox, oy, oz] of NEIGHBORS) {
 				const nk = key(cable.x + ox, cable.y + oy, cable.z + oz);
@@ -108,7 +108,12 @@ export function rebuildPowerStructure(): void {
  * Machines not touching a cable get 0 and fall back to their own fuel.
  */
 export function updatePower(): void {
-	for (let i = 0; i < activeMachines.length; i++) activeMachines[i].power = 0;
+	// Power may have changed for anyone: wake every sleeping machine so it
+	// re-evaluates against the new factor (once a second, so this is cheap).
+	for (let i = 0; i < activeMachines.length; i++) {
+		activeMachines[i].power = 0;
+		activeMachines[i].sleep = 0;
+	}
 
 	for (const component of powerComponents) {
 		let supply = 0;

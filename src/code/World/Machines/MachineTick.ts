@@ -35,11 +35,26 @@ for (const recipe of Recipes) {
 
 const ASSEMBLER_TICKS_PER_CRAFT = 60;
 
+/**
+ * Ticks a blocked machine skips before looking again. Anything that could
+ * unblock it (item in/out, power refresh, record write) wakes it at once, so
+ * this is only the fallback for conditions nobody reports (an ore block
+ * appearing in front of a drill, a loader's source filling up).
+ */
+const IDLE_SLEEP_DRILL = 10;
+const IDLE_SLEEP_ASSEMBLER = 10;
+const IDLE_SLEEP_LOADER = 2;
+const IDLE_SLEEP_UNPOWERED = 10;
+
+/**
+ * Run one machine step. Returns how many ticks the machine may sleep before
+ * its next step (0 = run again next tick).
+ */
 export function tickMachine(
 	machine: TrackedMachine,
 	ticks: number,
 	networkFactor: number,
-): void {
+): number {
 	const record = machine.record;
 	const fueled =
 		record.kind === MachineKind.Drill ||
@@ -72,7 +87,7 @@ export function tickMachine(
 					? 1
 					: 0;
 
-	if (speed <= 0) return;
+	if (speed <= 0) return IDLE_SLEEP_UNPOWERED;
 
 	let worked = false;
 	switch (record.kind) {
@@ -80,8 +95,7 @@ export function tickMachine(
 			worked = tickDrill(machine, ticks * speed);
 			break;
 		case MachineKind.Loader:
-			tickLoader(machine);
-			worked = true;
+			worked = tickLoader(machine);
 			break;
 		case MachineKind.Assembler:
 			worked = tickAssembler(machine, ticks * speed);
@@ -96,6 +110,40 @@ export function tickMachine(
 	if (fueled && worked && networkFactor <= 0 && record.burnRemaining > 0) {
 		record.burnRemaining -= ticks;
 	}
+
+	if (worked) return 0;
+	switch (record.kind) {
+		case MachineKind.Drill:
+			return IDLE_SLEEP_DRILL;
+		case MachineKind.Assembler:
+			return IDLE_SLEEP_ASSEMBLER;
+		case MachineKind.Loader:
+			return IDLE_SLEEP_LOADER;
+		default:
+			return 0;
+	}
+}
+
+/**
+ * Push the drill's buffered ore out of its back (so it can feed a belt
+ * directly). Returns true when anything moved.
+ */
+function flushDrillOutput(machine: TrackedMachine): boolean {
+	const record = machine.record;
+	if (record.output === null) return false;
+	const [bx, bz] = facingDelta(
+		((record.facing + 2) & 3) as typeof record.facing,
+	);
+	const accepted = tryInsertInto(
+		machine.x + bx,
+		machine.y,
+		machine.z + bz,
+		record.output,
+	);
+	if (accepted <= 0) return false;
+	record.output.stackSize -= accepted;
+	if (record.output.stackSize <= 0) record.output = null;
+	return true;
 }
 
 /** Returns true when the drill advanced work (so fuel is spent). */
@@ -130,7 +178,11 @@ function tickDrill(machine: TrackedMachine, ticks: number): boolean {
 		record.output !== null &&
 		(record.output.itemId !== dropId || record.output.stackSize >= maxStack)
 	) {
-		return false; // output full
+		// Output full: the buffer used to be flushed only right after a mining
+		// cycle, so a drill that filled up while its belt was backed up never
+		// recovered when the belt freed. Retry the flush here; if it moved
+		// something the drill is working again, otherwise it can sleep.
+		return flushDrillOutput(machine);
 	}
 
 	record.progress += ticks;
@@ -147,32 +199,23 @@ function tickDrill(machine: TrackedMachine, ticks: number): boolean {
 	deleteBlock(tx, ty, tz);
 
 	// Push finished ore out of the back so a drill can feed a belt directly.
-	const [bx, bz] = facingDelta(
-		((record.facing + 2) & 3) as typeof record.facing,
-	);
-	if (record.output !== null) {
-		const accepted = tryInsertInto(
-			machine.x + bx,
-			machine.y,
-			machine.z + bz,
-			record.output,
-		);
-		if (accepted > 0) {
-			record.output.stackSize -= accepted;
-			if (record.output.stackSize <= 0) record.output = null;
-		}
-	}
+	flushDrillOutput(machine);
 	return true;
 }
 
-function tickLoader(machine: TrackedMachine): void {
+/** Returns true when the loader moved something this tick. */
+function tickLoader(machine: TrackedMachine): boolean {
 	const record = machine.record;
+	let moved = false;
 	const [dx, dz] = facingDelta(record.facing);
 
 	// Pull from behind when empty.
 	if (record.carried === null) {
 		const pulled = tryExtractFrom(machine.x - dx, machine.y, machine.z - dz);
-		if (pulled !== null) record.carried = pulled;
+		if (pulled !== null) {
+			record.carried = pulled;
+			moved = true;
+		}
 	}
 
 	// Push ahead.
@@ -185,10 +228,13 @@ function tickLoader(machine: TrackedMachine): void {
 		);
 		if (accepted >= record.carried.stackSize) {
 			record.carried = null;
+			moved = true;
 		} else if (accepted > 0) {
 			record.carried.stackSize -= accepted;
+			moved = true;
 		}
 	}
+	return moved;
 }
 
 function tickAssembler(machine: TrackedMachine, ticks: number): boolean {

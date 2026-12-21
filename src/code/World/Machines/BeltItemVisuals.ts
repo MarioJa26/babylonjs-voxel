@@ -21,6 +21,13 @@
  * - Sprite specs are cached per item id.
  * - Billboard yaw is only rewritten when the camera yaw actually changed.
  * - The stale-marker sweep is skipped when every marker was touched.
+ * - Per-frame work walks a dense array (swap-remove), not a Map iterator, and
+ *   writes a marker's position only when its belt progress actually changed
+ *   (the sim runs at 20 Hz, frames at 60+, and jammed items never move).
+ * - Facing and belt centre are cached per marker at reconcile time instead of
+ *   being re-derived per frame.
+ * - Block-light lookups are staggered: each marker re-samples every 8th
+ *   reconcile (light changes slowly), not on every one.
  */
 import {
 	addToScene,
@@ -86,6 +93,15 @@ type Visual = {
 	alive: boolean;
 	/** Generation of the last sync that saw this marker. */
 	stamp: number;
+	/** Slot in `list` (kept dense by swap-remove). */
+	index: number;
+	/** Belt centre and facing step, refreshed each reconcile. */
+	baseX: number;
+	baseZ: number;
+	dx: number;
+	dz: number;
+	/** Progress last written to the mesh (-1 = force a write). */
+	lastProgress: number;
 };
 
 const DIFFUSE_ATLAS_URL = "/texture/diffuse_atlas.png";
@@ -106,7 +122,8 @@ const ROTATION_EPSILON = 1e-3;
  * each marker from the front edge to the back edge.
  */
 const items = new Map<object, Visual>();
-let visualCount = 0;
+/** Same markers as `items`, densely packed for the per-frame loop. */
+const list: Visual[] = [];
 const spriteSpecCache = new Map<number, SpriteSpec>();
 /** Loaded icon textures, so repeat markers bind with no async hop. */
 const readyTextures = new Map<string, IconTexture>();
@@ -187,28 +204,45 @@ function attach(visual: Visual, texture: IconTexture): void {
  * back edge, a few centimetres away, so the step is barely visible.
  */
 function setMarkerPosition(visual: Visual): void {
-	const belt = visual.belt;
+	const record = visual.belt.record;
 	// Between syncs an item can hand off: this belt is then already empty
 	// and its progress reset, so reading it would snap the marker back to
 	// the belt's start for a few frames. Freeze until the next sync moves
 	// the marker to the belt that now carries the stack.
-	if (belt.record.carried !== visual.stack) return;
-	const progress = Math.max(0, Math.min(1, belt.record.carriedProgress));
-	const [dx, dz] = facingDelta(beltFacingForBlock(belt.blockId) ?? 0);
+	if (record.carried !== visual.stack) return;
+	let progress = record.carriedProgress;
+	progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
+	// Jammed items and frames between 20 Hz sim steps: nothing moved.
+	if (progress === visual.lastProgress) return;
+	visual.lastProgress = progress;
 	const offset = (progress - 0.5) * GLIDE_SPAN;
-	visual.mesh.position.x = belt.x + 0.5 + dx * offset;
-	visual.mesh.position.z = belt.z + 0.5 + dz * offset;
+	const position = visual.mesh.position;
+	position.x = visual.baseX + visual.dx * offset;
+	position.z = visual.baseZ + visual.dz * offset;
+}
+
+/** Cache the belt-derived constants and force the next position write. */
+function bindBelt(visual: Visual, belt: BeltItemSource): void {
+	visual.belt = belt;
+	const [dx, dz] = facingDelta(beltFacingForBlock(belt.blockId) ?? 0);
+	visual.dx = dx;
+	visual.dz = dz;
+	visual.baseX = belt.x + 0.5;
+	visual.baseZ = belt.z + 0.5;
+	visual.lastProgress = -1;
 }
 
 /** Slide every existing marker along its belt. Runs per frame, allocates nothing. */
 export function updateBeltItemPositions(): void {
-	for (const visual of items.values()) setMarkerPosition(visual);
+	for (let i = 0; i < list.length; i++) setMarkerPosition(list[i]);
 }
 
 /** Reused tint buffer so the per-marker light sync allocates nothing. */
 const scratchTint: [number, number, number] = [0, 0, 0];
 /** Tint steps: float noise beyond this is invisible but would write uniforms. */
 const TINT_QUANTIZE = 16;
+/** Re-sample a marker's light every 8th reconcile (0.8 s at 10 Hz). */
+const LIGHT_STAGGER_MASK = 7;
 
 /**
  * Keep a marker's tint in step with the block light under it.
@@ -269,7 +303,14 @@ function createVisual(
 		tint: [0, 0, 0],
 		alive: true,
 		stamp: generation,
+		index: list.length,
+		baseX: 0,
+		baseZ: 0,
+		dx: 0,
+		dz: 0,
+		lastProgress: -1,
 	};
+	bindBelt(visual, belt);
 	setMarkerPosition(visual);
 	syncMarkerLight(visual);
 
@@ -287,10 +328,17 @@ function createVisual(
 		});
 	}
 
+	list.push(visual);
 	return visual;
 }
 
+/** Dispose a marker and swap-remove it from the dense list. */
 function disposeVisual(visual: Visual): void {
+	const last = list.pop() as Visual;
+	if (last !== visual) {
+		list[visual.index] = last;
+		last.index = visual.index;
+	}
 	visual.alive = false;
 	// Also covers markers whose texture never loaded: the mesh was created with
 	// GPU buffers but never added, and removal retires them.
@@ -300,7 +348,9 @@ function disposeVisual(visual: Visual): void {
 }
 
 /** Reconcile the markers with the currently tracked belts. */
-export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
+export function syncBeltItemVisuals(
+	belts: ReadonlyArray<BeltItemSource>,
+): void {
 	// Screen-facing (Doom-style) billboarding: the quad faces the camera's
 	// view plane, not the camera position, so walking right up to it does not
 	// make it swing around. Yaw only, so it stays upright.
@@ -322,7 +372,8 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 	const stamp = ++generation;
 	let touched = 0;
 
-	for (const belt of belts) {
+	for (let b = 0; b < belts.length; b++) {
+		const belt = belts[b];
 		const carried = belt.record.carried;
 		if (carried === null) continue;
 
@@ -332,19 +383,20 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 			// a stale binding must not show the wrong icon.
 			disposeVisual(visual);
 			items.delete(carried);
-			visualCount--;
 			visual = undefined;
 		}
 
 		if (visual === undefined) {
 			visual = createVisual(belt, carried, spriteSpecFor(carried.itemId));
 			items.set(carried, visual);
-			visualCount++;
 		} else {
-			// The tracked machine can be replaced in place; keep the
-			// reference current so the glide reads the live record.
-			visual.belt = belt;
-			syncMarkerLight(visual);
+			// The tracked machine can be replaced in place, and an item that
+			// handed off now rides a different belt: re-bind so the glide
+			// reads the live record and the right geometry.
+			bindBelt(visual, belt);
+			if (((visual.index + stamp) & LIGHT_STAGGER_MASK) === 0) {
+				syncMarkerLight(visual);
+			}
 		}
 		visual.stamp = stamp;
 		touched++;
@@ -352,18 +404,19 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 
 	// Drop markers whose item left the tracked set. Every surviving marker
 	// was stamped above, so when the counts match there is nothing to sweep.
-	if (touched !== visualCount) {
-		for (const [stack, visual] of items) {
+	// Walk backwards: disposal swap-removes from the end of the list.
+	if (touched !== list.length) {
+		for (let i = list.length - 1; i >= 0; i--) {
+			const visual = list[i];
 			if (visual.stamp === stamp) continue;
+			items.delete(visual.stack);
 			disposeVisual(visual);
-			items.delete(stack);
-			visualCount--;
 		}
 	}
 
 	if (rotationDirty) {
-		for (const visual of items.values()) {
-			visual.mesh.rotation.y = lastRotation;
+		for (let i = 0; i < list.length; i++) {
+			list[i].mesh.rotation.y = lastRotation;
 		}
 	}
 }

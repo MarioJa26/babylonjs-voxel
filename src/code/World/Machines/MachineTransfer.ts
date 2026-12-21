@@ -53,6 +53,9 @@ function getLiveRecord(
 	const entry = tracked.get(key(x, y, z));
 	if (entry !== undefined) {
 		liveFromStore = false;
+		// Something is being put into or taken out of this machine: whatever
+		// it was blocked on may be gone, so it must re-evaluate next tick.
+		entry.sleep = 0;
 		return entry.record;
 	}
 	liveFromStore = true;
@@ -90,7 +93,7 @@ export function tryInsertInto(
 	if (kind === MachineKind.Belt) {
 		const target = getLiveRecord(x, y, z, kind);
 		if (target.carried !== null) return 0;
-		target.carried = { ...stack };
+		target.carried = { itemId: stack.itemId, stackSize: stack.stackSize };
 		// A fresh item always enters at the back, whatever progress the belt
 		// had left over from its previous item.
 		target.carriedProgress = 0;

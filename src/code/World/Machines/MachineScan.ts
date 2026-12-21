@@ -23,12 +23,12 @@ import {
 	forgetMachine,
 	getMachineRecord,
 	machineKindForBlock,
-	updateMachineRecord,
 } from "./MachineManager";
 import {
+	createTracked,
 	key,
-	markBeltTopologyDirty,
 	markTrackedSetChanged,
+	type TrackedMachine,
 	tracked,
 } from "./MachineState";
 
@@ -113,8 +113,9 @@ function maybeEnqueueChunks(
 	enqueueRetryTimer = 1;
 	lastEnqueueChunk = playerChunk;
 	lastEnqueueRadius = r;
-	// The tracked set may grow with this pass.
-	markBeltTopologyDirty();
+	// No topology invalidation here: a machine that is actually discovered
+	// marks the set changed itself (scanChunkStep). Marking on every enqueue
+	// rebuilt the whole belt graph once a second for nothing.
 
 	// Snapshot loaded chunk ids once per enqueue (at most once a second).
 	const loadedChunkIds = new Set<bigint>();
@@ -199,17 +200,7 @@ function scanChunkStep(): void {
 				getBlockStateByWorldCoords(x, y, z) & 3) as typeof record.facing;
 
 			markTrackedSetChanged();
-			tracked.set(k, {
-				x,
-				y,
-				z,
-				blockId,
-				kind,
-				record,
-				savedSignature: "",
-				key: k,
-				power: 0,
-			});
+			tracked.set(k, createTracked(x, y, z, blockId, kind, record));
 		}
 	}
 
@@ -240,42 +231,79 @@ export function invalidateMachineChunkAt(
 	}
 }
 
+/** Machines validated per frame; a full pass takes ceil(N / this) frames. */
+const PRUNE_PER_FRAME = 256;
+let pruneIter: Iterator<TrackedMachine> | null = null;
+let pruneLoaded: Set<bigint> | null = null;
+
+function snapshotLoadedChunks(): Set<bigint> {
+	const ids = new Set<bigint>();
+	for (const chunk of Chunk.loadedChunks) ids.add(chunk.id);
+	return ids;
+}
+
+function isChunkLoadedNow(chunkId: bigint): boolean {
+	for (const chunk of Chunk.loadedChunks) if (chunk.id === chunkId) return true;
+	return false;
+}
+
 /**
  * Retire machines whose block is gone.
  *
  * Unloaded chunks read as air: validation skips them, or every machine in an
  * unloaded chunk would be mistaken for a broken one.
+ *
+ * Time-sliced: a pass starts once a second but only PRUNE_PER_FRAME machines
+ * are checked per frame, so a large factory does not spend one frame checking
+ * every block. The loaded-chunk snapshot is taken at the start of a pass, so a
+ * "block is gone" verdict is re-checked against the live chunk list before
+ * anything is forgotten (a chunk can unload mid-pass).
  */
 function prune(dtSec: number): void {
-	if (tracked.size === 0) return;
+	if (pruneIter === null) {
+		if (tracked.size === 0) return;
+		validationTimer -= dtSec;
+		if (validationTimer > 0) return;
+		validationTimer = VALIDATE_INTERVAL_SEC;
+		pruneIter = tracked.values();
+		pruneLoaded = snapshotLoadedChunks();
+	}
 
-	validationTimer -= dtSec;
-	if (validationTimer > 0) return;
-	validationTimer = VALIDATE_INTERVAL_SEC;
-
-	// Snapshot loaded chunk ids once per pass.
-	const loadedChunkIds = new Set<bigint>();
-	for (const chunk of Chunk.loadedChunks) loadedChunkIds.add(chunk.id);
+	const loaded = pruneLoaded as Set<bigint>;
 	const size = Chunk.SIZE;
 
-	for (const [k, machine] of tracked) {
-		const chunkId = packCoords(
-			Math.floor(machine.x / size),
-			Math.floor(machine.y / size),
-			Math.floor(machine.z / size),
-		);
+	for (let n = 0; n < PRUNE_PER_FRAME; n++) {
+		const step = pruneIter.next();
+		if (step.done === true) {
+			pruneIter = null;
+			pruneLoaded = null;
+			return;
+		}
+		const machine = step.value;
+
+		// Position never changes, so the packed chunk id is computed once.
+		let chunkId = machine.chunkId;
+		if (chunkId === null) {
+			chunkId = packCoords(
+				Math.floor(machine.x / size),
+				Math.floor(machine.y / size),
+				Math.floor(machine.z / size),
+			);
+			machine.chunkId = chunkId;
+		}
 		// Unloaded chunks read as air, not as a broken block.
-		if (!loadedChunkIds.has(chunkId)) continue;
+		if (!loaded.has(chunkId)) continue;
 
 		if (
 			getBlockByWorldCoords(machine.x, machine.y, machine.z) === machine.blockId
 		) {
 			continue;
 		}
+		if (!isChunkLoadedNow(chunkId)) continue;
 
-		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 		forgetMachine(machine.x, machine.y, machine.z);
-		tracked.delete(k);
+		// Deleting the entry under a live Map iterator is safe.
+		tracked.delete(machine.key);
 		markTrackedSetChanged();
 	}
 }
@@ -307,4 +335,6 @@ export function clearScanState(): void {
 	lastEnqueueRadius = -1;
 	enqueueRetryTimer = 0;
 	validationTimer = 0;
+	pruneIter = null;
+	pruneLoaded = null;
 }

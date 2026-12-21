@@ -42,6 +42,27 @@ export function facingDelta(facing: Facing): readonly [number, number] {
 	return FACING_DELTAS[facing & 3];
 }
 
+/**
+ * Numeric position key: no string allocation, usable as a Map/Set key.
+ *
+ * A double holds 53 bits exactly: x and z get 19 bits each (+-262,144), y gets
+ * 15 bits (+-16,384), 53 in total. Positions outside that range would alias.
+ * To trade range between axes, change the three offsets/strides together
+ * (offset = half the axis range; strides are the product of the ranges after
+ * it) and keep the bit total <= 53.
+ */
+const POS_XZ_OFFSET = 262144;
+const POS_Y_OFFSET = 16384;
+const POS_Z_RANGE = 524288;
+const POS_Y_RANGE = 32768;
+
+export function packPos(x: number, y: number, z: number): number {
+	return (
+		((x + POS_XZ_OFFSET) * POS_Z_RANGE + (z + POS_XZ_OFFSET)) * POS_Y_RANGE +
+		(y + POS_Y_OFFSET)
+	);
+}
+
 /** Ticks per second, matching BlockTickScheduler's 20 Hz ring. */
 export const MACHINE_TICKS_PER_SECOND = 20;
 
@@ -162,4 +183,55 @@ export function machineSignature(record: MachineRecord): string {
 		inputs += stackSignature(list[i]);
 	}
 	return `${record.facing}|${record.burnRemaining}|${record.progress}|${record.targetId}|${stackSignature(record.carried)}|${stackSignature(record.output)}|${stackSignature(record.fuel)}|${inputs}`;
+}
+
+// ─── Allocation-free change detection ───
+
+/** Number of numbers in a record fingerprint (see syncFingerprint). */
+export const FINGERPRINT_LENGTH = 18;
+
+function put(snap: Float64Array, i: number, value: number): number {
+	if (snap[i] === value) return 0;
+	snap[i] = value;
+	return 1;
+}
+
+function putStack(
+	snap: Float64Array,
+	i: number,
+	stack: ItemStack | null,
+): number {
+	return (
+		put(snap, i, stack === null ? -1 : stack.itemId) |
+		put(snap, i + 1, stack === null ? 0 : stack.stackSize)
+	);
+}
+
+/**
+ * Compare the persisted parts of `record` with `snap` and update `snap` in
+ * place; true when anything differed. Same fields as machineSignature, but
+ * with no string building: a fresh snapshot (NaN-filled) always reports a
+ * change. Float64 because assembler progress is fractional under brownout.
+ */
+export function syncFingerprint(
+	record: MachineRecord,
+	snap: Float64Array,
+): boolean {
+	let changed =
+		put(snap, 0, record.facing) |
+		put(snap, 1, record.burnRemaining) |
+		put(snap, 2, record.progress) |
+		put(snap, 3, record.targetId);
+	changed |= putStack(snap, 4, record.carried);
+	changed |= putStack(snap, 6, record.output);
+	changed |= putStack(snap, 8, record.fuel);
+	const inputs = record.inputs;
+	// Inputs are a fixed four slots (createMachineRecord); 10..17.
+	for (let i = 0; i < 4; i++)
+		changed |= putStack(snap, 10 + i * 2, inputs[i] ?? null);
+	return changed !== 0;
+}
+
+export function createFingerprint(): Float64Array {
+	return new Float64Array(FINGERPRINT_LENGTH).fill(Number.NaN);
 }

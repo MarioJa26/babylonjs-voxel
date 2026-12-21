@@ -7,7 +7,7 @@
  * import it without creating a cycle through the orchestrator.
  */
 
-import type { MachineKind, MachineRecord } from "./MachineTypes";
+import { type MachineKind, type MachineRecord, packPos } from "./MachineTypes";
 
 export interface TrackedMachine {
 	x: number;
@@ -16,20 +16,49 @@ export interface TrackedMachine {
 	blockId: number;
 	kind: MachineKind;
 	record: MachineRecord;
-	/** Signature of the record as last persisted ("" = never). */
-	savedSignature: string;
-	/** Position key, computed once so hot paths never rebuild the string. */
-	key: string;
+	/** Fingerprint of the record as last persisted (null = never). */
+	saved: Float64Array | null;
+	/** Numeric position key, computed once (see packPos). */
+	key: number;
 	/** Network power factor, refreshed once a second (0 = unpowered). */
 	power: number;
+	/**
+	 * Ticks left to skip while the machine is blocked (no fuel, output full,
+	 * nothing to do). Reset by anything that could unblock it: an item inserted
+	 * or extracted, a power refresh, an external record write.
+	 */
+	sleep: number;
+	/** Packed chunk id, filled lazily by the validation pass. */
+	chunkId: bigint | null;
 }
 
-/** Every machine discovered this session, by position key. */
-export const tracked = new Map<string, TrackedMachine>();
-
-export function key(x: number, y: number, z: number): string {
-	return `${x},${y},${z}`;
+export function createTracked(
+	x: number,
+	y: number,
+	z: number,
+	blockId: number,
+	kind: MachineKind,
+	record: MachineRecord,
+): TrackedMachine {
+	return {
+		x,
+		y,
+		z,
+		blockId,
+		kind,
+		record,
+		saved: null,
+		key: packPos(x, y, z),
+		power: 0,
+		sleep: 0,
+		chunkId: null,
+	};
 }
+
+/** Every machine discovered this session, by numeric position key. */
+export const tracked = new Map<number, TrackedMachine>();
+
+export const key = packPos;
 
 /** Machines that run through tickMachine: everything but belts and cables. */
 export const activeMachines: TrackedMachine[] = [];
@@ -41,6 +70,8 @@ export const activeMachines: TrackedMachine[] = [];
 
 let beltTopologyDirty = true;
 let powerStructureDirty = true;
+/** Bumped whenever the tracked set changes; lets the index save skip no-ops. */
+let trackedVersion = 0;
 
 export function isBeltTopologyDirty(): boolean {
 	return beltTopologyDirty;
@@ -50,7 +81,7 @@ export function clearBeltTopologyDirty(): void {
 	beltTopologyDirty = false;
 }
 
-/** The belt graph / lists need a rebuild (rotation, player chunk change). */
+/** The belt graph / lists need a rebuild (rotation, record replaced). */
 export function markBeltTopologyDirty(): void {
 	beltTopologyDirty = true;
 }
@@ -63,10 +94,15 @@ export function clearPowerStructureDirty(): void {
 	powerStructureDirty = false;
 }
 
+export function getTrackedVersion(): number {
+	return trackedVersion;
+}
+
 /** A machine entered or left the tracked set: everything derived is stale. */
 export function markTrackedSetChanged(): void {
 	beltTopologyDirty = true;
 	powerStructureDirty = true;
+	trackedVersion++;
 }
 
 /** Drop the tracked set and everything derived from it. */
@@ -75,4 +111,5 @@ export function clearMachineState(): void {
 	activeMachines.length = 0;
 	beltTopologyDirty = true;
 	powerStructureDirty = true;
+	trackedVersion++;
 }

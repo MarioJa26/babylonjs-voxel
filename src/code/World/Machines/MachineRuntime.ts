@@ -5,9 +5,8 @@ import {
 } from "./BeltItemVisuals";
 import {
 	type BeltNode,
-	beltKey,
-	downstreamFirstOrder,
-	stepBelts,
+	compileBelts,
+	stepBeltsCompiled,
 } from "./BeltSimulation";
 import {
 	BELT_HOP_TICKS,
@@ -27,6 +26,8 @@ import {
 	activeMachines,
 	clearBeltTopologyDirty,
 	clearMachineState,
+	createTracked,
+	getTrackedVersion,
 	isBeltTopologyDirty,
 	key,
 	markBeltTopologyDirty,
@@ -37,12 +38,13 @@ import {
 import { tickMachine } from "./MachineTick";
 import { tryInsertInto } from "./MachineTransfer";
 import {
+	createFingerprint,
 	facingDelta,
 	type ItemStack,
 	MACHINE_TICKS_PER_SECOND,
 	MachineKind,
 	type MachineRecord,
-	machineSignature,
+	syncFingerprint,
 } from "./MachineTypes";
 
 /**
@@ -61,8 +63,10 @@ const SAVE_INTERVAL_SEC = 2;
 // The belt graph and the belt/machine lists are derived from the tracked set.
 // Rebuilding them every 20 Hz tick is pure waste: they change only when a
 // machine is added/removed/rotated.
-const beltNodes = new Map<string, BeltNode>();
-let beltOrder: string[] = [];
+/** Belts linked and ordered downstream-first (see compileBelts). */
+let beltOrder: BeltNode[] = [];
+/** Reused per rebuild so collecting the belts allocates only the nodes. */
+const beltNodeScratch: BeltNode[] = [];
 
 /** Every tracked belt (marker pass iterates this, not every machine kind). */
 const trackedBelts: TrackedMachine[] = [];
@@ -70,6 +74,9 @@ const trackedBelts: TrackedMachine[] = [];
 const markerScratch: TrackedMachine[] = [];
 
 let saveAccumulator = 0;
+/** Tracked-set version the saved machine index reflects (-1 = never). */
+let savedIndexVersion = -1;
+let flushScheduled = false;
 
 /**
  * Fixed simulation step. Machines run at 20 Hz regardless of frame rate:
@@ -92,7 +99,7 @@ let indexRestored = false;
 
 function rebuildTopology(): void {
 	clearBeltTopologyDirty();
-	beltNodes.clear();
+	beltNodeScratch.length = 0;
 	trackedBelts.length = 0;
 	activeMachines.length = 0;
 	for (const machine of tracked.values()) {
@@ -105,23 +112,28 @@ function rebuildTopology(): void {
 		// Every tracked belt is simulated, wherever it is: a factory keeps
 		// running while the player is away. Only marker RENDERING is
 		// radius-filtered (see the visual sync).
-		beltNodes.set(beltKey(machine.x, machine.y, machine.z), {
+		beltNodeScratch.push({
 			x: machine.x,
 			y: machine.y,
 			z: machine.z,
 			blockId: machine.blockId,
 			facing: beltFacingForBlock(machine.blockId) ?? machine.record.facing,
 			record: machine.record,
+			// Filled in by compileBelts; declared here so every node has the
+			// same shape.
+			next: null,
+			progressPerTick: 0,
 		});
 	}
-	beltOrder = downstreamFirstOrder(beltNodes);
+	beltOrder = compileBelts(beltNodeScratch, beltHopTicks);
+	beltNodeScratch.length = 0;
 }
 
 /** Forget every tracked machine. Test/teardown helper. */
 export function clearMachineTracking(): void {
 	clearMachineState();
 	clearPowerState();
-	beltNodes.clear();
+	beltNodeScratch.length = 0;
 	beltOrder = [];
 	trackedBelts.length = 0;
 	markerScratch.length = 0;
@@ -131,6 +143,7 @@ export function clearMachineTracking(): void {
 	tickAccumulator = 0;
 	powerCacheTimer = 0;
 	visualSyncTimer = 0;
+	savedIndexVersion = -1;
 }
 
 export function getTrackedMachines(): readonly TrackedMachine[] {
@@ -155,17 +168,10 @@ function restoreMachineIndex(): void {
 		if (kind === undefined) continue;
 		const record = peekMachineRecord(entry.x, entry.y, entry.z);
 		if (record === undefined) continue;
-		tracked.set(k, {
-			x: entry.x,
-			y: entry.y,
-			z: entry.z,
-			blockId: entry.blockId,
-			kind,
-			record,
-			key: k,
-			power: 0,
-			savedSignature: "",
-		});
+		tracked.set(
+			k,
+			createTracked(entry.x, entry.y, entry.z, entry.blockId, kind, record),
+		);
 	}
 	markTrackedSetChanged();
 }
@@ -206,6 +212,8 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 			const markerRadiusSq = radius * radius;
 			for (let i = 0; i < trackedBelts.length; i++) {
 				const machine = trackedBelts[i];
+				// Empty belts have no marker; the reconcile only needs carriers.
+				if (machine.record.carried === null) continue;
 				const dx = machine.x - px;
 				const dy = machine.y - py;
 				const dz = machine.z - pz;
@@ -227,18 +235,39 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 	}
 }
 
-/** Persist only machines whose state changed since the last write. */
+/**
+ * Persist only machines whose state changed since the last write.
+ *
+ * Change detection compares numbers into a per-machine fingerprint (no string
+ * building). The localStorage write itself - one synchronous setItem of the
+ * whole store - is deferred to an idle slot so it does not land in a frame;
+ * pagehide still flushes synchronously.
+ */
 function persistChangedMachines(): void {
+	recordChangedMachines();
+	scheduleFlush();
+}
+
+/** Copy every machine whose fingerprint changed into the in-memory store. */
+function recordChangedMachines(): void {
 	for (const machine of tracked.values()) {
-		const signature = machineSignature(machine.record);
-		if (signature === machine.savedSignature) continue;
-		machine.savedSignature = signature;
+		let saved = machine.saved;
+		if (saved === null) {
+			saved = createFingerprint();
+			machine.saved = saved;
+		}
+		if (!syncFingerprint(machine.record, saved)) continue;
 		updateMachineRecord(machine.x, machine.y, machine.z, machine.record);
 	}
-	flushMachineStore();
+}
 
+function writeIndexIfChanged(): void {
 	// The index is what makes the next load instant: every tracked machine's
-	// position and block id, restored without any chunk scan.
+	// position and block id, restored without any chunk scan. It only changes
+	// when the tracked set does, so most saves skip it.
+	const version = getTrackedVersion();
+	if (version === savedIndexVersion) return;
+	savedIndexVersion = version;
 	saveMachineIndex(
 		(function* () {
 			for (const machine of tracked.values()) {
@@ -251,6 +280,22 @@ function persistChangedMachines(): void {
 			}
 		})(),
 	);
+}
+
+function runScheduledFlush(): void {
+	flushScheduled = false;
+	flushMachineStore();
+	writeIndexIfChanged();
+}
+
+function scheduleFlush(): void {
+	if (flushScheduled) return;
+	flushScheduled = true;
+	if (typeof requestIdleCallback === "function") {
+		requestIdleCallback(runScheduledFlush, { timeout: 1000 });
+	} else {
+		setTimeout(runScheduledFlush, 0);
+	}
 }
 
 const beltHopTicks = (blockId: number): number =>
@@ -277,18 +322,26 @@ function runTickStep(): void {
 
 	// Belts move as one queue, downstream-first: a full line advances together
 	// and extending or removing a belt reorders on the next step.
-	stepBelts(beltNodes, 1, beltHopTicks, beltInsert, beltOrder);
+	stepBeltsCompiled(beltOrder, 1, beltInsert);
 
 	for (let i = 0; i < activeMachines.length; i++) {
 		const machine = activeMachines[i];
+		// Blocked machines skip ticks until something wakes them (see
+		// tickMachine); counting down is all they cost.
+		if (machine.sleep > 0) {
+			machine.sleep--;
+			continue;
+		}
 		// A machine broken mid-step (a drill mined it) must not tick again.
 		if (isBeltTopologyDirty() && tracked.get(machine.key) !== machine) continue;
-		tickMachine(machine, 1, machine.power);
+		machine.sleep = tickMachine(machine, 1, machine.power);
 	}
 }
 
+/** Synchronous save (pagehide / teardown): no idle deferral. */
 export function flushMachineRuntime(): void {
-	persistChangedMachines();
+	recordChangedMachines();
+	runScheduledFlush();
 }
 
 if (typeof window !== "undefined") {
@@ -322,6 +375,7 @@ export function refreshTrackedMachine(
 	// ticking the old direction until a rescan re-adds it.
 	if (blockId !== undefined) entry.blockId = blockId;
 	entry.record = getMachineRecord(x, y, z, entry.kind);
+	entry.sleep = 0;
 	markBeltTopologyDirty();
 }
 

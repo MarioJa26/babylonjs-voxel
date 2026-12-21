@@ -140,8 +140,8 @@ export function isMachineBlock(blockId: number): boolean {
 let allMachines: Map<string, MachineRecord> | null = null;
 
 /**
- * Serialized JSON per record. A flush re-stringifies only records that changed
- * since the last one; everything else is reused as-is.
+ * Serialized `"key":{...}` fragment per record. A flush re-stringifies only
+ * records that changed since the last one; everything else is reused as-is.
  */
 const recordJson = new Map<string, string>();
 
@@ -240,12 +240,12 @@ function serializeStore(): string {
 	for (const [k, record] of loadAll()) {
 		let json = recordJson.get(k);
 		if (json === undefined) {
-			json = JSON.stringify(record);
+			json = `${JSON.stringify(k)}:${JSON.stringify(record)}`;
 			recordJson.set(k, json);
 		}
 		if (!first) out += ",";
 		first = false;
-		out += `${JSON.stringify(k)}:${json}`;
+		out += json;
 	}
 	return `${out}}`;
 }
@@ -333,7 +333,9 @@ export function forgetMachine(x: number, y: number, z: number): void {
 	const k = posKey(x, y, z);
 	if (loadAll().delete(k)) {
 		recordJson.delete(k);
-		saveAll();
+		// Persisted with the next flush (runtime cadence / pagehide) instead of
+		// re-serializing the whole store per broken block.
+		storageDirty = true;
 	}
 }
 
