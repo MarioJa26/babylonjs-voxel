@@ -76,6 +76,8 @@ type Visual = {
 	material: ShaderMaterial;
 	iconUrl: string;
 	itemId: number;
+	/** Carried stack object this marker represents (its identity key). */
+	stack: object;
 	/** Live belt backing this marker: its record drives the glide. */
 	belt: BeltItemSource;
 	/** Quantized tint currently bound to the material. */
@@ -186,6 +188,11 @@ function attach(visual: Visual, texture: IconTexture): void {
  */
 function setMarkerPosition(visual: Visual): void {
 	const belt = visual.belt;
+	// Between syncs an item can hand off: this belt is then already empty
+	// and its progress reset, so reading it would snap the marker back to
+	// the belt's start for a few frames. Freeze until the next sync moves
+	// the marker to the belt that now carries the stack.
+	if (belt.record.carried !== visual.stack) return;
 	const progress = Math.max(0, Math.min(1, belt.record.carriedProgress));
 	const [dx, dz] = facingDelta(beltFacingForBlock(belt.blockId) ?? 0);
 	const offset = (progress - 0.5) * GLIDE_SPAN;
@@ -237,7 +244,7 @@ function syncMarkerLight(visual: Visual): void {
 
 function createVisual(
 	belt: BeltItemSource,
-	itemId: number,
+	stack: { itemId: number },
 	spec: SpriteSpec,
 ): Visual {
 	const mesh = createMarkerMesh();
@@ -256,7 +263,8 @@ function createVisual(
 		mesh,
 		material,
 		iconUrl: spec.url,
-		itemId,
+		itemId: stack.itemId,
+		stack,
 		belt,
 		tint: [0, 0, 0],
 		alive: true,
@@ -329,11 +337,7 @@ export function syncBeltItemVisuals(belts: Iterable<BeltItemSource>): void {
 		}
 
 		if (visual === undefined) {
-			visual = createVisual(
-				belt,
-				carried.itemId,
-				spriteSpecFor(carried.itemId),
-			);
+			visual = createVisual(belt, carried, spriteSpecFor(carried.itemId));
 			items.set(carried, visual);
 			visualCount++;
 		} else {

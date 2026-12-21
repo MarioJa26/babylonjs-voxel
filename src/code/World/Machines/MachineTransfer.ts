@@ -91,6 +91,9 @@ export function tryInsertInto(
 		const target = getLiveRecord(x, y, z, kind);
 		if (target.carried !== null) return 0;
 		target.carried = { ...stack };
+		// A fresh item always enters at the back, whatever progress the belt
+		// had left over from its previous item.
+		target.carriedProgress = 0;
 		commitLive(x, y, z, target);
 		return stack.stackSize;
 	}
