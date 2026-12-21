@@ -46,6 +46,13 @@ export interface ChunkBoundEntityAdapter<TEntity> {
 export class ChunkEntityRegistry<TEntity> {
 	private readonly entities = new Map<symbol, TEntity>();
 	private readonly pendingReloads = new Map<bigint, SavedChunkEntityData[]>();
+	/**
+	 * Chunks whose stored entity payload was read (or written) this session.
+	 * Only these may be overwritten with an empty list on unload: for any
+	 * other chunk we know nothing, and writing [] would erase boats/mobs that
+	 * were never restored (e.g. while their chunk was still far-LOD).
+	 */
+	private readonly knownChunkIds = new Set<bigint>();
 	private readonly loaders = new Map<string, ChunkEntityLoader>();
 
 	private restoringChunkIds = new Set<bigint>();
@@ -118,13 +125,21 @@ export class ChunkEntityRegistry<TEntity> {
 			this.entities.delete(handle);
 		}
 
-		if (serialized.length > 0) {
-			this.pendingReloads.set(chunk.id, serialized);
-			await WorldStorage.saveChunkEntities(chunk.id, serialized);
-		} else {
+		// Keep unresolved payloads: they belong to entities that were saved but
+		// could not be restored yet (no loader, or a later retry). Writing the
+		// empty list here used to destroy them permanently.
+		const pending = this.pendingReloads.get(chunk.id);
+		const all = pending !== undefined ? pending.concat(serialized) : serialized;
+
+		if (all.length > 0) {
+			this.pendingReloads.set(chunk.id, all);
+			await WorldStorage.saveChunkEntities(chunk.id, all);
+		} else if (this.knownChunkIds.has(chunk.id)) {
+			// The payload was read this session and nothing is left of it.
 			this.pendingReloads.delete(chunk.id);
 			await WorldStorage.saveChunkEntities(chunk.id, []);
 		}
+		// else: never read - leave storage untouched rather than erasing it.
 	}
 
 	/** O(1)-ish check: does any bound entity belong to this chunk? */
@@ -159,6 +174,9 @@ export class ChunkEntityRegistry<TEntity> {
 				this.pendingReloads.delete(chunk.id);
 				return;
 			}
+
+			// From here on the stored payload is known: an unload may clear it.
+			this.knownChunkIds.add(chunk.id);
 
 			const unresolved = this.spawnSerializedEntities(
 				serializedEntities,
