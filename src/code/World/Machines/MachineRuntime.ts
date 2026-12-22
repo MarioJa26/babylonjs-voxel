@@ -226,7 +226,20 @@ function restoreMachineIndex(): void {
 	markTrackedSetChanged();
 }
 
-export function tickMachineRuntime(dtSec: number, position: Vec3): void {
+export type MachineTickOptions = {
+	/**
+	 * Multiplayer: the server owns the world blocks, so drills (the only
+	 * machine that edits the world) are not ticked client-side. Everything
+	 * else runs from records and keeps belts moving.
+	 */
+	skipWorldEdits?: boolean;
+};
+
+export function tickMachineRuntime(
+	dtSec: number,
+	position: Vec3,
+	options?: MachineTickOptions,
+): void {
 	if (dtSec <= 0) return;
 
 	restoreMachineIndex();
@@ -237,13 +250,15 @@ export function tickMachineRuntime(dtSec: number, position: Vec3): void {
 
 	updateMachineScan(px, py, pz, dtSec);
 
+	const skipWorldEdits = options?.skipWorldEdits === true;
+
 	tickAccumulator = Math.min(
 		tickAccumulator + dtSec,
 		TICK_STEP_SEC * MAX_STEPS_PER_FRAME,
 	);
 	while (tickAccumulator >= TICK_STEP_SEC) {
 		tickAccumulator -= TICK_STEP_SEC;
-		runTickStep();
+		runTickStep(skipWorldEdits);
 	}
 
 	// Cheap 2D markers above belts that are carrying something. Reconciled at
@@ -392,7 +407,7 @@ function beltInsert(
 }
 
 /** One 20 Hz simulation step over every tracked machine. */
-function runTickStep(): void {
+function runTickStep(skipWorldEdits: boolean): void {
 	// Lists and belt graph are derived from the tracked set: refresh first.
 	if (isBeltTopologyDirty()) rebuildTopology();
 
@@ -410,6 +425,9 @@ function runTickStep(): void {
 
 	for (let i = 0; i < activeMachines.length; i++) {
 		const machine = activeMachines[i];
+		// Multiplayer: mining edits server-owned blocks, so drills wait for a
+		// server-side machine simulation (the rest only moves records).
+		if (skipWorldEdits && machine.kind === MachineKind.Drill) continue;
 		// Blocked machines skip ticks until something wakes them (see
 		// tickMachine); counting down is all they cost.
 		if (machine.sleep > 0) {

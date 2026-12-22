@@ -538,7 +538,9 @@ export class PlayerLoopController {
 		frameProfiler.begin("blockTicks");
 		Chunk.beginBlockEditBatch();
 		try {
-			if (!ChunkWorkerPool.getInstance().isRemoteGenerationEnabled()) {
+			const remoteGeneration =
+				ChunkWorkerPool.getInstance().isRemoteGenerationEnabled();
+			if (!remoteGeneration) {
 				const randomTickPosition = this.getPlayerPosition();
 				const randomTickChunkX = Math.floor(randomTickPosition.x / Chunk.SIZE);
 				const randomTickChunkY = Math.floor(randomTickPosition.y / Chunk.SIZE);
@@ -563,8 +565,14 @@ export class PlayerLoopController {
 				// client-side simulation would fight it (and overwrite the local
 				// station store with state the server never saw).
 				tickStationRuntime(dtSec, this.getPlayerPosition());
-				tickMachineRuntime(dtSec, this.getPlayerPosition());
 			}
+			// Machines are client-owned in every mode: there is no server-side
+			// machine simulation to defer to (unlike stations), so skipping
+			// this in multiplayer simply froze every belt. Drills are skipped
+			// while the server owns the world blocks.
+			tickMachineRuntime(dtSec, this.getPlayerPosition(), {
+				skipWorldEdits: remoteGeneration,
+			});
 		} finally {
 			Chunk.endBlockEditBatch();
 		}

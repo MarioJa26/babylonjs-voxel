@@ -25,6 +25,7 @@ import {
 } from "@/code/World/Machines/MachineManager";
 import {
 	getLiveMachineRecord,
+	invalidateMachineChunkAt,
 	refreshTrackedMachine,
 } from "@/code/World/Machines/MachineRuntime";
 import type { MachineRecord } from "@/code/World/Machines/MachineTypes";
@@ -147,6 +148,14 @@ export class BeltUi {
 		this.#host = host;
 		this.#localY = host !== null ? localY : y;
 		this.#blockId = blockId;
+
+		if (host === null) {
+			// Make sure this belt is tracked: its chunk may have been scanned
+			// before it was placed (typical on a server, where the placement
+			// hook does not run on this client). Interacting is the reliable
+			// moment to rediscover it, so it simulates and its markers show.
+			invalidateMachineChunkAt(x, y, z);
+		}
 
 		// The inventory screen owns the overlay, pointer lock and Escape key;
 		// this section just fills its place.
