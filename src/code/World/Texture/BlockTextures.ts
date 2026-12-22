@@ -193,9 +193,17 @@ function buildBlockTextures(
 		);
 	}
 
-	// Splitters reuse the belt arrow tiles in v1 (dedicated fork art is a
-	// follow-up in the atlas script); placement is always directional, so
-	// the universal form's facing-0 arrow is only a fallback.
+	// Splitters alias the wooden belt tile on every face in v1 (dedicated
+	// fork art is a follow-up in the atlas script). This must override the
+	// sequential id-1 tiles above: splitter ids 183-187 map to tiles
+	// 182-186, which collide with the shared belt arrow tiles (182-185,
+	// wrong art on side faces) and the never-injected tile 186
+	// (SplitterWest rendered with empty/transparent faces that look
+	// culled against air). The TOP arrow overrides below still apply.
+	const woodenBeltTile = BlockType.WoodenBelt - 1;
+	for (let id = BlockType.Splitter; id <= BlockType.SplitterWest; id++) {
+		writeDirect(id, woodenBeltTile & 15, woodenBeltTile >> 4);
+	}
 	for (let facingIndex = 0; facingIndex < 4; facingIndex++) {
 		const tile = BELT_ARROW_TILE_START + facingIndex;
 		writeFaceDirect(
