@@ -393,6 +393,26 @@
 	border-color: var(--hud-border-strong);
 }
 
+/* The cache summary expands underneath the server row's controls. */
+.menu-server-row {
+	flex-wrap: wrap;
+}
+
+.server-cache {
+	flex-basis: 100%;
+	min-width: 0;
+	padding-top: 6px;
+	border-top: 1px dashed var(--hud-border-soft);
+
+	color: var(--hud-text-muted);
+	font-size: 0.75em;
+	overflow-wrap: anywhere;
+}
+
+.server-cache[hidden] {
+	display: none;
+}
+
 .menu-world-row.empty,
 .menu-server-row.empty {
 	justify-content: center;

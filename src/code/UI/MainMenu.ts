@@ -22,6 +22,7 @@ import {
 	normalizeCrosshairId,
 } from "../Player/Hud/Crosshair/CrosshairOptions";
 import {
+	isMpCacheName,
 	isValidWorldName,
 	removeStoredWorldSeed,
 	sanitizeWorldName,
@@ -31,6 +32,7 @@ import {
 } from "../World/Core/WorldContext";
 import { loadGameSettings, saveGameSettings } from "./GameSettings";
 import "./MainMenu.css";
+import { formatByteSize, readServerCacheInfo } from "../Network/serverCache";
 import { createSettingsTabs } from "./SettingsTabs";
 import worldNames from "./worldNames.json";
 
@@ -129,7 +131,11 @@ async function listWorlds(): Promise<string[]> {
 		...(await listOpfsWorlds()),
 		...listLocalStorageWorlds(),
 	]);
-	return [...names].sort((a, b) => a.localeCompare(b));
+	// Multiplayer chunk caches live in the same store namespace as worlds;
+	// the prefix is enough to keep them out of the singleplayer list.
+	return [...names]
+		.filter((name) => !isMpCacheName(name))
+		.sort((a, b) => a.localeCompare(b));
 }
 
 function deleteIndexedDbWorld(name: string): Promise<void> {
@@ -1130,6 +1136,17 @@ export class MainMenu {
 			void this.connectMultiplayer(server.name, server.url);
 		row.appendChild(joinBtn);
 
+		const cacheBtn = document.createElement("button");
+		btnSmallMinecraft(cacheBtn, "Cache");
+		cacheBtn.title = "Show the local chunk cache for this server";
+		const cacheDetails = document.createElement("div");
+		cacheDetails.className = "server-cache";
+		cacheDetails.hidden = true;
+		cacheBtn.onclick = () =>
+			void this.toggleServerCache(server, cacheBtn, cacheDetails);
+		row.appendChild(cacheBtn);
+		row.appendChild(cacheDetails);
+
 		const delBtn = document.createElement("button");
 		btnSmallMinecraft(delBtn, "✕");
 		delBtn.title = "Remove";
@@ -1140,6 +1157,49 @@ export class MainMenu {
 		row.appendChild(delBtn);
 
 		return row;
+	}
+
+	/**
+	 * Expand/collapse the read-only cache summary for one server. The cache is
+	 * never cleared from here - it is kept between sessions and keeps growing.
+	 */
+	private async toggleServerCache(
+		server: SavedServer,
+		button: HTMLButtonElement,
+		details: HTMLElement,
+	): Promise<void> {
+		if (!details.hidden) {
+			details.hidden = true;
+			button.innerText = "Cache";
+			return;
+		}
+
+		details.hidden = false;
+		details.innerText = "Reading cache…";
+		button.innerText = "Hide cache";
+		button.disabled = true;
+
+		try {
+			const info = await readServerCacheInfo(server.name);
+
+			const lines: string[] = [
+				`Cache: ${info.cacheName}`,
+				info.exists
+					? `${info.chunkCount} chunk${info.chunkCount === 1 ? "" : "s"} stored · ${formatByteSize(info.byteSize)}`
+					: "No cache yet - it grows as you explore this server.",
+			];
+
+			details.replaceChildren(
+				...lines.map((text) => {
+					const line = document.createElement("div");
+					line.innerText = text;
+					return line;
+				}),
+			);
+			details.title = info.dbName;
+		} finally {
+			button.disabled = false;
+		}
 	}
 
 	/** Fill a row with live status (MOTD, player count, ping dot). */

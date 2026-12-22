@@ -99,8 +99,10 @@ export function setOnBlockPlaced(
 /**
  * Facing for a belt about to be placed.
  *
- * Extending a line must not break it: if a belt behind the new block already
- * points into it, continue that line. Otherwise face where the player looks.
+ * The look direction wins, so a belt placed in front of a line can branch
+ * left or right. The one exception is a belt that would push items back into
+ * the belt feeding this cell: then continue that line instead of making a
+ * U-turn.
  */
 function beltFacingForPlacement(
 	x: number,
@@ -108,6 +110,7 @@ function beltFacingForPlacement(
 	z: number,
 	yaw: number,
 ): Facing {
+	const desired = facingFromYaw(yaw);
 	for (let facing = 0; facing < 4; facing++) {
 		const [dx, dz] = FACING_DELTAS[facing];
 		const behindId = getBlockByWorldCoords(x - dx, y, z - dz);
@@ -116,17 +119,18 @@ function beltFacingForPlacement(
 			beltFacingForBlock(behindId) === facing ||
 			splitterFacingForBlock(behindId) === facing
 		) {
-			return facing as Facing;
+			// Only snap when the chosen direction points back at the feeder.
+			if (desired === (((facing + 2) & 3) as Facing)) return facing as Facing;
 		}
 	}
-	return facingFromYaw(yaw);
+	return desired;
 }
 
 /**
  * Facing for a splitter about to be placed at (x, z) (its anchor cell).
- * Like belts, continue an incoming line: a belt (or splitter) behind
- * either cell already pointing along `facing`. Otherwise face the look
- * direction.
+ * Like belts, the look direction wins so the splitter can branch left or
+ * right; it only snaps to continue an incoming line when the chosen
+ * direction would push items back into the belt (or splitter) feeding it.
  */
 function splitterFacingForPlacement(
 	x: number,
@@ -134,6 +138,7 @@ function splitterFacingForPlacement(
 	z: number,
 	yaw: number,
 ): Facing {
+	const desired = facingFromYaw(yaw);
 	for (let facing = 0; facing < 4; facing++) {
 		const [dx, dz] = FACING_DELTAS[facing];
 		const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
@@ -146,11 +151,14 @@ function splitterFacingForPlacement(
 				beltFacingForBlock(behindId) === facing ||
 				splitterFacingForBlock(behindId) === facing
 			) {
-				return facing as Facing;
+				// Only snap when the chosen direction points back at the feeder.
+				if (desired === (((facing + 2) & 3) as Facing)) {
+					return facing as Facing;
+				}
 			}
 		}
 	}
-	return facingFromYaw(yaw);
+	return desired;
 }
 
 export class Item implements IUsable {

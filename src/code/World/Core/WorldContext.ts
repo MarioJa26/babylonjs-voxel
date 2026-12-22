@@ -19,6 +19,11 @@ const APP_PREFIX = "b102";
 const WORLD_LOCAL_STORAGE_PREFIX = `${APP_PREFIX}.world.`;
 const MP_CACHE_PREFIX = "__mp__cache__";
 
+/** True for multiplayer chunk-cache store names. */
+export function isMpCacheName(name: string): boolean {
+	return name.startsWith(MP_CACHE_PREFIX);
+}
+
 // biome-ignore lint/suspicious/noControlCharactersInRegex: strips filesystem/path-unsafe chars
 const ILLEGAL_NAME_CHARS = /[\\/:*?"<>|\u0000-\u001f]/g;
 
@@ -101,22 +106,38 @@ export function serverPath(name: string): string {
 }
 
 /**
- * Ephemeral per-page-load name for the multiplayer client chunk cache
- * (IndexedDB). A fresh name every session means the cache DB is always empty,
- * so the connect-time `clear()` is a no-op instead of grinding through a
- * store that accumulates server chunks across sessions.
+ * Stable cache store name for a saved multiplayer server.
+ *
+ * One store per server (not per session): the cache survives reconnects and
+ * keeps expanding instead of starting empty every time. The name keeps the
+ * `__mp__cache__` prefix so it can be hidden from the singleplayer world
+ * list, and carries a short hash of the raw name so two server names that
+ * sanitize to the same filesystem-safe string still get distinct caches.
  */
-let _mpSessionId: string | null = null;
+export function mpCacheNameForServer(serverName: string): string {
+	const safeName = sanitizeWorldName(serverName) || "server";
+	return `${MP_CACHE_PREFIX}${safeName}-${shortHash(serverName)}`;
+}
 
-export function mpLocalCacheName(): string {
-	let id = _mpSessionId;
+/** FNV-1a, rendered in base36: short, stable, and dependency-free. */
+function shortHash(value: string): string {
+	let hash = 0x811c9dc5;
 
-	if (id === null) {
-		id = Math.random().toString(36).slice(2, 10);
-		_mpSessionId = id;
+	for (let i = 0; i < value.length; i++) {
+		hash ^= value.charCodeAt(i);
+		hash = Math.imul(hash, 0x01000193);
 	}
 
-	return MP_CACHE_PREFIX + id;
+	return (hash >>> 0).toString(36);
+}
+
+/**
+ * Cache store name for the multiplayer server in the current URL. Resolved
+ * from the `/server/<nickname>` route, so every join to the same saved server
+ * reuses the same persistent cache.
+ */
+export function mpLocalCacheName(): string {
+	return mpCacheNameForServer(getServerNameFromUrl() ?? "default");
 }
 
 /**

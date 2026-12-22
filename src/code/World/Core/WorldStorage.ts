@@ -57,10 +57,9 @@ class WorldStorageImpl {
 		if (this.initPromise) return this.initPromise;
 		this.initPromise = (async () => {
 			try {
-				// In multiplayer the page is /server/<nick>; use a fresh ephemeral
-				// cache name per session so the connect-time IndexedDB clear() is
-				// instant (the old fixed "__mp__" store accumulated server chunks
-				// across sessions and made clear() take ~45s).
+				// In multiplayer the page is /server/<nick>; the cache store is
+				// named after the saved server, so it is shared across sessions
+				// and keeps expanding instead of being recreated per join.
 				const worldName =
 					storeNameOverride ??
 					(getServerNameFromUrl()
@@ -545,9 +544,11 @@ class WorldStorageImpl {
 	}
 
 	/**
-	 * Wipe the local chunk store (IndexedDB + memory cache). Used on
-	 * connecting to a server so saved terrain from previous sessions can
-	 * never be served back as if it were server data.
+	 * Explicitly wipe the local chunk store (IndexedDB + memory cache).
+	 *
+	 * Deliberately NOT called when connecting to a server anymore: the
+	 * per-server cache must persist and expand across sessions. Kept for
+	 * future explicit user-triggered resets.
 	 */
 	async clearLocalChunkCache(): Promise<void> {
 		const store = this.store ?? (await this.getStore());

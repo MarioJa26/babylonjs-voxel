@@ -56,7 +56,6 @@ import {
 	getWorldNameFromUrl,
 	worldSeedFor,
 } from "@/code/World/Core/WorldContext";
-import { WorldStorage } from "@/code/World/Core/WorldStorage";
 import {
 	claimExplosionEvent,
 	ExplosionVisualTier,
@@ -411,13 +410,15 @@ export class NetworkManager {
 		const t0 = performance.now();
 		console.log(`[MP-connect] enableRemoteMode @ ${t0.toFixed(0)}ms`);
 
-		await Promise.all([
-			this.chunkProvider.clearCache(),
-			WorldStorage.clearLocalChunkCache(),
-		]);
+		/*
+		 * Keep the per-server chunk cache across sessions so it keeps
+		 * expanding: only in-memory session state is reset here, never the
+		 * stored chunks.
+		 */
+		this.chunkProvider.resetSession();
 
 		console.log(
-			`[MP-connect] after clearCache+localClear: ${(performance.now() - t0).toFixed(0)}ms`,
+			`[MP-connect] after resetSession: ${(performance.now() - t0).toFixed(0)}ms`,
 		);
 
 		try {

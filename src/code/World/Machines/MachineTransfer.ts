@@ -222,27 +222,25 @@ export function tryInsertInto(
 		return 0;
 	}
 
-	// Crate / container: first free slot.
+	// Crate / container: one row-major pass. Stack into a matching slot or
+	// take the first empty one, whichever comes first - never scan the whole
+	// crate looking for a stack while an earlier slot could accept the item.
 	if (blockId === BlockType.WoodCrate) {
 		const inv = getBlockInventory(x, y, z);
+		const maxStack = getItemMaxStack(stack.itemId);
 		for (const row of inv.slots) {
-			for (const slot of row) {
-				if (slot === null) continue;
-				if (slot.itemId !== stack.itemId) continue;
-				const maxStack = getItemMaxStack(stack.itemId);
-				if (slot.stackSize < maxStack) {
+			for (let i = 0; i < row.length; i++) {
+				const slot = row[i];
+				if (slot === null) {
+					row[i] = { itemId: stack.itemId, stackSize: 1 };
+					saveBlockInventory(x, y, z, inv);
+					return 1;
+				}
+				if (slot.itemId === stack.itemId && slot.stackSize < maxStack) {
 					slot.stackSize++;
 					saveBlockInventory(x, y, z, inv);
 					return 1;
 				}
-			}
-		}
-		for (const row of inv.slots) {
-			for (let i = 0; i < row.length; i++) {
-				if (row[i] !== null) continue;
-				row[i] = { itemId: stack.itemId, stackSize: 1 };
-				saveBlockInventory(x, y, z, inv);
-				return 1;
 			}
 		}
 	}

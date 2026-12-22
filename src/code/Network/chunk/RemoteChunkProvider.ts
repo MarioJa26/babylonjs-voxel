@@ -9,7 +9,7 @@
  *
  * Response handling invariants:
  * - A response is only honored when it resolves a pending request created
- *   in the current epoch (see clearCache). Responses that cannot be
+ *   in the current epoch (see resetSession). Responses that cannot be
  *   associated with a current pending request are dropped.
  * - The epoch does NOT identify packets: chunk packets carry no request or
  *   connection identifier, so a late packet can still match a pending
@@ -1190,7 +1190,14 @@ export class RemoteChunkProvider {
 			});
 	}
 
-	async clearCache(): Promise<void> {
+	/**
+	 * Reset the in-memory session state for a new connection.
+	 *
+	 * The persistent chunk store is intentionally left untouched: the cache is
+	 * per server and must survive reconnects so it can keep expanding. Chunk
+	 * versions are re-learned from cached payloads or server responses.
+	 */
+	resetSession(): void {
 		this.epoch++;
 		this.chunkVersions.clear();
 
@@ -1212,19 +1219,6 @@ export class RemoteChunkProvider {
 
 		this.pending.clear();
 		this.inFlight.clear();
-
-		if (await this.storeReady) {
-			try {
-				await this.store.clear({
-					discardPendingWrites: true,
-				});
-			} catch (error) {
-				console.warn(
-					"[RemoteChunkProvider] failed to clear local cache:",
-					error,
-				);
-			}
-		}
 	}
 
 	async getCachedChunk(
