@@ -7,7 +7,11 @@
  *
  * Markers key on the carried stack object, not the belt block: the simulation
  * moves that object along the line, so a marker follows its item across
- * hand-offs instead of resetting to the back of the next belt.
+ * hand-offs instead of resetting to the back of the next belt. Stacks are
+ * handed over between owners, never copied (see `ItemStack`), and a marker
+ * is handed over with its stack through loaders: hidden while in transit,
+ * the same mesh rebinds at the next belt. No pooling - a marker is created
+ * at belt entry and disposed when its stack is consumed or leaves radius.
  *
  * Performance notes (hot path is syncBeltItemVisuals):
  * - Zero steady-state allocations: object-identity keys (no template strings),
@@ -22,8 +26,9 @@
  * - Billboard yaw is only rewritten when the camera yaw actually changed.
  * - The stale-marker sweep is skipped when every marker was touched.
  * - Per-frame work walks a dense array (swap-remove), not a Map iterator, and
- *   writes a marker's position only when its belt progress actually changed
- *   (the sim runs at 20 Hz, frames at 60+, and jammed items never move).
+ *   writes a marker's position only when its rendered progress changed:
+ *   progress extrapolates the 20 Hz sim by the elapsed tick phase, so moving
+ *   items glide smoothly while jammed items (clamped at progress 1) skip.
  * - Facing and belt centre are cached per marker at reconcile time instead of
  *   being re-derived per frame.
  * - Block-light lookups are staggered: each marker re-samples every 8th
@@ -56,8 +61,12 @@ import {
 	atlasTileSize,
 } from "@/code/World/Texture/TextureAtlasFactory";
 import type { MachineHost } from "./MachineHost";
-import { beltFacingForBlock, splitterFacingForBlock } from "./MachineManager";
-import { facingDelta } from "./MachineTypes";
+import {
+	BELT_HOP_TICKS,
+	beltFacingForBlock,
+	splitterFacingForBlock,
+} from "./MachineManager";
+import { facingDelta, MACHINE_TICKS_PER_SECOND, packPos } from "./MachineTypes";
 
 type BeltItemSource = {
 	x: number;
@@ -74,6 +83,16 @@ type BeltItemSource = {
 		carried: { itemId: number } | null;
 		carriedProgress: number;
 	};
+};
+
+/**
+ * A non-belt owner a stack can be handed over to between belts (a loader).
+ * Its carried stack keeps the marker alive - hidden - across the transit
+ * instead of disposing and recreating it. Lookup-only: a stack that was
+ * never on a belt gets no hidden marker.
+ */
+type HiddenCarrierSource = {
+	record: { carried: { itemId: number } | null };
 };
 
 type IconTexture = NonNullable<Awaited<ReturnType<typeof getIconTexture>>>;
@@ -113,6 +132,30 @@ type Visual = {
 	lz: number;
 	/** Progress last written to the mesh (-1 = force a write). */
 	lastProgress: number;
+	/**
+	 * Handed over to a loader: the stack left the belts but its marker is
+	 * kept (mesh + material untouched, no pooling) until the stack next
+	 * appears on a belt - then the same visual rebinds - or is consumed,
+	 * when the sweep disposes it. While hidden the mesh stays invisible
+	 * and position writes are skipped.
+	 */
+	hidden: boolean;
+	/** Texture bound and mesh added to the scene (see `attach`). */
+	attached: boolean;
+	/** Hop progress gained per sim tick for the bound belt (cached at bind). */
+	progressPerTick: number;
+	/** Belt facing (0..3), cached at bind for the hop lookup. */
+	facing: number;
+	/**
+	 * Fallback when a hand-off's target belt cannot be resolved (item went
+	 * into a machine, out of radius, or was consumed): keep gliding along
+	 * the old belt's direction at the same speed (`coastProgress` runs
+	 * past 1) for up to `COAST_MAX_SEC`, then freeze until the sync
+	 * disposes the marker. Never moves backward.
+	 */
+	coasting: boolean;
+	coastProgress: number;
+	coastAge: number;
 };
 
 const DIFFUSE_ATLAS_URL = "/texture/diffuse_atlas.png";
@@ -120,9 +163,20 @@ const MARKER_SCALE = 0.5;
 const MARKER_Y_OFFSET = 1.25;
 /**
  * Fraction of a block an item travels across its belt (back edge → front
- * edge). Kept just under 1 so the sprite never straddles the block boundary.
+ * edge). Exactly 1.0: the glide maps belt-centre to belt-centre, so the
+ * front edge of one belt and the back edge of the next are the same point
+ * and straight crossings are position- and velocity-continuous. A jammed
+ * item rests on the front boundary plane instead of just inside the belt.
  */
-const GLIDE_SPAN = 0.9;
+const GLIDE_SPAN = 1.0;
+/**
+ * How long a marker may coast past a hand-off before freezing (seconds).
+ * The reconcile runs every 0.1 s, so this covers a hop-to-rebind gap with
+ * margin; past it the item was consumed or removed, not merely hopped.
+ */
+const COAST_MAX_SEC = 0.12;
+/** Per-frame dt clamp for coasting: matches the runtime's 4-step catch-up cap (4 × 50 ms). */
+const COAST_DT_MAX_SEC = 0.2;
 /** Radians. Below this the yaw rewrite is visually imperceptible. */
 const ROTATION_EPSILON = 1e-3;
 
@@ -135,12 +189,27 @@ const ROTATION_EPSILON = 1e-3;
 const items = new Map<object, Visual>();
 /** Same markers as `items`, densely packed for the per-frame loop. */
 const list: Visual[] = [];
+/**
+ * Presented belts by packed position, rebuilt each reconcile. Lets a marker
+ * whose belt just handed its item on find the belt that now carries it in
+ * O(1) and rebind on the next frame instead of waiting for the sync.
+ */
+const posToBelt = new Map<number, BeltItemSource>();
 const spriteSpecCache = new Map<number, SpriteSpec>();
 /** Loaded icon textures, so repeat markers bind with no async hop. */
 const readyTextures = new Map<string, IconTexture>();
 
 let generation = 0;
 let lastRotation = Number.NaN;
+/**
+ * Fraction of a sim tick elapsed at the last `updateBeltItemPositions`
+ * call (0..1), set by the runtime from its tick accumulator. Rendered
+ * progress extrapolates by `glidePhase * progressPerTick` so the glide is
+ * smooth between 20 Hz sim steps instead of stepping with them.
+ */
+let glidePhase = 0;
+/** Clamped frame dt from the last `updateBeltItemPositions` call, for coasting. */
+let glideDtSec = 0;
 
 /**
  * How to draw an item's marker.
@@ -200,65 +269,105 @@ function createMarkerMesh(): Mesh {
 function attach(visual: Visual, texture: IconTexture): void {
 	setShaderTexture(visual.material, "diffuseTexture", texture);
 	addToScene(Map1.mainScene, visual.mesh);
-	setMeshVisible(visual.mesh, true);
+	visual.attached = true;
+	// The icon may load while the marker is handed over to a loader:
+	// stay invisible until a belt presents it again.
+	if (!visual.hidden) setMeshVisible(visual.mesh, true);
 }
 
 /**
  * Put a marker where its belt's hop progress says it is: progress 0 is the
  * belt's back edge, 1 its front edge.
  *
- * Mapping the full block (not center → next center) keeps the item ON its
- * belt: a jammed belt accumulates progress past 1, and the next block may not
- * even be a belt (line end into a machine), so gliding into it would float the
- * item past the belt end. The span is slightly under a block so the sprite
- * never straddles the boundary; at a hand-off the next belt starts at its own
- * back edge, a few centimetres away, so the step is barely visible.
+ * The glide maps belt-centre to belt-centre (span exactly 1), so a jammed
+ * belt accumulates progress past 1 and the rendered item rests on the
+ * front boundary plane; past the belt end it is consumed or handed on.
+ *
+ * Rendered progress extrapolates the 20 Hz sim progress by the elapsed
+ * tick phase (`glidePhase`), so the glide moves every frame instead of
+ * stepping at 20 Hz. When the bound belt hands the item on, the marker
+ * rebinds the same frame to the belt that now carries it (see
+ * `rebindToCarrier`), so crossings are exact and never move backward.
  */
 function setMarkerPosition(visual: Visual): void {
+	// Handed over to a loader: no belt drives the glide until it reappears.
+	if (visual.hidden) return;
+
+	// The item hopped (or was consumed/extracted) since this marker last
+	// bound: follow it to its new belt right away instead of waiting for
+	// the 10 Hz reconcile. Exact position, no backward correction.
+	if (visual.belt.record.carried !== visual.stack) rebindToCarrier(visual);
+
 	const record = visual.belt.record;
-	// Between syncs an item can hand off: this belt is then already empty
-	// and its progress reset, so reading it would snap the marker back to
-	// the belt's start for a few frames. Freeze until the next sync moves
-	// the marker to the belt that now carries the stack.
-	if (record.carried !== visual.stack) return;
-	let progress = record.carriedProgress;
-	progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
-	const offset = (progress - 0.5) * GLIDE_SPAN;
 	const host = visual.host;
 
-	if (host === null) {
-		// Jammed items and frames between 20 Hz sim steps: nothing moved.
-		if (progress === visual.lastProgress) return;
-		visual.lastProgress = progress;
-		const position = visual.mesh.position;
-		position.x = visual.baseX + visual.dx * offset;
-		position.z = visual.baseZ + visual.dz * offset;
-		return;
+	let progress: number;
+	let coasted = false;
+	if (record.carried !== visual.stack) {
+		// No belt carries it (into a machine, out of radius, consumed):
+		// coast along the old belt's direction at belt speed instead of
+		// freezing. Capped - past the cap the item is gone, so freeze in
+		// place until the sync disposes the marker.
+		if (!visual.coasting) {
+			visual.coasting = true;
+			visual.coastAge = 0;
+			visual.coastProgress = visual.lastProgress >= 0 ? visual.lastProgress : 1;
+		}
+		visual.coastAge += glideDtSec;
+		if (visual.coastAge > COAST_MAX_SEC) return;
+		visual.coastProgress +=
+			glideDtSec * MACHINE_TICKS_PER_SECOND * visual.progressPerTick;
+		progress = visual.coastProgress;
+		coasted = true;
+	} else {
+		visual.coasting = false;
+		progress = record.carriedProgress + glidePhase * visual.progressPerTick;
+		progress = progress < 0 ? 0 : progress > 1 ? 1 : progress;
 	}
 
-	// A host moves: its local position must be re-projected every frame,
-	// whatever the belt progress did.
+	// World markers skip the write when nothing moved (jammed items sit at
+	// clamped progress 1); host markers must re-project every frame
+	// whatever the progress did, and coasting moves regardless.
+	if (host === null && !coasted && progress === visual.lastProgress) {
+		return;
+	}
 	visual.lastProgress = progress;
-	host.localToWorldCenterToRef(
-		visual.lx + visual.dx * offset,
-		visual.ly + MARKER_Y_OFFSET - 0.5,
-		visual.lz + visual.dz * offset,
-		markerWorld,
-	);
+	const offset = (progress - 0.5) * GLIDE_SPAN;
+
+	let targetX: number;
+	let targetY: number;
+	let targetZ: number;
+	if (host === null) {
+		targetX = visual.baseX + visual.dx * offset;
+		targetY = visual.mesh.position.y;
+		targetZ = visual.baseZ + visual.dz * offset;
+	} else {
+		host.localToWorldCenterToRef(
+			visual.lx + visual.dx * offset,
+			visual.ly + MARKER_Y_OFFSET - 0.5,
+			visual.lz + visual.dz * offset,
+			markerWorld,
+		);
+		targetX = markerWorld.x;
+		targetY = markerWorld.y;
+		targetZ = markerWorld.z;
+	}
+
 	const position = visual.mesh.position;
-	position.x = markerWorld.x;
-	position.y = markerWorld.y;
-	position.z = markerWorld.z;
+	position.x = targetX;
+	position.y = targetY;
+	position.z = targetZ;
 }
 
 /** Cache the belt-derived constants and force the next position write. */
 function bindBelt(visual: Visual, belt: BeltItemSource): void {
 	visual.belt = belt;
-	const [dx, dz] = facingDelta(
+	const facing =
 		beltFacingForBlock(belt.blockId) ??
-			splitterFacingForBlock(belt.blockId) ??
-			0,
-	);
+		splitterFacingForBlock(belt.blockId) ??
+		0;
+	visual.facing = facing;
+	const [dx, dz] = facingDelta(facing);
 	visual.dx = dx;
 	visual.dz = dz;
 	visual.baseX = belt.x + 0.5;
@@ -267,11 +376,70 @@ function bindBelt(visual: Visual, belt: BeltItemSource): void {
 	visual.lx = belt.lx;
 	visual.ly = belt.ly;
 	visual.lz = belt.lz;
+	visual.progressPerTick =
+		1 / (BELT_HOP_TICKS[belt.blockId as keyof typeof BELT_HOP_TICKS] ?? 10);
 	visual.lastProgress = -1;
+	visual.coasting = false;
+	visual.coastAge = 0;
 }
 
-/** Slide every existing marker along its belt. Runs per frame, allocates nothing. */
-export function updateBeltItemPositions(): void {
+/**
+ * Rebind a marker to the belt now carrying its stack, if one is known.
+ *
+ * Checks the bound belt's primary output cell and (for a splitter) its alt
+ * output cell against the positions recorded at the last reconcile. If the
+ * stack moved into a machine, out of radius or was consumed, nothing is
+ * found and the caller falls back to coasting.
+ */
+function rebindToCarrier(visual: Visual): void {
+	const belt = visual.belt;
+	let target = posToBelt.get(
+		packPos(belt.x + visual.dx, belt.y, belt.z + visual.dz),
+	);
+	if (target === undefined || target.record.carried !== visual.stack) {
+		// Splitter alt output: partner-forward = right + facing.
+		const [rdx, rdz] = facingDelta(((visual.facing + 1) & 3) as 0 | 1 | 2 | 3);
+		target = posToBelt.get(
+			packPos(belt.x + rdx + visual.dx, belt.y, belt.z + rdz + visual.dz),
+		);
+		if (target === undefined || target.record.carried !== visual.stack) {
+			return;
+		}
+	}
+	bindBelt(visual, target);
+}
+
+/**
+ * Face every marker at the camera (yaw only). One `atan2` per call; the
+ * list rewrite only happens when the yaw actually changed. Runs per frame
+ * from `updateBeltItemPositions` so rotation glides instead of stepping
+ * at the 10 Hz reconcile cadence.
+ */
+function updateBillboardRotation(): void {
+	const camera = Map1.mainScene.camera;
+	if (!camera) return;
+	const m = camera.worldMatrix;
+	// Third column of the camera world matrix = its backward axis (away
+	// from the viewer). Negate it so the quad's +Z normal points back at
+	// the camera - otherwise it is culled and invisible.
+	const rotation = Math.atan2(-m[8], -m[10]);
+	// Negated "<" so the first call (lastRotation = NaN) counts as dirty.
+	if (Math.abs(rotation - lastRotation) < ROTATION_EPSILON) return;
+	lastRotation = rotation;
+	for (let i = 0; i < list.length; i++) {
+		list[i].mesh.rotation.y = rotation;
+	}
+}
+
+/**
+ * Slide every existing marker along its belt and face the camera. Runs
+ * per frame, allocates nothing. `phase` is the fraction of a sim tick
+ * elapsed (see `glidePhase`); `dtSec` drives hand-off coasting.
+ */
+export function updateBeltItemPositions(phase = 0, dtSec = 0): void {
+	glidePhase = phase;
+	glideDtSec = Math.min(dtSec, COAST_DT_MAX_SEC);
+	updateBillboardRotation();
 	for (let i = 0; i < list.length; i++) setMarkerPosition(list[i]);
 }
 
@@ -371,6 +539,13 @@ function createVisual(
 		ly: 0,
 		lz: 0,
 		lastProgress: -1,
+		hidden: false,
+		attached: false,
+		progressPerTick: 0.1,
+		facing: 0,
+		coasting: false,
+		coastProgress: 1,
+		coastAge: 0,
 	};
 	bindBelt(visual, belt);
 	setMarkerPosition(visual);
@@ -409,33 +584,34 @@ function disposeVisual(visual: Visual): void {
 	releaseSpriteMaterial(visual.iconUrl, visual.material);
 }
 
-/** Reconcile the markers with the currently tracked belts. */
+/**
+ * Reconcile the markers with the currently tracked belts. Stacks handed
+ * over to a loader between belts are handed over with their marker:
+ * `hiddenCarriers` stamp-touch and hide them so the same mesh/material
+ * rebinds when the stack next reaches a belt.
+ */
 export function syncBeltItemVisuals(
 	belts: ReadonlyArray<BeltItemSource>,
+	hiddenCarriers: ReadonlyArray<HiddenCarrierSource>,
 ): void {
-	// Screen-facing (Doom-style) billboarding: the quad faces the camera's
-	// view plane, not the camera position, so walking right up to it does not
-	// make it swing around. Yaw only, so it stays upright.
-	let rotationDirty = false;
-	const camera = Map1.mainScene.camera;
-	if (camera) {
-		const m = camera.worldMatrix;
-		// Third column of the camera world matrix = its backward axis (away
-		// from the viewer). Negate it so the quad's +Z normal points back at
-		// the camera - otherwise it is culled and invisible.
-		const rotation = Math.atan2(-m[8], -m[10]);
-		// Negated "<" so the first call (lastRotation = NaN) counts as dirty.
-		if (!(Math.abs(rotation - lastRotation) < ROTATION_EPSILON)) {
-			lastRotation = rotation;
-			rotationDirty = true;
-		}
-	}
+	// Screen-facing (Doom-style) billboarding, refreshed here too so newly
+	// created markers seed from a current yaw; the per-frame glide loop
+	// keeps it smooth between reconciles.
+	updateBillboardRotation();
 
 	const stamp = ++generation;
 	// Wetness is global to the pass: read it once here instead of per sampled
 	// marker in syncMarkerLight.
 	const wetness = Map1.environment?.effectiveWetness ?? 0;
 	let touched = 0;
+
+	// Hop lookup for the per-frame rebind: where each presented belt is.
+	// Only carriers are presented, which is exactly what a hop target is.
+	posToBelt.clear();
+	for (let b = 0; b < belts.length; b++) {
+		const source = belts[b];
+		posToBelt.set(packPos(source.x, source.y, source.z), source);
+	}
 
 	for (let b = 0; b < belts.length; b++) {
 		const belt = belts[b];
@@ -464,12 +640,45 @@ export function syncBeltItemVisuals(
 			// handed off now rides a different belt: re-bind so the glide
 			// reads the live record and the right geometry.
 			bindBelt(visual, belt);
-			if (((visual.index + stamp) & LIGHT_STAGGER_MASK) === 0) {
+			if (visual.hidden) {
+				// Handed back from a loader: show the same mesh again (if
+				// its texture has attached yet) and refresh the tint the
+				// stagger would otherwise leave stale for up to 0.8 s.
+				visual.hidden = false;
+				if (visual.attached) setMeshVisible(visual.mesh, true);
+				syncMarkerLight(visual, wetness);
+			} else if (((visual.index + stamp) & LIGHT_STAGGER_MASK) === 0) {
 				syncMarkerLight(visual, wetness);
 			}
 		}
 		visual.stamp = stamp;
 		touched++;
+	}
+
+	// Hand-over transit: a stack currently inside a loader keeps its marker
+	// (hidden) instead of being disposed below and recreated at the next
+	// belt. Lookup-only - never create a marker for a hidden carrier.
+	for (let h = 0; h < hiddenCarriers.length; h++) {
+		const carried = hiddenCarriers[h].record.carried;
+		if (carried === null) continue;
+		const visual = items.get(carried);
+		if (visual === undefined) continue;
+		// Defensive mirror of the belt pass: a stale binding must not show
+		// the wrong icon when the stack resurfaces.
+		if (visual.itemId !== carried.itemId) {
+			disposeVisual(visual);
+			items.delete(carried);
+			continue;
+		}
+		// Belt still presents this stack (impossible under single-owner
+		// transfers): the belt pass already counted and showed it.
+		if (visual.belt.record.carried === carried) continue;
+		visual.stamp = stamp;
+		touched++;
+		if (!visual.hidden) {
+			visual.hidden = true;
+			setMeshVisible(visual.mesh, false);
+		}
 	}
 
 	// Drop markers whose item left the tracked set. Every surviving marker
@@ -481,12 +690,6 @@ export function syncBeltItemVisuals(
 			if (visual.stamp === stamp) continue;
 			items.delete(visual.stack);
 			disposeVisual(visual);
-		}
-	}
-
-	if (rotationDirty) {
-		for (let i = 0; i < list.length; i++) {
-			list[i].mesh.rotation.y = lastRotation;
 		}
 	}
 }

@@ -76,8 +76,43 @@ const beltNodeScratch: BeltNode[] = [];
 const trackedBelts: TrackedMachine[] = [];
 /** Reused per marker sync so it allocates nothing. */
 const markerScratch: TrackedMachine[] = [];
+/**
+ * Loaders currently holding a stack, handed to the marker sync so a marker
+ * transfers belt -> loader -> belt instead of being recreated at each belt.
+ */
+const hiddenCarrierScratch: TrackedMachine[] = [];
 /** Scratch for host-local -> world conversion in the marker radius check. */
 const markerWorldPoint = { x: 0, y: 0, z: 0 };
+
+/** Host-aware marker-radius check shared by the belt and loader passes. */
+function withinMarkerRadius(
+	machine: TrackedMachine,
+	px: number,
+	py: number,
+	pz: number,
+	markerRadiusSq: number,
+): boolean {
+	// Host machines use runtime coordinates far outside the world: compare
+	// against where the host actually is.
+	let mx = machine.x;
+	let my = machine.y;
+	let mz = machine.z;
+	if (machine.host !== null) {
+		machine.host.localToWorldCenterToRef(
+			machine.lx,
+			machine.ly,
+			machine.lz,
+			markerWorldPoint,
+		);
+		mx = markerWorldPoint.x;
+		my = markerWorldPoint.y;
+		mz = markerWorldPoint.z;
+	}
+	const dx = mx - px;
+	const dy = my - py;
+	const dz = mz - pz;
+	return dx * dx + dy * dy + dz * dz <= markerRadiusSq;
+}
 
 let saveAccumulator = 0;
 /** Tracked-set version the saved machine index reflects (-1 = never). */
@@ -185,6 +220,7 @@ export function clearMachineTracking(): void {
 	beltOrder = [];
 	trackedBelts.length = 0;
 	markerScratch.length = 0;
+	hiddenCarrierScratch.length = 0;
 	clearScanState();
 	saveAccumulator = 0;
 	indexRestored = false;
@@ -272,6 +308,7 @@ export function tickMachineRuntime(
 		if (isBeltTopologyDirty()) rebuildTopology();
 
 		markerScratch.length = 0;
+		hiddenCarrierScratch.length = 0;
 		const radius = markerRadius();
 		if (radius > 0) {
 			const markerRadiusSq = radius * radius;
@@ -279,35 +316,33 @@ export function tickMachineRuntime(
 				const machine = trackedBelts[i];
 				// Empty belts have no marker; the reconcile only needs carriers.
 				if (machine.record.carried === null) continue;
-				// Host machines use runtime coordinates far outside the world:
-				// compare against where the host actually is.
-				let mx = machine.x;
-				let my = machine.y;
-				let mz = machine.z;
-				if (machine.host !== null) {
-					machine.host.localToWorldCenterToRef(
-						machine.lx,
-						machine.ly,
-						machine.lz,
-						markerWorldPoint,
-					);
-					mx = markerWorldPoint.x;
-					my = markerWorldPoint.y;
-					mz = markerWorldPoint.z;
+				if (!withinMarkerRadius(machine, px, py, pz, markerRadiusSq)) {
+					continue;
 				}
-				const dx = mx - px;
-				const dy = my - py;
-				const dz = mz - pz;
-				if (dx * dx + dy * dy + dz * dz > markerRadiusSq) continue;
 				markerScratch.push(machine);
 			}
+			// Loaders between belts hand their stack (and its marker)
+			// over: present them so the marker hides in transit instead
+			// of being disposed and recreated at the next belt.
+			for (let i = 0; i < activeMachines.length; i++) {
+				const machine = activeMachines[i];
+				if (machine.kind !== MachineKind.Loader) continue;
+				if (machine.record.carried === null) continue;
+				if (!withinMarkerRadius(machine, px, py, pz, markerRadiusSq)) {
+					continue;
+				}
+				hiddenCarrierScratch.push(machine);
+			}
 		}
-		syncBeltItemVisuals(markerScratch);
+		syncBeltItemVisuals(markerScratch, hiddenCarrierScratch);
 	}
 
-	// Glide: positions follow the belt progress every frame; the (more
-	// expensive) marker reconcile above stays at 10 Hz.
-	updateBeltItemPositions();
+	// Glide: positions follow the belt progress every frame, extrapolated
+	// by the fraction of a sim tick elapsed since the last step so the
+	// 20 Hz sim does not step the visuals; the (more expensive) marker
+	// reconcile above stays at 10 Hz.
+	const glidePhase = Math.min(1, Math.max(0, tickAccumulator / TICK_STEP_SEC));
+	updateBeltItemPositions(glidePhase, dtSec);
 
 	saveAccumulator += dtSec;
 	if (saveAccumulator >= SAVE_INTERVAL_SEC) {

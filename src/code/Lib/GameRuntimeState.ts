@@ -47,11 +47,24 @@ export const enum UiFocus {
 
 const _openUi = new Set<UiFocus>();
 
+let _onAllUiClosed: (() => void) | null = null;
+
+/**
+ * Registers a callback fired when the last open UI surface closes.
+ *
+ * Used to return an item carried on the mouse cursor to the player inventory
+ * instead of losing it when the inventory/station screen is dismissed.
+ */
+export function setOnAllUiClosed(handler: (() => void) | null): void {
+	_onAllUiClosed = handler;
+}
+
 export function openUi(focus: UiFocus): void {
 	_openUi.add(focus);
 }
 export function closeUi(focus: UiFocus): void {
 	_openUi.delete(focus);
+	if (_openUi.size === 0) _onAllUiClosed?.();
 }
 /**
  * True when a specific UI surface is open, or (with no argument) when ANY UI

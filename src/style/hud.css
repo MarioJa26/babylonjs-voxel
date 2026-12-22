@@ -110,7 +110,7 @@
 	   which pins the inventory grid dead-center over the hotbar */
 	width: min(96vw, 1500px);
 
-	background-color: rgba(8, 13, 18, 0.35);
+	background-color: rgba(0, 0, 0, 0.35);
 	border: 2px solid var(--hud-frame);
 	border-radius: var(--hud-radius-lg);
 	box-shadow: var(--hud-shadow-panel);

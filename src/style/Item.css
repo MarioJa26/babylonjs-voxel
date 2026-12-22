@@ -13,6 +13,26 @@
 	image-rendering: pixelated;
 }
 
+/*
+ * The stack carried on the mouse pointer. Sized like a slot so item icons and
+ * stack labels render exactly as they do in the inventory grid.
+ */
+.inventory-cursor {
+	position: fixed;
+	left: 0;
+	top: 0;
+	width: var(--slot-size, 48px);
+	height: var(--slot-size, 48px);
+	pointer-events: none;
+	z-index: 10000;
+	will-change: transform;
+}
+
+.inventory-cursor .inventory-item {
+	width: 100%;
+	height: 100%;
+}
+
 .inventory-item canvas {
 	width: 100%;
 	height: 100%;

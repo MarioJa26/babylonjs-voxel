@@ -1,8 +1,10 @@
 import type { SceneContext } from "@/code/Engine";
+import { setOnAllUiClosed } from "@/code/Lib/GameRuntimeState";
 import { Observable } from "@/code/Lib/Math";
 import { generateShapeVariants } from "../Crafting/ShapeVariantGenerator";
 import { InventoryControls } from "../Input/Controls/InventoryControls";
 import type { Player } from "../Player";
+import { CursorStack } from "./CursorStack";
 import { dropWorldItem } from "./dropWorldItem";
 import { Item } from "./Item";
 import { ensureItemRegistryLoaded } from "./ItemRegistry";
@@ -40,7 +42,24 @@ export class PlayerInventory {
 			player,
 		);
 
+		// Cursor moves mutate slots directly, bypassing this class's own
+		// methods, so the carried stack publishes change events for us.
+		CursorStack.onChange = () => this.#notifyInventoryChanged();
+
+		// Never lose the carried stack when the last UI surface closes.
+		setOnAllUiClosed(() => this.#returnCursorItem());
+
 		void this.#loadInitialItems();
+	}
+
+	#returnCursorItem(): void {
+		const item = CursorStack.item;
+		if (item === null) return;
+
+		CursorStack.item = null;
+
+		const remainder = this.addItem(item);
+		if (remainder > 0) this.dropItem(item, remainder);
 	}
 
 	#createInventorySlots(width: number, height: number): ItemSlot[][] {

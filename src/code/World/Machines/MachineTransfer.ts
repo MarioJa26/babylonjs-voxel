@@ -144,7 +144,12 @@ export function tryInsertInto(
 		const anchorAddress = resolveMachineAddress(anchor.x, anchor.y, anchor.z);
 		const target = getLiveRecord(anchorAddress, kind);
 		if (target.carried !== null) return 0;
-		target.carried = { itemId: stack.itemId, stackSize: stack.stackSize };
+		// Hand the stack object itself to the belt (see ItemStack ownership):
+		// a belt takes the whole stack or nothing, so acceptance always
+		// transfers ownership and callers must null their field afterwards
+		// without decrementing the stack. Belt markers key on the object's
+		// identity - cloning here would recreate their mesh at every entry.
+		target.carried = stack;
 		// A fresh item always enters at the back, whatever progress the belt
 		// had left over from its previous item.
 		target.carriedProgress = 0;
@@ -268,6 +273,17 @@ export function tryExtractFrom(
 	const record = getLiveRecord(anchorAddress, kind);
 	const source = kind === MachineKind.Belt ? record.carried : record.output;
 	if (source === null) return null;
+
+	// Whole-stack pull: hand the object itself to the loader
+	// (see ItemStack ownership) - the loader, and the belt it next pushes
+	// onto, keep its identity so a belt marker handed over with it is
+	// rebound instead of recreated.
+	if (source.stackSize <= 1) {
+		if (kind === MachineKind.Belt) record.carried = null;
+		else record.output = null;
+		commitLive(anchorAddress, record);
+		return source;
+	}
 
 	const taken: ItemStack = { itemId: source.itemId, stackSize: 1 };
 	source.stackSize--;

@@ -141,8 +141,11 @@ function flushDrillOutput(machine: TrackedMachine): boolean {
 		record.output,
 	);
 	if (accepted <= 0) return false;
-	record.output.stackSize -= accepted;
-	if (record.output.stackSize <= 0) record.output = null;
+	// Full acceptance transferred the stack object itself to the sink (a
+	// belt takes the whole stack): just drop our reference. Decrementing
+	// first would shrink the sink's stack to zero.
+	if (accepted >= record.output.stackSize) record.output = null;
+	else record.output.stackSize -= accepted;
 	return true;
 }
 

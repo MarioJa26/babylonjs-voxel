@@ -309,6 +309,33 @@ export class Item implements IUsable {
 	}
 
 	/**
+	 * Make an independent copy of an item with a different stack size.
+	 *
+	 * Used by cursor-driven inventory moves that split a stack (right-click
+	 * takes half, right-drag places one per slot). Returns null when the item
+	 * registry cannot resolve the id.
+	 */
+	public static clone(
+		source: Item,
+		stackSize: number,
+		row = -1,
+		col = -1,
+	): Item | null {
+		try {
+			const copy = Item.createById(source.itemId, row, col);
+			copy.blockId = source.blockId;
+			copy.blockState = source.blockState;
+			copy.maxDurability = source.maxDurability;
+			copy.durability = source.durability;
+			copy.stackSize = stackSize;
+			copy.refreshIconStyle();
+			return copy;
+		} catch {
+			return null;
+		}
+	}
+
+	/**
 	 * Whether using this item has an effect of its own: a registered use
 	 * action, or placement as a registered block.
 	 *
@@ -766,5 +793,10 @@ export class Item implements IUsable {
 
 	public get stackSize(): number {
 		return this._stackSize;
+	}
+
+	/** Maximum number of items this item type fits in one slot. */
+	public get maxStack(): number {
+		return this._maxStack;
 	}
 }

@@ -265,8 +265,11 @@ export function getRegisteredItemById(id: number): ItemDefinition | undefined {
  * max-stack-1 item past its limit.
  */
 export function getItemMaxStack(id: number): number {
-	const maxStack = getRegisteredItemById(id)?.maxStack;
-	if (maxStack === undefined) return 1;
+	const definition = getRegisteredItemById(id);
+	if (definition === undefined) return 1;
+	const maxStack = definition.maxStack;
+	// No explicit limit: same 64 default the Item class uses for this item.
+	if (maxStack === undefined) return 64;
 	return maxStack > 1 ? Math.floor(maxStack) : 1;
 }
 

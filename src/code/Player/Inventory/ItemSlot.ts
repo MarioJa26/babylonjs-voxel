@@ -1,4 +1,6 @@
+import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import { PlayerHud } from "../Hud/PlayerHud";
+import { CursorStack } from "./CursorStack";
 import { Item } from "./Item";
 import { PlayerInventory } from "./PlayerInventory";
 
@@ -10,7 +12,21 @@ import { PlayerInventory } from "./PlayerInventory";
  */
 let draggedItem: ItemSlot | null = null;
 
+/**
+ * One press-drag-release gesture with the cursor stack.
+ *
+ * `slots` collects every slot the pointer entered while the button was held,
+ * so a drag can distribute the stack across all of them on release. `pickedUp`
+ * is the slot the stack came from, if the gesture started with an empty cursor.
+ */
+interface CursorSession {
+	button: number;
+	slots: ItemSlot[];
+}
+
 export class ItemSlot implements EventListenerObject {
+	static #session: CursorSession | null = null;
+
 	#item: Item | null = null;
 	#divItemSlot: HTMLDivElement;
 	#destroysDroppedItems = false;
@@ -216,6 +232,11 @@ export class ItemSlot implements EventListenerObject {
 		div.addEventListener("drop", this);
 		div.addEventListener("mouseover", this);
 		div.addEventListener("mouseout", this);
+		div.addEventListener("mousedown", this);
+		div.addEventListener("contextmenu", this);
+		// Non-passive: with Shift/CapsLock held the wheel moves one item
+		// instead of scrolling the inventory pane.
+		div.addEventListener("wheel", this, { passive: false });
 
 		this.#initialized = true;
 	}
@@ -261,10 +282,32 @@ export class ItemSlot implements EventListenerObject {
 			case "mouseout":
 				this.#handleMouseOut(event as MouseEvent);
 				return;
+
+			case "mousedown":
+				this.#beginCursorSession(event as MouseEvent);
+				return;
+
+			case "contextmenu":
+				if (isUiOpen()) event.preventDefault();
+				return;
+
+			case "wheel":
+				this.#handleWheel(event as WheelEvent);
+				return;
 		}
 	}
 
 	#handleDragStart(event: DragEvent): void {
+		/*
+		 * While a cursor gesture is active the press-drag-release logic owns
+		 * the interaction. Cancelling here stops the browser's native drag
+		 * from taking over mid-gesture.
+		 */
+		if (ItemSlot.#session !== null) {
+			event.preventDefault();
+			return;
+		}
+
 		/*
 		 * Empty slots cannot be meaningful drag sources. Preventing the drag
 		 * also clears any stale source reference left by an interrupted native
@@ -363,6 +406,8 @@ export class ItemSlot implements EventListenerObject {
 			return;
 		}
 
+		this.#registerSessionSlot();
+
 		PlayerInventory.currentlyHoveredSlot = this.isEquipmentSlot ? null : this;
 
 		const item = this.#item;
@@ -389,6 +434,308 @@ export class ItemSlot implements EventListenerObject {
 		}
 
 		PlayerHud.hideItemTooltip();
+	}
+
+	// ─── Mouse-driven item movement (Minecraft-style cursor stack) ──────────
+
+	/**
+	 * Starts a press-drag-release gesture.
+	 *
+	 * With an empty cursor the stack under the pointer is picked up (whole on
+	 * left, half on right). With a carried stack the pressed slot becomes the
+	 * first destination. Everything is resolved on mouse-up so a single click
+	 * and a drag across many slots share one code path.
+	 */
+	#beginCursorSession(event: MouseEvent): void {
+		if (ItemSlot.#session !== null) return;
+		if (!isUiOpen()) return;
+		if (event.shiftKey) return;
+		if (event.button !== 0 && event.button !== 2) return;
+		// The creative palette keeps its own infinite-source drag/double-click
+		// behavior; putting it on the cursor would duplicate stacks.
+		if (this.#destroysDroppedItems) return;
+
+		const cursor = CursorStack.item;
+
+		if (cursor === null) {
+			const item = this.#item;
+			if (item === null) return;
+
+			event.preventDefault();
+			CursorStack.trackPointer(event.clientX, event.clientY);
+
+			const take =
+				event.button === 2 ? Math.ceil(item.stackSize / 2) : item.stackSize;
+
+			this.#takeIntoCursor(take);
+
+			ItemSlot.#session = {
+				button: event.button,
+				slots: [],
+			};
+		} else {
+			event.preventDefault();
+			CursorStack.trackPointer(event.clientX, event.clientY);
+			ItemSlot.#session = {
+				button: event.button,
+				slots: [this],
+			};
+		}
+
+		window.addEventListener("mouseup", ItemSlot.#onSessionMouseUp, true);
+		window.addEventListener("blur", ItemSlot.#cancelSession);
+	}
+
+	/** Moves `amount` items from this slot onto the cursor. */
+	#takeIntoCursor(amount: number): void {
+		const item = this.#item;
+		if (item === null) return;
+
+		const take = Math.max(1, Math.min(amount, item.stackSize));
+
+		if (take >= item.stackSize) {
+			this.clearItemSlots();
+			CursorStack.item = item;
+		} else {
+			item.stackSize -= take;
+			this.item = item;
+
+			const copy = Item.clone(item, take);
+			if (copy === null) {
+				// Could not split: restore the remainder rather than lose it.
+				item.stackSize += take;
+				this.item = item;
+				return;
+			}
+			CursorStack.item = copy;
+		}
+
+		this.onDraggedOut?.(this);
+	}
+
+	/**
+	 * Shift/CapsLock + wheel moves exactly one item.
+	 *
+	 * Scroll up takes one item from the slot onto the cursor; scroll down puts
+	 * one item from the cursor into the slot. Without the modifier the wheel
+	 * keeps its normal scrolling behavior for the inventory pane.
+	 */
+	#handleWheel(event: WheelEvent): void {
+		if (!isUiOpen()) return;
+		if (this.#destroysDroppedItems) return;
+
+		const withModifier = event.shiftKey || event.getModifierState("CapsLock");
+		if (!withModifier || event.deltaY === 0) return;
+
+		event.preventDefault();
+		event.stopPropagation();
+
+		const changed =
+			event.deltaY < 0 ? this.#takeOneFromSlot() : this.#placeFromCursor(1) > 0;
+
+		if (changed) CursorStack.commit();
+	}
+
+	/** Takes a single item from this slot onto the cursor. */
+	#takeOneFromSlot(): boolean {
+		const item = this.#item;
+		if (item === null) return false;
+
+		const cursor = CursorStack.item;
+
+		if (cursor !== null) {
+			if (cursor.itemId !== item.itemId) return false;
+			if (cursor.stackSize >= cursor.maxStack) return false;
+
+			cursor.stackSize += 1;
+			item.stackSize -= 1;
+
+			if (item.stackSize <= 0) {
+				this.clearItemSlots();
+			} else {
+				this.item = item;
+			}
+
+			return true;
+		}
+
+		if (item.stackSize <= 1) {
+			this.clearItemSlots();
+			CursorStack.item = item;
+			return true;
+		}
+
+		item.stackSize -= 1;
+		this.item = item;
+
+		const copy = Item.clone(item, 1);
+		if (copy === null) {
+			item.stackSize += 1;
+			this.item = item;
+			return false;
+		}
+
+		CursorStack.item = copy;
+		return true;
+	}
+
+	/** Adds this slot to the active drag once the pointer enters it. */
+	#registerSessionSlot(): void {
+		const session = ItemSlot.#session;
+		if (session === null) return;
+		if (session.slots.includes(this)) return;
+		session.slots.push(this);
+	}
+
+	/**
+	 * Moves up to `amount` items from the cursor into this slot.
+	 *
+	 * Returns how many items were actually placed. Handles empty slots (move or
+	 * split) and same-item stacks (merge up to the slot's max stack).
+	 */
+	#placeFromCursor(amount: number): number {
+		const cursor = CursorStack.item;
+		if (cursor === null || amount <= 0) return 0;
+		if (this.#destroysDroppedItems) return 0;
+		if (!this.canAccept(cursor)) return 0;
+
+		const target = this.#item;
+
+		if (target === null) {
+			const move = Math.min(amount, cursor.stackSize);
+
+			if (move >= cursor.stackSize) {
+				CursorStack.item = null;
+				this.item = cursor;
+			} else {
+				const copy = Item.clone(cursor, move);
+				if (copy === null) return 0;
+				cursor.stackSize -= move;
+				this.item = copy;
+			}
+
+			return move;
+		}
+
+		if (target.itemId !== cursor.itemId) return 0;
+
+		const space = Math.max(0, target.maxStack - target.stackSize);
+		const move = Math.min(amount, cursor.stackSize, space);
+
+		if (move <= 0) return 0;
+
+		target.stackSize += move;
+		cursor.stackSize -= move;
+
+		if (cursor.stackSize <= 0) {
+			CursorStack.item = null;
+		}
+
+		this.#notifyChanged();
+		return move;
+	}
+
+	/** Single-slot left click: place, merge, or swap. */
+	#applyLeftClick(): void {
+		const cursor = CursorStack.item;
+		if (cursor === null) return;
+		if (this.#destroysDroppedItems) return;
+
+		const target = this.#item;
+
+		if (target === null || target.itemId === cursor.itemId) {
+			this.#placeFromCursor(cursor.stackSize);
+			return;
+		}
+
+		this.#swapWithCursor();
+	}
+
+	/** Exchanges the cursor stack with this slot's contents. */
+	#swapWithCursor(): void {
+		const cursor = CursorStack.item;
+		if (cursor === null) return;
+		if (!this.canAccept(cursor)) return;
+
+		const target = this.#item;
+
+		CursorStack.item = target;
+		this.item = cursor;
+	}
+
+	static #onSessionMouseUp = (event: MouseEvent): void => {
+		const session = ItemSlot.#session;
+		if (session === null) return;
+		if (event.button !== session.button) return;
+
+		ItemSlot.#session = null;
+		window.removeEventListener("mouseup", ItemSlot.#onSessionMouseUp, true);
+		window.removeEventListener("blur", ItemSlot.#cancelSession);
+
+		if (isUiOpen()) {
+			if (session.button === 0) {
+				ItemSlot.#applyLeftDrag(session);
+			} else {
+				ItemSlot.#applyRightDrag(session);
+			}
+		}
+
+		CursorStack.commit();
+	};
+
+	static #cancelSession = (): void => {
+		if (ItemSlot.#session === null) return;
+
+		ItemSlot.#session = null;
+		window.removeEventListener("mouseup", ItemSlot.#onSessionMouseUp, true);
+		window.removeEventListener("blur", ItemSlot.#cancelSession);
+		CursorStack.commit();
+	};
+
+	/**
+	 * Left release: one slot behaves like a click (place / merge / swap);
+	 * several slots split the carried stack as evenly as their capacity allows.
+	 */
+	static #applyLeftDrag(session: CursorSession): void {
+		const cursor = CursorStack.item;
+		if (cursor === null) return;
+
+		const slots = session.slots;
+		if (slots.length === 0) return;
+
+		if (slots.length === 1) {
+			slots[0].#applyLeftClick();
+			return;
+		}
+
+		const targets = slots.filter(
+			(slot) =>
+				!slot.#destroysDroppedItems &&
+				slot.canAccept(cursor) &&
+				(slot.#item === null || slot.#item.itemId === cursor.itemId),
+		);
+
+		let remaining = cursor.stackSize;
+
+		for (let i = 0; i < targets.length && remaining > 0; i++) {
+			const share = Math.ceil(remaining / (targets.length - i));
+			remaining -= targets[i].#placeFromCursor(Math.min(share, remaining));
+		}
+	}
+
+	/** Right release: place exactly one item into every entered slot. */
+	static #applyRightDrag(session: CursorSession): void {
+		for (const slot of session.slots) {
+			const cursor = CursorStack.item;
+			if (cursor === null) return;
+			if (slot.#destroysDroppedItems) continue;
+
+			if (slot.#item === null) {
+				if (slot.canAccept(cursor)) slot.#placeFromCursor(1);
+			} else if (slot.#item.itemId === cursor.itemId) {
+				slot.#placeFromCursor(1);
+			}
+		}
 	}
 
 	/**
@@ -427,6 +774,9 @@ export class ItemSlot implements EventListenerObject {
 		div.removeEventListener("drop", this);
 		div.removeEventListener("mouseover", this);
 		div.removeEventListener("mouseout", this);
+		div.removeEventListener("mousedown", this);
+		div.removeEventListener("contextmenu", this);
+		div.removeEventListener("wheel", this);
 
 		this.#initialized = false;
 	}

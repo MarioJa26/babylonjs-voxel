@@ -20,7 +20,18 @@ export enum MachineKind {
 	Cable,
 }
 
-/** A stack of item ids, matching the station model. */
+/**
+ * A stack of item ids, matching the station model.
+ *
+ * Ownership: a stack is a token owned by exactly one record field at a time
+ * (a belt's `carried`, a machine's `output`, a loader's `carried`, ...).
+ * Transfers HAND OVER the object itself - assign it to the new owner and
+ * null the old owner in the same step - never copy it. Belt markers key on
+ * stack identity, so a copy would dispose and recreate their mesh (GPU
+ * buffers included) at every boundary. Copies are only legitimate at real
+ * boundaries: spawning a stack, slicing a partial amount off one, merging
+ * into an existing stack, and persistence (`cloneRecord` in MachineManager).
+ */
 export type ItemStack = { itemId: number; stackSize: number };
 
 /**
@@ -139,10 +150,14 @@ export function createMachineRecord(
 }
 
 /**
- * Move up to `maxStack` items from `source` into `target`.
+ * Move up to `maxStack` items from `source` into `target`, in place.
  *
- * Returns the updated pair; the caller writes them back. An empty source
- * becomes null, and a target holding a different item is refused.
+ * Ownership hands over, never copies (see `ItemStack`): a full move into an
+ * empty target returns the source object itself as the target, a merge
+ * mutates both existing objects, and the only allocation is the target of a
+ * partial move into an empty slot. Returns the updated pair; the caller
+ * writes them back. An empty source becomes null, and a target holding a
+ * different item is refused.
  */
 export function moveStack(
 	source: ItemStack | null,
@@ -156,15 +171,25 @@ export function moveStack(
 	const moved = Math.min(source.stackSize, Math.max(0, room));
 	if (moved <= 0) return { source, target, moved: 0 };
 
-	const nextTarget: ItemStack =
-		target === null
-			? { itemId: source.itemId, stackSize: moved }
-			: { itemId: target.itemId, stackSize: target.stackSize + moved };
 	const remaining = source.stackSize - moved;
-	const nextSource =
-		remaining > 0 ? { itemId: source.itemId, stackSize: remaining } : null;
+	// Whole stack into an empty target: the object itself changes owner.
+	if (target === null && remaining === 0) {
+		return { source: null, target: source, moved };
+	}
 
-	return { source: nextSource, target: nextTarget, moved };
+	let nextTarget = target;
+	if (nextTarget === null) {
+		nextTarget = { itemId: source.itemId, stackSize: moved };
+	} else {
+		nextTarget.stackSize += moved;
+	}
+	source.stackSize = remaining;
+
+	return {
+		source: remaining > 0 ? source : null,
+		target: nextTarget,
+		moved,
+	};
 }
 
 // ─── Record fingerprints ───
