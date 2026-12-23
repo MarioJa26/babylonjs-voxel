@@ -1,8 +1,10 @@
 import type { IControls } from "@/code/Interface/IControls";
+import { isTouchDevice } from "@/code/Lib/DeviceProfile";
 import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import type { PlayerCamera } from "../Camera/PlayerCamera";
 import type { InventoryControls } from "./Controls/InventoryControls";
 import type { WalkingControls } from "./Controls/WalkingControls";
+import { TouchControls } from "./TouchControls";
 
 type KeyEventHandler = (key: string, isKeyDown: boolean) => void;
 
@@ -15,6 +17,7 @@ export class PlayerInputController {
 	#onMouseUp: (event: MouseEvent) => void;
 	#onPointerMove: (event: MouseEvent) => void;
 	#onWheel: (event: WheelEvent) => void;
+	#touchControls: TouchControls | null = null;
 
 	constructor(
 		private readonly canvas: HTMLCanvasElement,
@@ -32,6 +35,9 @@ export class PlayerInputController {
 			this.onKeyEvent(event.key.toLowerCase(), false);
 		};
 		this.#onCanvasClick = () => {
+			// Touch devices have no pointer lock: the touch overlay drives
+			// looking and actions instead.
+			if (isTouchDevice()) return;
 			if (document.pointerLockElement !== this.canvas) {
 				this.canvas.requestPointerLock();
 			}
@@ -86,6 +92,16 @@ export class PlayerInputController {
 		window.addEventListener("mouseup", this.#onMouseUp);
 		this.canvas.addEventListener("mousemove", this.#onPointerMove);
 		this.canvas.addEventListener("wheel", this.#onWheel);
+
+		if (isTouchDevice()) {
+			this.#touchControls = new TouchControls(
+				this.canvas,
+				this.playerCamera,
+				this.onKeyEvent,
+				this.getKeyboardControls,
+				this.onPauseRequested,
+			);
+		}
 	}
 
 	public dispose(): void {
@@ -100,5 +116,8 @@ export class PlayerInputController {
 		window.removeEventListener("mouseup", this.#onMouseUp);
 		this.canvas.removeEventListener("mousemove", this.#onPointerMove);
 		this.canvas.removeEventListener("wheel", this.#onWheel);
+
+		this.#touchControls?.dispose();
+		this.#touchControls = null;
 	}
 }

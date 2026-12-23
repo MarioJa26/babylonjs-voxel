@@ -39,6 +39,7 @@ import {
 import { MachineKind } from "@/code/World/Machines/MachineTypes";
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { IControls } from "../Interface/IControls";
+import { isTouchDevice } from "../Lib/DeviceProfile";
 import { getIsPaused, isUiOpen, setIsPaused } from "../Lib/GameRuntimeState";
 import { PlayerBodyControlState } from "./Body/PlayerBody";
 import { PlayerVehicleMotor } from "./Body/PlayerVehicleMotor";
@@ -594,7 +595,10 @@ export class Player {
 		}
 
 		this.#pauseMenu.hide();
-		void this.#canvas.requestPointerLock();
+		// Touch devices have no pointer lock; resume just hides the menu.
+		if (!isTouchDevice()) {
+			void this.#canvas.requestPointerLock();
+		}
 	}
 
 	public onKeyEvent(key: string, isKeyDown: boolean): void {

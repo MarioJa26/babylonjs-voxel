@@ -183,6 +183,11 @@ export class NetworkManager {
 	private lastSentZ = 0;
 	private lastSentYawByte = 0;
 	private lastSentPitchByte = 0;
+	// Wrapping counter mirrored into the animation byte of PlayerState. Any
+	// change tells remote clients "a punch started", so consecutive punches
+	// stay distinct without a one-shot flag that could be lost.
+	private punchSequence = 0;
+	private lastSentAnimation = 0;
 	private _scratchVec: Vec3 = vec3Zero();
 
 	/**
@@ -541,6 +546,15 @@ export class NetworkManager {
 		}
 	}
 
+	/**
+	 * Call when the local player starts a punch so remote clients replay the
+	 * swing. The next PlayerState packet carries the new counter value and is
+	 * forced out even while standing still (the idle-skip compares it).
+	 */
+	onLocalPunch(): void {
+		this.punchSequence = (this.punchSequence + 1) & 0xff;
+	}
+
 	private sendHeldItemSelection(): void {
 		const slot = this.player.playerHud?.selectedHotbarSlot ?? 0;
 		const item = this.player.playerInventory.inventory[0]?.[slot]?.item;
@@ -566,11 +580,13 @@ export class NetworkManager {
 
 		const yawByte = encodeYawByte(yaw);
 		const pitchByte = encodePitchByte(pitch);
+		const animation = this.punchSequence;
 
 		if (
 			this.hasLastSentState &&
 			this.lastSentYawByte === yawByte &&
 			this.lastSentPitchByte === pitchByte &&
+			this.lastSentAnimation === animation &&
 			Math.abs(pos.x - this.lastSentX) < 0.001 &&
 			Math.abs(pos.y - this.lastSentY) < 0.001 &&
 			Math.abs(pos.z - this.lastSentZ) < 0.001
@@ -583,9 +599,10 @@ export class NetworkManager {
 		this.lastSentZ = pos.z;
 		this.lastSentYawByte = yawByte;
 		this.lastSentPitchByte = pitchByte;
+		this.lastSentAnimation = animation;
 		this.hasLastSentState = true;
 
-		this.client.sendPlayerState(pos.x, pos.y, pos.z, yaw, pitch, 0);
+		this.client.sendPlayerState(pos.x, pos.y, pos.z, yaw, pitch, animation);
 	}
 
 	/**

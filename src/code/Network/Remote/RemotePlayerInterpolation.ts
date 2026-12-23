@@ -7,14 +7,30 @@
  * interpolation, with short bounded extrapolation when a packet arrives late.
  */
 
-/** Interpolation is delayed this far behind wall-clock time, in milliseconds. */
-const INTERPOLATION_DELAY_MS = 100;
+/**
+ * Interpolation is delayed this far behind wall-clock time, in milliseconds.
+ *
+ * MUST stay comfortably below one sample interval: at 20 Hz the samples are
+ * 50 ms apart, and a larger delay puts the render target before the OLDER
+ * retained sample on every frame - alpha clamps at 0 and the remote player
+ * steps at the packet rate instead of interpolating (the old 100 ms did
+ * exactly that).
+ */
+const INTERPOLATION_DELAY_MS = 60;
 
 /**
  * Maximum time beyond the newest sample for which observed velocity is
  * extrapolated.
  */
 const MAX_EXTRAPOLATION_MS = 250;
+
+/**
+ * A gap larger than this between samples is a discontinuity, not motion:
+ * the sender only sends while something changes, so a pause produces no
+ * packets and the next pair would span the whole pause. Interpolating over
+ * it would glide for seconds; snapping after the gap is correct.
+ */
+const MAX_INTERPOLATION_SPAN_MS = 250;
 
 export interface RemotePlayerNetworkSample {
 	x: number;
@@ -94,6 +110,21 @@ export class RemotePlayerInterpolationBuffer {
 			this.newerY = y;
 			this.newerZ = z;
 			this.newerYaw = normalizeYaw(yaw);
+			return;
+		}
+
+		/*
+		 * Idle gap (the stream pauses while nothing moves) or a hitch: keep
+		 * only the fresh sample so sampling snaps to it instead of gliding
+		 * across the whole gap.
+		 */
+		if (atMs - this.newerAtMs > MAX_INTERPOLATION_SPAN_MS) {
+			this.newerX = x;
+			this.newerY = y;
+			this.newerZ = z;
+			this.newerYaw = normalizeYaw(yaw);
+			this.newerAtMs = atMs;
+			this.count = 1;
 			return;
 		}
 

@@ -1,5 +1,6 @@
 import type { Vec3 } from "@/code/Engine";
 import {
+	noteBeltHop,
 	syncBeltItemVisuals,
 	updateBeltItemPositions,
 } from "./BeltItemVisuals";
@@ -206,6 +207,9 @@ function rebuildTopology(): void {
 			altOffset,
 			aliasPos,
 			progressPerTick: 0,
+			// Opaque to the sim; forwarded by the hop callback so markers
+			// rebind to the exact machine that received the stack.
+			owner: machine,
 		});
 	}
 	beltOrder = compileBelts(beltNodeScratch, beltHopTicks);
@@ -421,6 +425,15 @@ function scheduleFlush(): void {
 const beltHopTicks = (blockId: number): number =>
 	BELT_HOP_TICKS[blockId as keyof typeof BELT_HOP_TICKS] ?? 10;
 
+/**
+ * Hoisted so the tick step allocates no closures. A belt-to-belt hop hands
+ * the stack's marker the exact machine that received it (see noteBeltHop).
+ */
+function beltHop(stack: ItemStack, target: BeltNode): void {
+	const owner = target.owner;
+	if (owner !== undefined) noteBeltHop(stack, owner as TrackedMachine);
+}
+
 /** Hoisted so the tick step allocates no closures. */
 function beltInsert(
 	node: BeltNode,
@@ -456,7 +469,7 @@ function runTickStep(skipWorldEdits: boolean): void {
 
 	// Belts move as one queue, downstream-first: a full line advances together
 	// and extending or removing a belt reorders on the next step.
-	stepBeltsCompiled(beltOrder, 1, beltInsert);
+	stepBeltsCompiled(beltOrder, 1, beltInsert, beltHop);
 
 	for (let i = 0; i < activeMachines.length; i++) {
 		const machine = activeMachines[i];

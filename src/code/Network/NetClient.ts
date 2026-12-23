@@ -710,11 +710,13 @@ export class NetClient {
 	private handlePlayerStateBatch(dec: BinaryDecoder): void {
 		const states = this.batchScratch;
 
-		const sequence = decodePlayerStateBatchEntriesInto(
-			dec,
-			states,
-			this.stateScratch,
-		);
+		// The helper RETURNS the entry count; the batch sequence is the out
+		// param. Using the count as the sequence rejected every batch whose
+		// player count matched the previous one (the common case), freezing
+		// remote players right after spawn.
+		decodePlayerStateBatchEntriesInto(dec, states, this.stateScratch);
+
+		const sequence = this.stateScratch.sequence;
 
 		const stateCount = states.length;
 

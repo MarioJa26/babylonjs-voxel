@@ -24,11 +24,7 @@ import {
 import { Chunk } from "../Chunk";
 import { ChunkWorkerPool } from "../ChunkWorkerPool";
 import { packCoords } from "../DataStructures/ChunkCoords";
-import {
-	ChunkLodRuleSet,
-	DistantOnlyChunkCreationRule,
-	Lod0ChunkCreationRule,
-} from "../LOD/ChunkLodRules";
+import { ChunkLodRuleSet } from "../LOD/ChunkLodRules";
 import {
 	maxLodForChunkY,
 	UNDERGROUND_CULL_EXEMPT_RADIUS,
@@ -1028,32 +1024,10 @@ export class ChunkStreamingController {
 				this._caveVerticalRadius !== verticalRadius ||
 				this._caveOffsetsGen !== offsetsGen
 			) {
-				const lod0HorizontalRadius = renderDistance + 2;
-				const lod0VerticalRadius = verticalRadius + 2;
-
-				this._cachedCaveLodRuleSet = new ChunkLodRuleSet(
-					{
-						lod0HorizontalRadius,
-						lod0VerticalRadius,
-						lod1HorizontalRadius: 0,
-						lod1VerticalRadius: 0,
-						lod2HorizontalRadius: 0,
-						lod2VerticalRadius: 0,
-						lod3HorizontalRadius: 0,
-						lod3VerticalRadius: 0,
-						lod4HorizontalRadius: 0,
-						lod4VerticalRadius: 0,
-						lod5HorizontalRadius: 0,
-						lod5VerticalRadius: 0,
-					},
-					[
-						new Lod0ChunkCreationRule(lod0HorizontalRadius, lod0VerticalRadius),
-						new DistantOnlyChunkCreationRule(),
-					],
-					[lod0HorizontalRadius, 0, 0, 0, 0, 0],
-					[lod0VerticalRadius, 0, 0, 0, 0, 0],
+				this._cachedCaveLodRuleSet = ChunkLodRuleSet.fromCaveRenderRadii(
+					renderDistance,
+					verticalRadius,
 					this.nextRuleGeneration(),
-					lod0VerticalRadius,
 				);
 
 				this._caveRenderDistance = renderDistance;
@@ -1628,7 +1602,7 @@ export class ChunkStreamingController {
 				const buf = SETTING_PARAMS.CHUNK_UNLOAD_DISTANCE_BUFFER;
 				const R0 = operationalRadius + buf;
 				const V0 = operationalVerticalRadius + buf;
-				const R1 = lodRuleSet.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
+				const R1 = lodRuleSet.undergroundHorizontalRadius();
 				// The scan must include the surface window because an ocean-floor
 				// chunk is recognized only after its column/Y coordinate is tested.
 				const V1 = undergroundScanVerticalRange(lodRuleSet);
@@ -2377,7 +2351,7 @@ export class ChunkStreamingController {
 		cz: number,
 		rules: ChunkLodRuleSet,
 	): void {
-		const r = rules.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
+		const r = rules.undergroundHorizontalRadius();
 		const vr = undergroundScanVerticalRange(rules);
 		const endY = Math.min(-1, cy + vr);
 		if (endY < SETTING_PARAMS.MIN_CHUNK_Y) return;
@@ -2457,7 +2431,7 @@ export class ChunkStreamingController {
 		cz: number,
 		rules: ChunkLodRuleSet,
 	): void {
-		const r = rules.horizontalRadiusFor(UNDERGROUND_SKIP_LOD - 1);
+		const r = rules.undergroundHorizontalRadius();
 		const vr = undergroundScanVerticalRange(rules);
 		const endY = Math.min(-1, cy + vr);
 		if (endY < SETTING_PARAMS.MIN_CHUNK_Y) return;
@@ -2821,9 +2795,8 @@ export class ChunkStreamingController {
 		const verticalRemoveRadius = verticalRadius + unloadBuffer;
 
 		// Resolve invariant underground limits once instead of once per chunk.
-		const undergroundHorizontalRadius = lodRuleSet.horizontalRadiusFor(
-			UNDERGROUND_SKIP_LOD - 1,
-		);
+		const undergroundHorizontalRadius =
+			lodRuleSet.undergroundHorizontalRadius();
 		const undergroundVerticalRadius = undergroundVerticalRange(lodRuleSet);
 		const surfaceVerticalRadius = lodRuleSet.verticalRadiusFor(0);
 		const oceanFloorVerticalRadius =

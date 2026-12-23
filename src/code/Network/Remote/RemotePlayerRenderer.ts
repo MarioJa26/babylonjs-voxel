@@ -53,8 +53,10 @@ import {
 	getRigFallbackTexture,
 	PLAYER_LIGHT_SAMPLE_Y_OFFSET,
 	packedLightToLightColor,
+	PUNCH_DURATION_S,
 	setRigHeadPitch,
 	setRigLightColor,
+	setRigPunch,
 	setRigWalk,
 	WALK_REF_SPEED,
 	WALK_STRIDE_FACTOR,
@@ -423,12 +425,20 @@ export class RemotePlayerVisual {
 	private walkSampleX = Number.NaN;
 	private walkSampleZ = Number.NaN;
 	private walkSampleMs = Number.NaN;
+	private lastWalkFrameMs = Number.NaN;
 	private sentWalkPhase = Number.NaN;
 	private sentWalkAmp = Number.NaN;
 
 	private headPitch = 0;
 	private headPitchTarget = 0;
 	private lastPitchByte = -1;
+
+	// Punch replay: the animation byte is a wrapping counter, so any change
+	// starts a swing. Progress is advanced with the frame delta, exactly like
+	// the local third-person rig (PUNCH_DURATION_S).
+	private lastAnimation = 0;
+	private punchT = Number.POSITIVE_INFINITY;
+	private lastUpdateMs = Number.NaN;
 
 	private readonly billboardPosition: [number, number, number] = [0, 0, 0];
 
@@ -676,6 +686,27 @@ export class RemotePlayerVisual {
 		this.needsForcedRefresh = true;
 	}
 
+	private updatePunchAnimation(dtMs: number): void {
+		const animation = this.player.animation;
+
+		if (animation !== this.lastAnimation) {
+			this.lastAnimation = animation;
+			this.punchT = 0;
+		}
+
+		if (this.punchT >= 1) {
+			return;
+		}
+
+		this.punchT += dtMs / 1000 / PUNCH_DURATION_S;
+
+		if (this.punchT >= 1) {
+			this.punchT = Number.POSITIVE_INFINITY;
+		}
+
+		setRigPunch(this.mat, this.punchT);
+	}
+
 	private syncLight(now: number): void {
 		const player = this.player;
 		const sampleY = player.y + PLAYER_LIGHT_SAMPLE_Y_OFFSET;
@@ -712,40 +743,52 @@ export class RemotePlayerVisual {
 	private syncWalk(now: number): void {
 		const player = this.player;
 
-		if (!Number.isFinite(this.walkSampleMs)) {
+		if (!Number.isFinite(this.lastWalkFrameMs)) {
+			this.lastWalkFrameMs = now;
 			this.walkSampleX = player.x;
 			this.walkSampleZ = player.z;
 			this.walkSampleMs = now;
 			return;
 		}
 
-		const elapsedMs = now - this.walkSampleMs;
+		const frameDt = Math.min((now - this.lastWalkFrameMs) * 0.001, 0.1);
+		this.lastWalkFrameMs = now;
 
-		if (elapsedMs < WALK_SAMPLE_MS) {
+		if (frameDt <= 0) {
 			return;
 		}
 
-		const dt = Math.min(elapsedMs * 0.001, 0.25);
-		const dx = player.x - this.walkSampleX;
-		const dz = player.z - this.walkSampleZ;
-		const instantaneousSpeed = Math.sqrt(dx * dx + dz * dz) / dt;
+		/*
+		 * Refresh the speed estimate on a 40 ms window (per-frame position
+		 * deltas are too noisy), but advance the stride EVERY frame: the rig
+		 * pose is a shader uniform, and updating it only at the sample
+		 * cadence made the limbs step at 25 Hz.
+		 */
+		const sampleElapsedMs = now - this.walkSampleMs;
 
-		this.smoothedSpeed +=
-			(instantaneousSpeed - this.smoothedSpeed) * Math.min(1, dt * 6);
+		if (sampleElapsedMs >= WALK_SAMPLE_MS) {
+			const sampleDt = sampleElapsedMs * 0.001;
+			const dx = player.x - this.walkSampleX;
+			const dz = player.z - this.walkSampleZ;
+			const instantaneousSpeed = Math.sqrt(dx * dx + dz * dz) / sampleDt;
 
-		if (instantaneousSpeed === 0 && this.smoothedSpeed < WALK_SPEED_ZERO_EPS) {
-			this.smoothedSpeed = 0;
+			this.smoothedSpeed +=
+				(instantaneousSpeed - this.smoothedSpeed) * Math.min(1, sampleDt * 6);
+
+			if (instantaneousSpeed === 0 && this.smoothedSpeed < WALK_SPEED_ZERO_EPS) {
+				this.smoothedSpeed = 0;
+			}
+
+			this.walkSampleX = player.x;
+			this.walkSampleZ = player.z;
+			this.walkSampleMs = now;
 		}
 
-		this.walkSampleX = player.x;
-		this.walkSampleZ = player.z;
-		this.walkSampleMs = now;
-
-		this.walkPhase += this.smoothedSpeed * dt * WALK_STRIDE_FACTOR;
+		this.walkPhase += this.smoothedSpeed * frameDt * WALK_STRIDE_FACTOR;
 
 		const targetAmp = Math.min(1, this.smoothedSpeed / WALK_REF_SPEED);
 
-		this.walkAmp += (targetAmp - this.walkAmp) * Math.min(1, dt * 10);
+		this.walkAmp += (targetAmp - this.walkAmp) * Math.min(1, frameDt * 10);
 
 		if (Math.abs(targetAmp - this.walkAmp) < WALK_AMP_SNAP_EPS) {
 			this.walkAmp = targetAmp;
@@ -869,6 +912,26 @@ export class RemotePlayerVisual {
 		 */
 		this.interpolation.sample(now, this.snapshot);
 
+		/*
+		 * Publish the interpolated pose on the shared player record.
+		 * Lighting, walk phase and the name tag still read player.x/y/z,
+		 * and since the interpolation migration nothing else writes them -
+		 * they would stay at the spawn values forever.
+		 */
+		if (this.interpolation.lastSampleMs >= 0) {
+			this.player.x = this.snapshot.x;
+			this.player.y = this.snapshot.y;
+			this.player.z = this.snapshot.z;
+			this.player.yaw = this.snapshot.yaw;
+		}
+
+		const dtMs = Number.isFinite(this.lastUpdateMs)
+			? Math.min(now - this.lastUpdateMs, 100)
+			: 0;
+		this.lastUpdateMs = now;
+
+		this.updatePunchAnimation(dtMs);
+
 		this.updateBody(
 			camX,
 			camY,
@@ -931,6 +994,7 @@ export class RemotePlayerVisual {
 					setMeshVisible(this.mesh, true);
 				}
 				this.walkSampleMs = Number.NaN;
+				this.lastWalkFrameMs = Number.NaN;
 				this.sprintPrevMs = Number.NaN;
 				this.resetLandingTracking();
 			} else {
@@ -941,6 +1005,7 @@ export class RemotePlayerVisual {
 			setMeshVisible(this.mesh, false);
 			this.heldItem.hide();
 			this.walkSampleMs = Number.NaN;
+			this.lastWalkFrameMs = Number.NaN;
 			this.sprintPrevMs = Number.NaN;
 			this.resetLandingTracking();
 

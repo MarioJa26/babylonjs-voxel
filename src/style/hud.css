@@ -263,6 +263,12 @@
 	border-radius: var(--hud-radius-sm);
 	background-color: var(--hud-bg-slot);
 
+	/* Touch: a press on a slot starts an item drag - it must never
+	   scroll/zoom the pane or select text on long-press. */
+	touch-action: none;
+	user-select: none;
+	-webkit-user-select: none;
+
 	display: flex;
 	align-items: center;
 	justify-content: center;
@@ -1734,6 +1740,59 @@
 	.station-smelt-panel {
 		width: 100%;
 		min-width: 0;
+	}
+}
+
+/* ─── Phones: the 10-wide inventory must fit, and it comes first ──────────── */
+
+@media (max-width: 600px) {
+	:root {
+		/* 10 slots + 9 gaps + panel padding/frame inside ~96vw */
+		--slot-size: clamp(1.4em, 7.2vw, 2.2em);
+		--slot-gap: 0.3em;
+		--panel-pad: 0.25em;
+	}
+
+	/* Let the overlay itself scroll instead of growing past the top edge. */
+	.hud-overlay {
+		width: 100vw;
+		max-height: calc(
+			100dvh -
+			var(--hotbar-outer-h) -
+			var(--hotbar-bottom) -
+			0.5em
+		);
+		padding: 0.4em;
+		border-radius: 0;
+		justify-content: flex-start;
+		overflow-y: auto;
+	}
+
+	.hud-content-wrapper {
+		max-height: none;
+		overflow-y: visible;
+	}
+
+	/* The inventory is what the player opened - show it before the
+	   preview and crafting panels when everything stacks. */
+	.hud-content-wrapper > .inventory-container {
+		order: 1;
+	}
+
+	.hud-content-wrapper > .crafting-container {
+		order: 2;
+		max-height: 50dvh;
+	}
+
+	.hud-content-wrapper > .preview-column {
+		order: 3;
+	}
+
+	.hud-close-button {
+		top: 0.2em;
+		right: 0.2em;
+		width: 2.2em;
+		height: 2.2em;
 	}
 }
 

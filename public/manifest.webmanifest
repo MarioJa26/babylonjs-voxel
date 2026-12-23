@@ -1,0 +1,24 @@
+{
+	"name": "b102",
+	"short_name": "b102",
+	"description": "A voxel world - mine, build, survive.",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"orientation": "any",
+	"background_color": "#0b1015",
+	"theme_color": "#121a22",
+	"categories": ["games"],
+	"icons": [
+		{
+			"src": "/icons/icon-192.png",
+			"sizes": "192x192",
+			"type": "image/png"
+		},
+		{
+			"src": "/icons/icon-512.png",
+			"sizes": "512x512",
+			"type": "image/png"
+		}
+	]
+}

@@ -4,6 +4,7 @@ import {
 	normalizeCrosshairId,
 	normalizeCrosshairSize,
 } from "@/code/Player/Hud/Crosshair/CrosshairOptions";
+import { isTouchDevice } from "@/code/Lib/DeviceProfile";
 import {
 	LOD_OFFSET_KEYS,
 	type LodOffsetKey,
@@ -58,6 +59,35 @@ export interface GameSettings {
 
 const STORAGE_KEY = "b102.settings.v1";
 
+/**
+ * Lower-cost defaults for phones/tablets, applied only when the player has
+ * not saved settings yet (a saved choice always wins). Phones are
+ * fragment-bound: halve the render scale, stream fewer chunks, shorten the
+ * far horizon and drop the normal-map/reflection pass.
+ */
+const TOUCH_DEFAULTS: Partial<GameSettings> = {
+	renderScale: 0.5,
+	renderDistance: 2,
+	verticalRenderDistance: 3,
+	detailedLightingEnabled: false,
+	distantRenderDistance: 64,
+	// Far tiles are the dominant view-distance cost; 0 disables them.
+	farTileDistance: 0,
+	// Only LOD0/LOD1: bands 2..5 get a zero offset. Rules match
+	// innermost-first, so the LOD1 ring always wins before them and the
+	// outer bands never match - chunk creation stops at the LOD1 edge.
+	lodOffsets: {
+		LOD_2_OFFSET: 0,
+		LOD_3_OFFSET: 0,
+		LOD_4_OFFSET: 0,
+		LOD_5_OFFSET: 0,
+		LOD_VERTICAL_2_OFFSET: 0,
+		LOD_VERTICAL_3_OFFSET: 0,
+		LOD_VERTICAL_4_OFFSET: 0,
+		LOD_VERTICAL_5_OFFSET: 0,
+	},
+};
+
 const DEFAULTS: GameSettings = {
 	renderDistance: SETTING_PARAMS.RENDER_DISTANCE,
 	verticalRenderDistance: SETTING_PARAMS.VERTICAL_RENDER_DISTANCE,
@@ -103,7 +133,10 @@ function loadLodOffsets(
 }
 
 export function loadGameSettings(): GameSettings {
-	const defaults = { ...DEFAULTS };
+	const defaults: GameSettings = {
+		...DEFAULTS,
+		...(isTouchDevice() ? TOUCH_DEFAULTS : {}),
+	};
 	try {
 		const raw = localStorage.getItem(STORAGE_KEY);
 		if (!raw) return defaults;
@@ -178,7 +211,10 @@ export function loadGameSettings(): GameSettings {
 				defaults.brightness,
 				2,
 			),
-			lodOffsets: loadLodOffsets(parsed.lodOffsets),
+			lodOffsets: {
+				...defaults.lodOffsets,
+				...loadLodOffsets(parsed.lodOffsets),
+			},
 			distantRenderDistance: clamp(
 				parsed.distantRenderDistance ?? defaults.distantRenderDistance,
 				32,

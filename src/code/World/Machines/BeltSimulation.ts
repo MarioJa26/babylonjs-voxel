@@ -67,6 +67,12 @@ export type BeltNode = {
 	aliasPos?: readonly [number, number];
 	/** Set by compileBelts: hop progress gained per tick. */
 	progressPerTick?: number;
+	/**
+	 * Opaque back-reference to whatever owns this belt in the runtime (the
+	 * tracked machine). The sim never reads it; the hop callback forwards
+	 * it so the marker layer can follow a stack to its exact new belt.
+	 */
+	owner?: object;
 };
 
 export function beltKey(x: number, y: number, z: number): string {
@@ -245,6 +251,7 @@ export function stepBeltsCompiled(
 	order: readonly BeltNode[],
 	ticks: number,
 	handOff: (node: BeltNode, stack: ItemStack, outputIndex: number) => number,
+	onHop?: (stack: ItemStack, target: BeltNode) => void,
 ): void {
 	for (let i = 0; i < order.length; i++) {
 		const node = order[i];
@@ -282,6 +289,11 @@ export function stepBeltsCompiled(
 				// Occupied output belt: wait — or, on a splitter, fall
 				// through to the other output this same tick.
 				if (target.carried !== null) continue;
+				// Two belts facing each other would bounce the stack back
+				// and forth forever (two belts is no circulation). Refuse
+				// the hand-off: the item jams at the border, visibly, until
+				// the player fixes the facing.
+				if (next.next === node) continue;
 				// Move the stack object itself: the source is cleared in the
 				// same step, so no two belts ever share it, and the item
 				// keeps its identity across the hop. Belt markers key on
@@ -294,6 +306,9 @@ export function stepBeltsCompiled(
 				if (next.altOffset !== undefined) {
 					target.targetId = splitterEntryLane(node, next, outputIndex);
 				}
+				// Report the exact destination so visual markers can rebind
+				// the same frame instead of inferring it from geometry.
+				onHop?.(carried, next);
 				record.carried = null;
 				record.carriedProgress = 0;
 				if (isSplitter) {

@@ -1,3 +1,4 @@
+import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { defineConfig } from "vite";
 import glsl from "vite-plugin-glsl"; // npm install vite-plugin-glsl --save-dev
@@ -24,6 +25,28 @@ export default defineConfig({
 	server: {
 		hmr: false,
 		port: 8080,
+
+		// Local HTTPS for testing from a phone on the LAN: phones only allow
+		// SharedArrayBuffer (crossOriginIsolated) on secure origins, and a
+		// plain-HTTP LAN IP is not one. Certs come from mkcert and are
+		// gitignored; without them the dev server stays on plain HTTP.
+		https: existsSync(fileURLToPath(new URL("./.certs/cert.pem", import.meta.url)))
+			? {
+					cert: readFileSync(fileURLToPath(new URL("./.certs/cert.pem", import.meta.url))),
+					key: readFileSync(fileURLToPath(new URL("./.certs/key.pem", import.meta.url))),
+				}
+			: undefined,
+
+		// A phone on an https:// page cannot open a plain ws:// connection
+		// (mixed content), so multiplayer is proxied through the dev server:
+		// use wss://<host>:8080/colyseus as the server address on the phone.
+		proxy: {
+			"/colyseus": {
+				target: "ws://localhost:2567",
+				ws: true,
+				rewrite: (path: string) => path.replace(/^\/colyseus/, ""),
+			},
+		},
 
 		// These enable SharedArrayBuffer (Fastest chunk loading)
 		headers: {

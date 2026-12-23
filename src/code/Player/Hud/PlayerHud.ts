@@ -3,6 +3,7 @@ import { onSceneDispose } from "@/code/Engine";
 import { getArrowTooltipStats } from "@/code/Entities/Arrow/ArrowTypes";
 import { getMayaDungeonEncounter } from "@/code/Entities/Maya/MayaDungeonEncounter";
 import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";
+import { isTouchDevice } from "@/code/Lib/DeviceProfile";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import {
 	closeUi,
@@ -172,7 +173,9 @@ export class PlayerHud {
 	#securePanel: SecurePanel;
 
 	static debugPanelDiv: HTMLDivElement;
-	static debugPanelVisible = true;
+	// Phones have no F3 key and the panel eats the whole top-left of a small
+	// screen, so it starts hidden there; F3 (or a keyboard) still toggles it.
+	static debugPanelVisible = !isTouchDevice();
 	static #hudHidden = false;
 	private static infoRows: {
 		[key: string]: {
@@ -1784,6 +1787,9 @@ export class PlayerHud {
 
 		const div = document.createElement("div");
 		div.id = "debug-panel";
+		if (!PlayerHud.debugPanelVisible) {
+			div.style.display = "none";
+		}
 		document.body.appendChild(div);
 		PlayerHud.debugPanelDiv = div;
 

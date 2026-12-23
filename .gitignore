@@ -58,6 +58,7 @@ code_js_bundle.txt
 src/composer.bat
 
 /.tmp*
+/.certs
 tools/generate-coal-icon.mjs
 tools/generate-spawn-egg-icons.mjs
 /scripts

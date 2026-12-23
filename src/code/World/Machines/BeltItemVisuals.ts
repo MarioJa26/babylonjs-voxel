@@ -66,7 +66,7 @@ import {
 	beltFacingForBlock,
 	splitterFacingForBlock,
 } from "./MachineManager";
-import { facingDelta, MACHINE_TICKS_PER_SECOND, packPos } from "./MachineTypes";
+import { facingDelta, MACHINE_TICKS_PER_SECOND } from "./MachineTypes";
 
 type BeltItemSource = {
 	x: number;
@@ -144,8 +144,6 @@ type Visual = {
 	attached: boolean;
 	/** Hop progress gained per sim tick for the bound belt (cached at bind). */
 	progressPerTick: number;
-	/** Belt facing (0..3), cached at bind for the hop lookup. */
-	facing: number;
 	/**
 	 * Fallback when a hand-off's target belt cannot be resolved (item went
 	 * into a machine, out of radius, or was consumed): keep gliding along
@@ -156,6 +154,8 @@ type Visual = {
 	coasting: boolean;
 	coastProgress: number;
 	coastAge: number;
+	/** A position was written at least once (dev backward-motion detector). */
+	wroteOnce: boolean;
 };
 
 const DIFFUSE_ATLAS_URL = "/texture/diffuse_atlas.png";
@@ -190,11 +190,12 @@ const items = new Map<object, Visual>();
 /** Same markers as `items`, densely packed for the per-frame loop. */
 const list: Visual[] = [];
 /**
- * Presented belts by packed position, rebuilt each reconcile. Lets a marker
- * whose belt just handed its item on find the belt that now carries it in
- * O(1) and rebind on the next frame instead of waiting for the sync.
+ * Exact hop destinations since the last reconcile, filled by the belt
+ * simulation via `noteBeltHop` and consumed by the per-frame rebind. Cleared
+ * each reconcile: by then every marker has rebound from the presented belts,
+ * so an entry older than one sync is never needed.
  */
-const posToBelt = new Map<number, BeltItemSource>();
+const hopTargets = new Map<object, BeltItemSource>();
 const spriteSpecCache = new Map<number, SpriteSpec>();
 /** Loaded icon textures, so repeat markers bind with no async hop. */
 const readyTextures = new Map<string, IconTexture>();
@@ -293,10 +294,28 @@ function setMarkerPosition(visual: Visual): void {
 	// Handed over to a loader: no belt drives the glide until it reappears.
 	if (visual.hidden) return;
 
+	// Previous write state, for the dev-only backward-motion detector.
+	// Captured before any rebind so a backward jump ON the rebind frame
+	// (the one that matters) is measured too.
+	const prevX = visual.mesh.position.x;
+	const prevZ = visual.mesh.position.z;
+	const prevDx = visual.dx;
+	const prevDz = visual.dz;
+	const prevBelt = visual.belt;
+
 	// The item hopped (or was consumed/extracted) since this marker last
-	// bound: follow it to its new belt right away instead of waiting for
-	// the 10 Hz reconcile. Exact position, no backward correction.
-	if (visual.belt.record.carried !== visual.stack) rebindToCarrier(visual);
+	// bound: follow the simulation's exact hop target right away instead of
+	// waiting for the 10 Hz reconcile. No geometry guessing, no backward
+	// correction.
+	let rebound = false;
+	if (visual.belt.record.carried !== visual.stack) {
+		const target = hopTargets.get(visual.stack);
+		if (target !== undefined) {
+			hopTargets.delete(visual.stack);
+			bindBelt(visual, target);
+			rebound = true;
+		}
+	}
 
 	const record = visual.belt.record;
 	const host = visual.host;
@@ -353,6 +372,35 @@ function setMarkerPosition(visual: Visual): void {
 		targetZ = markerWorld.z;
 	}
 
+	if (
+		import.meta.env?.DEV &&
+		visual.wroteOnce &&
+		// Host belts move with the boat: world-space motion says nothing
+		// about the local glide, so only world belts are judged here.
+		host === null &&
+		prevDx === visual.dx &&
+		prevDz === visual.dz &&
+		(targetX - prevX) * prevDx + (targetZ - prevZ) * prevDz < -0.001
+	) {
+		// A straight glide must never move backward along its own direction.
+		// Log the full state so a report pins the path (hop rebind vs coast
+		// vs sync rebind) instead of being guessed at.
+		console.warn("[beltMarker] backward write", {
+			belt: [visual.belt.x, visual.belt.y, visual.belt.z],
+			previousBelt: [prevBelt.x, prevBelt.y, prevBelt.z],
+			blockId: visual.belt.blockId,
+			dir: [prevDx, prevDz],
+			from: [prevX, prevZ],
+			to: [targetX, targetZ],
+			amount: (targetX - prevX) * prevDx + (targetZ - prevZ) * prevDz,
+			progress: visual.lastProgress,
+			coasting: visual.coasting,
+			carried: visual.belt.record.carried === visual.stack,
+			rebound,
+		});
+	}
+
+	visual.wroteOnce = true;
 	const position = visual.mesh.position;
 	position.x = targetX;
 	position.y = targetY;
@@ -366,7 +414,6 @@ function bindBelt(visual: Visual, belt: BeltItemSource): void {
 		beltFacingForBlock(belt.blockId) ??
 		splitterFacingForBlock(belt.blockId) ??
 		0;
-	visual.facing = facing;
 	const [dx, dz] = facingDelta(facing);
 	visual.dx = dx;
 	visual.dz = dz;
@@ -384,29 +431,13 @@ function bindBelt(visual: Visual, belt: BeltItemSource): void {
 }
 
 /**
- * Rebind a marker to the belt now carrying its stack, if one is known.
- *
- * Checks the bound belt's primary output cell and (for a splitter) its alt
- * output cell against the positions recorded at the last reconcile. If the
- * stack moved into a machine, out of radius or was consumed, nothing is
- * found and the caller falls back to coasting.
+ * Record a belt-to-belt hop reported by the simulation. The per-frame rebind
+ * consumes it so a marker follows its stack to the exact new belt on the
+ * next frame, in every direction and through splitters, instead of waiting
+ * for the 10 Hz reconcile. Entries are one-shot and cleared by the reconcile.
  */
-function rebindToCarrier(visual: Visual): void {
-	const belt = visual.belt;
-	let target = posToBelt.get(
-		packPos(belt.x + visual.dx, belt.y, belt.z + visual.dz),
-	);
-	if (target === undefined || target.record.carried !== visual.stack) {
-		// Splitter alt output: partner-forward = right + facing.
-		const [rdx, rdz] = facingDelta(((visual.facing + 1) & 3) as 0 | 1 | 2 | 3);
-		target = posToBelt.get(
-			packPos(belt.x + rdx + visual.dx, belt.y, belt.z + rdz + visual.dz),
-		);
-		if (target === undefined || target.record.carried !== visual.stack) {
-			return;
-		}
-	}
-	bindBelt(visual, target);
+export function noteBeltHop(stack: object, target: BeltItemSource): void {
+	hopTargets.set(stack, target);
 }
 
 /**
@@ -542,10 +573,10 @@ function createVisual(
 		hidden: false,
 		attached: false,
 		progressPerTick: 0.1,
-		facing: 0,
 		coasting: false,
 		coastProgress: 1,
 		coastAge: 0,
+		wroteOnce: false,
 	};
 	bindBelt(visual, belt);
 	setMarkerPosition(visual);
@@ -605,13 +636,9 @@ export function syncBeltItemVisuals(
 	const wetness = Map1.environment?.effectiveWetness ?? 0;
 	let touched = 0;
 
-	// Hop lookup for the per-frame rebind: where each presented belt is.
-	// Only carriers are presented, which is exactly what a hop target is.
-	posToBelt.clear();
-	for (let b = 0; b < belts.length; b++) {
-		const source = belts[b];
-		posToBelt.set(packPos(source.x, source.y, source.z), source);
-	}
+	// Hop entries are one-shot rebind hints consumed between reconciles;
+	// everything presented this pass rebinds below, so none are needed now.
+	hopTargets.clear();
 
 	for (let b = 0; b < belts.length; b++) {
 		const belt = belts[b];
@@ -688,6 +715,20 @@ export function syncBeltItemVisuals(
 		for (let i = list.length - 1; i >= 0; i--) {
 			const visual = list[i];
 			if (visual.stamp === stamp) continue;
+			if (import.meta.env?.DEV && visual.coasting && !visual.hidden) {
+				// A marker disappeared mid-hand-over: the next marker for this
+				// stack is recreated at the belt's true position, which can
+				// read as a backward pop. Log the state that preceded it.
+				console.warn("[beltMarker] swept while coasting", {
+					belt: [visual.belt.x, visual.belt.y, visual.belt.z],
+					blockId: visual.belt.blockId,
+					pos: [visual.mesh.position.x, visual.mesh.position.z],
+					progress: visual.lastProgress,
+					coastProgress: visual.coastProgress,
+					coastAge: visual.coastAge,
+					host: visual.host !== null,
+				});
+			}
 			items.delete(visual.stack);
 			disposeVisual(visual);
 		}

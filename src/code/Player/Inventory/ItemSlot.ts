@@ -22,10 +22,27 @@ let draggedItem: ItemSlot | null = null;
 interface CursorSession {
 	button: number;
 	slots: ItemSlot[];
+	/**
+	 * Slot the carried stack was picked up from (null when the gesture
+	 * started with a stack already on the cursor). The move hit-test skips
+	 * it: a tap always jitters a few pixels, and re-entering the origin would
+	 * put the stack straight back on release.
+	 */
+	origin: ItemSlot | null;
 }
 
 export class ItemSlot implements EventListenerObject {
 	static #session: CursorSession | null = null;
+
+	/**
+	 * Element → slot lookup used while a gesture is active.
+	 *
+	 * A touch pointer is implicitly captured by the element it started on, so
+	 * pointerover never fires on the slots the finger crosses. The session's
+	 * pointermove handler resolves the slot under the finger geometrically via
+	 * document.elementFromPoint instead.
+	 */
+	static #slotsByElement = new Map<HTMLElement, ItemSlot>();
 
 	#item: Item | null = null;
 	#divItemSlot: HTMLDivElement;
@@ -232,11 +249,16 @@ export class ItemSlot implements EventListenerObject {
 		div.addEventListener("drop", this);
 		div.addEventListener("mouseover", this);
 		div.addEventListener("mouseout", this);
-		div.addEventListener("mousedown", this);
+		// Pointer (not mouse) events so the same press-drag-release gesture
+		// works for a finger: touch clicks are synthesized compat events and
+		// arrive too late / too coarsely for dragging across slots.
+		div.addEventListener("pointerdown", this);
 		div.addEventListener("contextmenu", this);
 		// Non-passive: with Shift/CapsLock held the wheel moves one item
 		// instead of scrolling the inventory pane.
 		div.addEventListener("wheel", this, { passive: false });
+
+		ItemSlot.#slotsByElement.set(div, this);
 
 		this.#initialized = true;
 	}
@@ -283,8 +305,8 @@ export class ItemSlot implements EventListenerObject {
 				this.#handleMouseOut(event as MouseEvent);
 				return;
 
-			case "mousedown":
-				this.#beginCursorSession(event as MouseEvent);
+			case "pointerdown":
+				this.#beginCursorSession(event as PointerEvent);
 				return;
 
 			case "contextmenu":
@@ -472,6 +494,7 @@ export class ItemSlot implements EventListenerObject {
 			ItemSlot.#session = {
 				button: event.button,
 				slots: [],
+				origin: this,
 			};
 		} else {
 			event.preventDefault();
@@ -479,10 +502,13 @@ export class ItemSlot implements EventListenerObject {
 			ItemSlot.#session = {
 				button: event.button,
 				slots: [this],
+				origin: null,
 			};
 		}
 
-		window.addEventListener("mouseup", ItemSlot.#onSessionMouseUp, true);
+		window.addEventListener("pointerup", ItemSlot.#onSessionPointerUp, true);
+		window.addEventListener("pointermove", ItemSlot.#onSessionPointerMove, true);
+		window.addEventListener("pointercancel", ItemSlot.#cancelSession);
 		window.addEventListener("blur", ItemSlot.#cancelSession);
 	}
 
@@ -663,14 +689,13 @@ export class ItemSlot implements EventListenerObject {
 		this.item = cursor;
 	}
 
-	static #onSessionMouseUp = (event: MouseEvent): void => {
+	static #onSessionPointerUp = (event: PointerEvent): void => {
 		const session = ItemSlot.#session;
 		if (session === null) return;
 		if (event.button !== session.button) return;
 
 		ItemSlot.#session = null;
-		window.removeEventListener("mouseup", ItemSlot.#onSessionMouseUp, true);
-		window.removeEventListener("blur", ItemSlot.#cancelSession);
+		ItemSlot.#removeSessionListeners();
 
 		if (isUiOpen()) {
 			if (session.button === 0) {
@@ -680,15 +705,57 @@ export class ItemSlot implements EventListenerObject {
 			}
 		}
 
+		// Touch has no hover-out, so the tooltip a tap opened would stick.
+		if (event.pointerType !== "mouse") PlayerHud.hideItemTooltip();
+
 		CursorStack.commit();
 	};
+
+	/**
+	 * Keeps the carried stack under the finger and registers every slot the
+	 * gesture crosses. On touch the pointer is captured by the origin element,
+	 * so this hit-test is the only way to know what the finger is over.
+	 */
+	static #onSessionPointerMove = (event: PointerEvent): void => {
+		if (ItemSlot.#session === null) return;
+
+		CursorStack.trackPointer(event.clientX, event.clientY);
+
+		const slot = ItemSlot.#slotAtPoint(event.clientX, event.clientY);
+		if (slot === null) return;
+
+		const session = ItemSlot.#session;
+		if (slot === session.origin) return;
+		if (session.slots.includes(slot)) return;
+		session.slots.push(slot);
+	};
+
+	static #slotAtPoint(x: number, y: number): ItemSlot | null {
+		const element = document.elementFromPoint(x, y);
+		if (element === null) return null;
+
+		const slotElement = element.closest<HTMLElement>(".inventory-slot");
+		if (slotElement === null) return null;
+
+		return ItemSlot.#slotsByElement.get(slotElement) ?? null;
+	}
+
+	static #removeSessionListeners(): void {
+		window.removeEventListener("pointerup", ItemSlot.#onSessionPointerUp, true);
+		window.removeEventListener(
+			"pointermove",
+			ItemSlot.#onSessionPointerMove,
+			true,
+		);
+		window.removeEventListener("pointercancel", ItemSlot.#cancelSession);
+		window.removeEventListener("blur", ItemSlot.#cancelSession);
+	}
 
 	static #cancelSession = (): void => {
 		if (ItemSlot.#session === null) return;
 
 		ItemSlot.#session = null;
-		window.removeEventListener("mouseup", ItemSlot.#onSessionMouseUp, true);
-		window.removeEventListener("blur", ItemSlot.#cancelSession);
+		ItemSlot.#removeSessionListeners();
 		CursorStack.commit();
 	};
 
@@ -774,9 +841,11 @@ export class ItemSlot implements EventListenerObject {
 		div.removeEventListener("drop", this);
 		div.removeEventListener("mouseover", this);
 		div.removeEventListener("mouseout", this);
-		div.removeEventListener("mousedown", this);
+		div.removeEventListener("pointerdown", this);
 		div.removeEventListener("contextmenu", this);
 		div.removeEventListener("wheel", this);
+
+		ItemSlot.#slotsByElement.delete(div);
 
 		this.#initialized = false;
 	}

@@ -1,4 +1,5 @@
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
+import { UNDERGROUND_SKIP_LOD } from "./LODUtilities";
 
 /**
  * Highest per-chunk LOD band index. LOD4+ use geometric downsampling in the
@@ -175,6 +176,47 @@ export class ChunkLodRuleSet {
 		);
 	}
 
+	/**
+	 * Rule set used while the player is in a cave: one full-detail band out to
+	 * the render distance and no coarser rings (underground chunks never
+	 * coarsen). The wider bands are deliberately absent, so consumers that
+	 * bound underground streaming must use undergroundHorizontalRadius()
+	 * instead of reading a fixed band index.
+	 */
+	public static fromCaveRenderRadii(
+		renderDistance: number,
+		verticalRadius: number,
+		revision: number = 0,
+	): ChunkLodRuleSet {
+		const lod0HorizontalRadius = renderDistance + 2;
+		const lod0VerticalRadius = verticalRadius + 2;
+
+		return new ChunkLodRuleSet(
+			{
+				lod0HorizontalRadius,
+				lod0VerticalRadius,
+				lod1HorizontalRadius: 0,
+				lod1VerticalRadius: 0,
+				lod2HorizontalRadius: 0,
+				lod2VerticalRadius: 0,
+				lod3HorizontalRadius: 0,
+				lod3VerticalRadius: 0,
+				lod4HorizontalRadius: 0,
+				lod4VerticalRadius: 0,
+				lod5HorizontalRadius: 0,
+				lod5VerticalRadius: 0,
+			},
+			[
+				new Lod0ChunkCreationRule(lod0HorizontalRadius, lod0VerticalRadius),
+				new DistantOnlyChunkCreationRule(),
+			],
+			[lod0HorizontalRadius, 0, 0, 0, 0, 0],
+			[lod0VerticalRadius, 0, 0, 0, 0, 0],
+			revision,
+			lod0VerticalRadius,
+		);
+	}
+
 	public constructor(
 		public readonly radii: ChunkLodRadii,
 		private readonly rules: ChunkLodCreationRule[],
@@ -234,6 +276,31 @@ export class ChunkLodRuleSet {
 
 	public verticalRadiusFor(lod: number): number {
 		return this.verticalRadiiArr[lod] ?? Number.MAX_SAFE_INTEGER;
+	}
+
+	/**
+	 * Widest horizontal band that can still create underground chunks: the
+	 * maximum radius among bands below UNDERGROUND_SKIP_LOD.
+	 *
+	 * This is the horizontal bound of underground streaming (band scan,
+	 * trailing unload slabs, unload symmetry). Cave-mode sets define only
+	 * LOD0, so reading a fixed band index (UNDERGROUND_SKIP_LOD - 1) returns
+	 * 0 there and collapses underground streaming to the player's own
+	 * column; outdoor sets happen to have their widest sub-skip band at that
+	 * index, which hid the discrepancy.
+	 */
+	public undergroundHorizontalRadius(): number {
+		let widest = 0;
+
+		for (let lod = 0; lod < UNDERGROUND_SKIP_LOD; lod++) {
+			const radius = this.horizontalRadiiArr[lod] ?? 0;
+
+			if (radius > widest) {
+				widest = radius;
+			}
+		}
+
+		return widest;
 	}
 
 	/**

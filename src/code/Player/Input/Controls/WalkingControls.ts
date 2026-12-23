@@ -170,11 +170,21 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 	#firePunch(): void {
 		swingHeldItemView();
 		this.#player.triggerPunch();
+		// Let remote clients replay the swing (sent with the next state packet).
+		this.#player.networkManager?.onLocalPunch();
 		this.#lastPunchMs = performance.now();
 	}
 
 	public handleMouseEvent(mouseEvent: MouseEvent, isKeyDown: boolean): void {
-		if (WalkingControls.MOUSE1.includes(mouseEvent.button)) {
+		this.handleButtonEvent(mouseEvent.button, isKeyDown);
+	}
+
+	/**
+	 * Button-number form of handleMouseEvent, shared with the touch controls
+	 * (which have no MouseEvent): 0 = primary, 2 = secondary.
+	 */
+	public handleButtonEvent(button: number, isKeyDown: boolean): void {
+		if (WalkingControls.MOUSE1.includes(button)) {
 			if (isKeyDown) {
 				this.#firePunch();
 				const target = this.#resolveMeleeTarget();
@@ -191,7 +201,7 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 			return;
 		}
 
-		if (WalkingControls.MOUSE2.includes(mouseEvent.button)) {
+		if (WalkingControls.MOUSE2.includes(button)) {
 			if (isKeyDown) {
 				this.#onRightClickDown();
 			} else {

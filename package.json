@@ -8,6 +8,7 @@
 	],
 	"scripts": {
 		"dev": "vite",
+		"server": "npm --prefix server run dev",
 		"build": "vite build && node scripts/prune-dist.mjs",
 		"preview": "vite preview",
 		"lint": "tsc --noEmit",
