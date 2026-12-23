@@ -19,7 +19,7 @@ import { spawnRemotePrimedTnt } from "@/code/Entities/PrimedTnt";
 import { resetDistantTerrain } from "@/code/Generation/DistantTerrain/DistantTerrain";
 import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
 import { debugLog } from "@/code/Lib/debugLog";
-import { setIsPaused } from "@/code/Lib/GameRuntimeState";
+import { closeUi, openUi, UiFocus } from "@/code/Lib/GameRuntimeState";
 import { setVec3, vec3Zero } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
 import { getAliveParticleCount } from "@/code/Maps/Particles";
@@ -533,7 +533,8 @@ export class NetworkManager {
 	}
 
 	private onToggleChat(open: boolean): void {
-		setIsPaused(open);
+		if (open) openUi(UiFocus.chat);
+		else closeUi(UiFocus.chat);
 	}
 
 	/**

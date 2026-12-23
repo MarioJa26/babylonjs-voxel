@@ -1,5 +1,5 @@
 import { onBeforeRender, type SceneContext, type Vec3 } from "@/code/Engine";
-import { isUiOpen } from "@/code/Lib/GameRuntimeState";
+import { getIsPaused } from "@/code/Lib/GameRuntimeState";
 import { setVec3, vec3Zero } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
 import { playMobDamage, playMobFire } from "@/code/Maps/PlayParticles";
@@ -107,11 +107,12 @@ export class MobTickSet<
 		onBeforeRender(Map1.mainScene, (deltaMs: number) => {
 			/*
 			 * Gate the whole family once, here, instead of repeating the
-			 * isUiOpen() check inside every tickAll: UI focus freezes mob
-			 * simulation for all families, and a paused/zero-delta frame has
-			 * nothing to drain or path.
+			 * check inside every tickAll: only a genuine pause freezes mob
+			 * simulation. Non-blocking overlays (inventory, chat, station)
+			 * keep the world running - the player's own controls are gated
+			 * separately via isUiOpen().
 			 */
-			if (deltaMs <= 0 || isUiOpen()) return;
+			if (deltaMs <= 0 || getIsPaused()) return;
 			tickAll(deltaMs);
 		});
 	}
