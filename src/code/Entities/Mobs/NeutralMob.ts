@@ -1,6 +1,5 @@
 ﻿import type { SceneContext, Vec3 } from "@/code/Engine";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
-import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import { playLandingDust } from "@/code/Maps/PlayParticles";
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
@@ -143,7 +142,7 @@ export abstract class NeutralMob extends BaseMob {
 
 	private static tickAll(deltaMs: number): void {
 		const dt = deltaMs * 0.001;
-		if (dt <= 0 || isUiOpen()) return;
+		if (dt <= 0) return;
 
 		NeutralMob.#pathSlotsRemaining = NeutralMob.PATH_SLOTS_PER_TICK;
 

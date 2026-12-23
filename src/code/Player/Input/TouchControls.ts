@@ -74,14 +74,10 @@ export class TouchControls {
 			),
 		);
 		buttons.appendChild(
-			this.#makeHoldButton("Mine", "", (down) =>
-				this.#walkingButton(0, down),
-			),
+			this.#makeHoldButton("Mine", "", (down) => this.#walkingButton(0, down)),
 		);
 		buttons.appendChild(
-			this.#makeHoldButton("Use", "", (down) =>
-				this.#walkingButton(2, down),
-			),
+			this.#makeHoldButton("Use", "", (down) => this.#walkingButton(2, down)),
 		);
 		buttons.appendChild(
 			this.#makeHoldButton("Inv", "", (down) => {

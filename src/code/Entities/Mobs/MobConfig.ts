@@ -78,6 +78,13 @@ export interface MobSpawnConfig {
 	despawnable: boolean;
 	/** Y offset applied to spawn position. */
 	spawnYOffset: number;
+	/**
+	 * Allows this mob to spawn underground in caves (on solid cave floors in
+	 * the dark) whenever the player is in cave mode, regardless of the surface
+	 * day/night cycle. The spawn search scans a vertical window around the
+	 * player instead of the surface column. Client and server share this flag.
+	 */
+	caveSpawn?: boolean;
 }
 
 /** All mob stats, keyed by MobTypeId. */
@@ -246,6 +253,7 @@ export const MOB_SPAWN_CONFIGS: Record<number, MobSpawnConfig> = {
 		spawnBlockId: 15, // BlockType.Grass001
 		despawnable: true,
 		spawnYOffset: 0.3,
+		caveSpawn: true,
 	},
 	[MobTypeId.Skeleton]: {
 		maxCount: 8,
@@ -253,6 +261,7 @@ export const MOB_SPAWN_CONFIGS: Record<number, MobSpawnConfig> = {
 		spawnBlockId: 15, // BlockType.Grass001
 		despawnable: true,
 		spawnYOffset: 0.3,
+		caveSpawn: true,
 	},
 	[MobTypeId.Bird]: {
 		maxCount: 12,

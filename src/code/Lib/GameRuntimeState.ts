@@ -6,11 +6,29 @@
 // ---------------------------------------------------------------------------
 
 let _isInCave = false;
+
+type CaveStateListener = (inCave: boolean) => void;
+const _caveStateListeners = new Set<CaveStateListener>();
+
 export function isInCave(): boolean {
 	return _isInCave;
 }
+
+/**
+ * Subscribes to cave-state transitions (fires only when the state actually
+ * changes, not once per frame). Returns an unsubscribe function.
+ */
+export function onCaveStateChanged(listener: CaveStateListener): () => void {
+	_caveStateListeners.add(listener);
+	return () => {
+		_caveStateListeners.delete(listener);
+	};
+}
+
 export function setInCave(value: boolean): void {
+	if (_isInCave === value) return;
 	_isInCave = value;
+	for (const listener of _caveStateListeners) listener(value);
 }
 
 let _gameTimeScale = 0;
@@ -49,6 +67,42 @@ const _openUi = new Set<UiFocus>();
 
 let _onAllUiClosed: (() => void) | null = null;
 
+// ---------------------------------------------------------------------------
+// UI focus change notifications
+//
+// Consumers that only need to *react* to focus changes (pause gates, cached
+// flags, pointer-lock side effects) subscribe here instead of polling
+// isUiOpen()/getIsPaused() every frame. Notifications are deduplicated to
+// aggregate transitions: a listener fires only when "some UI is open" or
+// "the game is paused" actually flips, not on every open/close of a surface.
+// ---------------------------------------------------------------------------
+
+type UiFocusListener = (uiOpen: boolean, paused: boolean) => void;
+
+const _uiFocusListeners = new Set<UiFocusListener>();
+let _notifiedUiOpen = false;
+let _notifiedPaused = false;
+
+/** Subscribes to aggregate UI focus transitions. Returns an unsubscribe fn. */
+export function onUiFocusChanged(listener: UiFocusListener): () => void {
+	_uiFocusListeners.add(listener);
+	return () => {
+		_uiFocusListeners.delete(listener);
+	};
+}
+
+function notifyUiFocusChanged(): void {
+	const uiOpen = _openUi.size > 0;
+	const paused = _openUi.has(UiFocus.pauseMenu);
+
+	if (uiOpen === _notifiedUiOpen && paused === _notifiedPaused) return;
+
+	_notifiedUiOpen = uiOpen;
+	_notifiedPaused = paused;
+
+	for (const listener of _uiFocusListeners) listener(uiOpen, paused);
+}
+
 /**
  * Registers a callback fired when the last open UI surface closes.
  *
@@ -61,10 +115,12 @@ export function setOnAllUiClosed(handler: (() => void) | null): void {
 
 export function openUi(focus: UiFocus): void {
 	_openUi.add(focus);
+	notifyUiFocusChanged();
 }
 export function closeUi(focus: UiFocus): void {
 	_openUi.delete(focus);
 	if (_openUi.size === 0) _onAllUiClosed?.();
+	notifyUiFocusChanged();
 }
 /**
  * True when a specific UI surface is open, or (with no argument) when ANY UI
@@ -81,4 +137,5 @@ export function getIsPaused(): boolean {
 export function setIsPaused(value: boolean): void {
 	if (value) _openUi.add(UiFocus.pauseMenu);
 	else _openUi.delete(UiFocus.pauseMenu);
+	notifyUiFocusChanged();
 }

@@ -23,6 +23,9 @@ export const GenerationParams = {
 	CAVE_DETAIL_FREQ: 0.04,
 	CAVE_CHEESE_THRESHOLD: 0.65,
 	CAVE_TUNNEL_THRESHOLD: 0.72,
+	// Large open rooms: the cheese field is also carved below this (lower)
+	// threshold, weighted by depth. Tuned against the deep-chunk air fraction.
+	CAVE_ROOM_CHEESE_THRESHOLD: 0.5,
 	CAVE_DETAIL_AMPLITUDE: 0.06,
 	CAVE_SURFACE_BLEND_UPPER: 128,
 	CAVE_SURFACE_BLEND_LOWER: -16,

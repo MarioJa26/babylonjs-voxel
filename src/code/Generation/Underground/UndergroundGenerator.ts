@@ -7,6 +7,7 @@ import {
 } from "../Caves/CaveCarver";
 import type { CaveNoiseGrid } from "../Caves/CaveNoiseGrid";
 import type { GenerationParamsType } from "../NoiseAndParameters/GenerationParams";
+import { getPositionPRNG } from "../NoiseAndParameters/Squirrel13";
 import { fillMineshaftSealMask } from "../Structure/MineshaftSeal";
 import { fillSealColumnMask } from "../Structure/StructureSeal";
 import { fillLakeSealMask } from "../Surface/LakeGeneration";
@@ -53,6 +54,90 @@ const _lakeSealColumns = new Uint8Array(MAX_CHUNK_VOLUME);
  * carve decision at a threshold boundary.
  */
 const _caveDensityByY = new Float64Array(MAX_CHUNK_EDGE);
+
+/*
+ * Deep-cave lava pools.
+ *
+ * A smooth 2D lava table gives every column a pool surface level. Carved cave
+ * voxels at or within LAVA_POOL_MAX_DEPTH below that level fill with lava from
+ * the floor up (placement runs bottom-up: a cell fills when the cell below is
+ * rock or already-filled lava), so pools have a level surface and never float.
+ * The table is a pure function of the world seed and column, so pools agree
+ * across chunk boundaries.
+ */
+const LAVA_POOL_TABLE_BASE_Y = -480;
+const LAVA_POOL_TABLE_AMPLITUDE = 160;
+const LAVA_POOL_TABLE_CELL = 256;
+const LAVA_POOL_MAX_DEPTH = 10;
+const LAVA_POOL_TABLE_SALT = 0x51a7;
+
+/** Per-column pool surface Y for this chunk (index: localX + localZ * size). */
+const _lavaPoolLevels = new Int16Array(MAX_CHUNK_EDGE * MAX_CHUNK_EDGE);
+
+function hashToUnit(hash: number): number {
+	return (hash >>> 0) / 4294967296;
+}
+
+/**
+ * Smooth value noise in [-480, -320] deciding where deep caves hold lava.
+ * Low frequency and smoothstep-interpolated, so neighboring columns share a
+ * nearly flat pool surface instead of a stair-stepped one.
+ */
+export function caveLavaPoolLevel(
+	worldX: number,
+	worldZ: number,
+	seed: number,
+): number {
+	const cell = LAVA_POOL_TABLE_CELL;
+	const gx = Math.floor(worldX / cell);
+	const gz = Math.floor(worldZ / cell);
+	const fx = worldX / cell - gx;
+	const fz = worldZ / cell - gz;
+	const sx = fx * fx * (3 - 2 * fx);
+	const sz = fz * fz * (3 - 2 * fz);
+
+	const h00 = hashToUnit(getPositionPRNG(gx, gz, seed, LAVA_POOL_TABLE_SALT));
+	const h10 = hashToUnit(
+		getPositionPRNG(gx + 1, gz, seed, LAVA_POOL_TABLE_SALT),
+	);
+	const h01 = hashToUnit(
+		getPositionPRNG(gx, gz + 1, seed, LAVA_POOL_TABLE_SALT),
+	);
+	const h11 = hashToUnit(
+		getPositionPRNG(gx + 1, gz + 1, seed, LAVA_POOL_TABLE_SALT),
+	);
+
+	const top = h00 + (h10 - h00) * sx;
+	const bottom = h01 + (h11 - h01) * sx;
+	const value = top + (bottom - top) * sz;
+
+	return LAVA_POOL_TABLE_BASE_Y + Math.floor(value * LAVA_POOL_TABLE_AMPLITUDE);
+}
+
+/**
+ * Whether a carved cave cell at `worldY` becomes pool lava, given the final
+ * block id of the cell directly below it.
+ *
+ * Called bottom-up (the carved list is Y-ascending), so `belowBlockId` is
+ * already the final state: rock, an earlier pool cell (Lava), or air. A cell
+ * fills when it is at or below the pool level, within LAVA_POOL_MAX_DEPTH of
+ * it, and sits on rock or lava. Air below (a deep shaft) stops the fill, so
+ * pools stay shallow and attached to the floor instead of floating.
+ */
+export function isCavePoolLava(
+	worldY: number,
+	poolLevel: number,
+	belowBlockId: number,
+): boolean {
+	if (worldY > poolLevel || worldY <= poolLevel - LAVA_POOL_MAX_DEPTH) {
+		return false;
+	}
+
+	return (
+		belowBlockId === BlockType.Lava ||
+		(belowBlockId !== 0 && !isLiquidBlockId(belowBlockId))
+	);
+}
 
 export class UndergroundGenerator {
 	private readonly params: GenerationParamsType;
@@ -462,13 +547,65 @@ export class UndergroundGenerator {
 		}
 
 		const lavaLevel = this.LAVA_LEVEL;
+		const poolSeed = seedAsInt ?? 0;
+
+		/*
+		 * Only chunks whose Y span can intersect the pool table need per-column
+		 * levels; the table is resolved once per column, not per carved voxel.
+		 */
+		const chunkTopWorldY = chunkWorldY + chunkSize - 1;
+		const poolsPossible =
+			chunkTopWorldY >= LAVA_POOL_TABLE_BASE_Y - LAVA_POOL_MAX_DEPTH &&
+			chunkWorldY <= LAVA_POOL_TABLE_BASE_Y + LAVA_POOL_TABLE_AMPLITUDE;
+
+		if (poolsPossible) {
+			const chunkWorldX = chunkX * chunkSize;
+			const chunkWorldZ = chunkZ * chunkSize;
+
+			for (let localZ = 0; localZ < chunkSize; localZ++) {
+				const rowBase = localZ * chunkSize;
+				const worldZ = chunkWorldZ + localZ;
+
+				for (let localX = 0; localX < chunkSize; localX++) {
+					_lavaPoolLevels[rowBase + localX] = caveLavaPoolLevel(
+						chunkWorldX + localX,
+						worldZ,
+						poolSeed,
+					);
+				}
+			}
+		}
 
 		for (let i = 0; i < carvedCount; i++) {
 			const localX = _carvedX[i];
 			const localY = _carvedY[i];
 			const localZ = _carvedZ[i];
+			const worldY = chunkWorldY + localY;
+			const voxelIndex = _carvedIndices[i];
 
-			const blockId = chunkWorldY + localY < lavaLevel ? BlockType.Lava : 0;
+			let blockId = worldY < lavaLevel ? BlockType.Lava : 0;
+
+			if (blockId === 0 && poolsPossible) {
+				const existingId = blocks[voxelIndex];
+
+				/*
+				 * localY 0 can't see the cell below (previous chunk), so it is
+				 * left alone rather than guessing across the boundary.
+				 */
+				if (
+					existingId !== BlockType.Water &&
+					existingId !== BlockType.Oil &&
+					localY > 0
+				) {
+					const poolLevel = _lavaPoolLevels[localZ * chunkSize + localX];
+
+					if (
+						isCavePoolLava(worldY, poolLevel, blocks[voxelIndex - chunkSize])
+					) {
+						blockId = BlockType.Lava;
+					}
+				}
+			}
 
 			placeBlockLocal(localX, localY, localZ, blockId, true);
 		}

@@ -1,6 +1,5 @@
 ﻿import type { SceneContext, Vec3 } from "@/code/Engine";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
-import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import { Map1 } from "@/code/Maps/Map1";
 import {
 	playLandingDust,
@@ -164,7 +163,7 @@ export abstract class HostileMob extends BaseMob {
 
 	private static tickAll(deltaMs: number): void {
 		const dt = deltaMs * 0.001;
-		if (dt <= 0 || isUiOpen()) return;
+		if (dt <= 0) return;
 
 		HostileMob.#pathSlotsRemaining = HostileMob.PATH_SLOTS_PER_TICK;
 

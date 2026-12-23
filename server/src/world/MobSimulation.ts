@@ -181,6 +181,16 @@ const FALL_LIMIT = 24; // Blocks of free-fall before the mob is removed
 const MAX_SAFE_LEDGE_DROP = 3;
 const MAX_SPAWN_SCAN_Y = 1024;
 
+/*
+ * Cave spawns scan a vertical window around the player instead of the full
+ * surface column, so deep caves (below the -128 floor of the surface scan)
+ * are reachable. Mirrors the client's SpawnCoordinator window.
+ */
+const CAVE_SPAWN_ABOVE = 32;
+const CAVE_SPAWN_BELOW = 64;
+/** Player Y at or below which the world counts as "in a cave" (mirrors the client). */
+const CAVE_SPAWN_PLAYER_MAX_Y = -16;
+
 const COLUMN_SCAN_WATER = Number.POSITIVE_INFINITY;
 const COLUMN_SCAN_UNKNOWN = Number.NEGATIVE_INFINITY;
 const COLUMN_SCAN_AIR = Number.MAX_VALUE;
@@ -1973,10 +1983,22 @@ export class ServerMobSimulation {
 			return;
 		}
 
+		const playerInCave = player.y <= CAVE_SPAWN_PLAYER_MAX_Y;
+
 		for (let i = 0; i < SPAWN_ATTEMPTS; i++) {
 			if (this.naturalTotal >= HARD_MOB_CAP) return;
 
-			const typeId = this.pickSpawnType(isNight);
+			/*
+			 * While the chosen player is underground, prefer cave-capable
+			 * types (hostiles) so the cave window is actually used, then fall
+			 * back to the normal pool for surface life above.
+			 */
+			let typeId = playerInCave ? this.pickSpawnType(isNight, true) : null;
+
+			if (typeId === null) {
+				typeId = this.pickSpawnType(isNight);
+			}
+
 			if (typeId === null) return;
 
 			// Flock birds arrive as one formation sharing a heading, so the
@@ -2140,18 +2162,23 @@ export class ServerMobSimulation {
 	}
 
 	/** Random species whose natural cap isn't reached yet (equal weights, like the client). */
-	private pickSpawnType(isNight: boolean): number | null {
+	private pickSpawnType(isNight: boolean, caveOnly = false): number | null {
 		let selectedType: number | null = null;
 		let availableCount = 0;
 
 		for (let index = 0; index < MOB_TYPE_IDS.length; index++) {
 			const typeId = MOB_TYPE_IDS[index];
-			// Hostiles (zombies/skeletons) only roll at night.
-			if (!isNight && isHostileTypeId(typeId)) continue;
-			// Birds only roll during the day.
-			if (isNight && isBirdTypeId(typeId)) continue;
-
 			const spawnConfig = MOB_SPAWN_CONFIGS[typeId];
+
+			if (caveOnly) {
+				// Cave rolls only consider types flagged for cave spawning.
+				if (spawnConfig.caveSpawn !== true) continue;
+			} else {
+				// Hostiles (zombies/skeletons) only roll at night.
+				if (!isNight && isHostileTypeId(typeId)) continue;
+				// Birds only roll during the day.
+				if (isNight && isBirdTypeId(typeId)) continue;
+			}
 
 			if ((this.naturalTypeCounts.get(typeId) ?? 0) >= spawnConfig.maxCount) {
 				continue;
@@ -2413,6 +2440,17 @@ export class ServerMobSimulation {
 		const wx = Math.floor(player.x + Math.cos(angle) * dist);
 		const wz = Math.floor(player.z + Math.sin(angle) * dist);
 
+		/*
+		 * Cave-capable types (hostiles) spawn on solid cave floors around an
+		 * underground player instead of walking the full surface column.
+		 */
+		if (
+			MOB_SPAWN_CONFIGS[typeId]?.caveSpawn === true &&
+			player.y <= CAVE_SPAWN_PLAYER_MAX_Y
+		) {
+			return this.findCaveSpawnPosition(wx, wz, typeId, player.y);
+		}
+
 		const cx = Math.floor(wx / CHUNK_SIZE);
 		const cz = Math.floor(wz / CHUNK_SIZE);
 		const localX = wx - cx * CHUNK_SIZE;
@@ -2514,6 +2552,66 @@ export class ServerMobSimulation {
 
 		return null;
 	}
+
+	/**
+	 * Cave spawn search: a vertical window around the player, looking for a
+	 * solid floor with two air cells above it. Light isn't available
+	 * server-side (see the module header), so the headroom test stands in for
+	 * darkness just like the surface scan.
+	 */
+	private findCaveSpawnPosition(
+		wx: number,
+		wz: number,
+		typeId: number,
+		playerY: number,
+	): { x: number; y: number; z: number } | null {
+		const stats = MOB_STATS[typeId];
+
+		const cx = Math.floor(wx / CHUNK_SIZE);
+		const cz = Math.floor(wz / CHUNK_SIZE);
+		const localX = wx - cx * CHUNK_SIZE;
+		const localZ = wz - cz * CHUNK_SIZE;
+		const columnBase = localX + (localZ << 10);
+
+		const centerY = Math.floor(playerY);
+		const startY = centerY + CAVE_SPAWN_ABOVE;
+		const endY = centerY - CAVE_SPAWN_BELOW;
+
+		const maxCy = Math.floor(startY / CHUNK_SIZE);
+		const minCy = Math.floor(endY / CHUNK_SIZE);
+
+		for (let cy = maxCy; cy >= minCy; cy--) {
+			const blocks = this.storage.getCachedChunkBlocks(cx, cy, cz);
+			if (!blocks) continue;
+
+			const chunkBaseY = cy * CHUNK_SIZE;
+			const startLocalY = Math.min(CHUNK_SIZE - 1, startY - chunkBaseY);
+			const endLocalY = Math.max(0, endY - chunkBaseY);
+
+			for (let localY = startLocalY; localY >= endLocalY; localY--) {
+				const blockId = unpackBlockId(blocks[columnBase + (localY << 5)]);
+
+				// Cave floors are arbitrary solid rock, not one of the
+				// surface spawn blocks.
+				if (!isCollidableBlock(blockId)) continue;
+
+				const wy = chunkBaseY + localY;
+
+				if (this.sampler.sample(wx, wy + 1, wz) !== 0) continue;
+				if (this.sampler.sample(wx, wy + 2, wz) !== 0) continue;
+				if (this.isSpawnTooClose(wx, wz)) continue;
+
+				return {
+					x: wx + 0.5,
+					y: wy + 1.02 + stats.feetHeight,
+					z: wz + 0.5,
+				};
+			}
+		}
+
+		return null;
+	}
+
 	private isSpawnTooClose(wx: number, wz: number): boolean {
 		for (const mob of this.mobs.values()) {
 			const dx = mob.x - wx;

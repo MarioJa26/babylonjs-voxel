@@ -1,5 +1,6 @@
 import { onBeforeRender, type SceneContext, type Vec3 } from "@/code/Engine";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
+import { isInCave } from "@/code/Lib/GameRuntimeState";
 import { Map1 } from "@/code/Maps/Map1";
 import {
 	getLightByWorldCoords,
@@ -7,7 +8,7 @@ import {
 	resolveBlockAtWorldCoords,
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
-import { BlockType } from "@/code/World/Texture/BlockType";
+import { BlockType, isCollidableBlock } from "@/code/World/Texture/BlockType";
 import { Bird } from "./Bird";
 import type { Mob, MobRegistry, MobSpawnConfig } from "./Mob";
 import { isNightTimeFraction } from "./MobConfig";
@@ -34,6 +35,17 @@ const DESPAWN_CHECK_CHANCE_SCALE =
 
 const MIN_SPAWN_HEIGHT = 0;
 const MAX_SPAWN_HEIGHT = 200;
+
+/*
+ * Cave spawns scan a vertical window around the player instead of the surface
+ * column, and only accept a solid floor with two air cells above it in the
+ * dark. Both light channels are gated: sky light keeps sunlit caves out, block
+ * light keeps torch/lava-lit pockets out.
+ */
+const CAVE_SPAWN_ABOVE = 32;
+const CAVE_SPAWN_BELOW = 64;
+const CAVE_SPAWN_MAX_SKY_LIGHT = 8;
+const CAVE_SPAWN_MAX_BLOCK_LIGHT = 8;
 
 const FLOCK_ALTITUDE_MIN = 12;
 const FLOCK_ALTITUDE_MAX = 20;
@@ -247,19 +259,33 @@ export class SpawnCoordinator {
 		}
 
 		const night = isNightNow();
+		const caveActive = isInCave();
 
 		for (let attempt = 0; attempt < NATURAL_SPAWN_ATTEMPTS; attempt++) {
 			if (naturalTotal >= totalCap) {
 				return;
 			}
 
-			const config = registry.pickSpawnType();
+			/*
+			 * While underground, prefer mobs that can actually use the cave
+			 * window (hostiles), then fall back to the normal pool so surface
+			 * life keeps spawning in the world above.
+			 */
+			let config = caveActive ? registry.pickSpawnType(true) : null;
+
+			if (config === null || config === undefined) {
+				config = registry.pickSpawnType();
+			}
 
 			if (config === null || config === undefined) {
 				return;
 			}
 
-			if (config.nightSpawn && !night) {
+			const caveSpawn = caveActive && config.caveSpawn === true;
+
+			// Cave spawns don't care about the surface day/night cycle: the
+			// darkness check inside the cave scan replaces it.
+			if (config.nightSpawn && !night && !caveSpawn) {
 				continue;
 			}
 
@@ -308,7 +334,11 @@ export class SpawnCoordinator {
 				continue;
 			}
 
-			const position = this.#findGroundSpawnPosition(playerPosition, config);
+			const position = this.#findGroundSpawnPosition(
+				playerPosition,
+				config,
+				caveSpawn,
+			);
 
 			if (position === null) {
 				continue;
@@ -330,7 +360,12 @@ export class SpawnCoordinator {
 	#findGroundSpawnPosition(
 		playerPosition: Vec3,
 		config: MobSpawnConfig,
+		caveSpawn: boolean,
 	): { x: number; y: number; z: number } | null {
+		if (caveSpawn) {
+			return this.#findCaveSpawnPosition(playerPosition, config);
+		}
+
 		const coordinate = randomSpawnCoordinate(playerPosition);
 
 		const worldX = coordinate.x;
@@ -395,6 +430,73 @@ export class SpawnCoordinator {
 						y: worldY + 1 + (config.spawnYOffset ?? 0.2),
 						z: worldZ + 0.5,
 					};
+				}
+			}
+
+			upperBlockId = lowerBlockScratch.blockId;
+		}
+
+		return null;
+	}
+
+	/**
+	 * Cave variant of the ground scan. Walks a vertical window around the
+	 * player (the surface scan's [0, 200] range never reaches caves), looking
+	 * for a solid floor with two air cells above it in the dark.
+	 */
+	#findCaveSpawnPosition(
+		playerPosition: Vec3,
+		config: MobSpawnConfig,
+	): { x: number; y: number; z: number } | null {
+		const coordinate = randomSpawnCoordinate(playerPosition);
+
+		const worldX = coordinate.x;
+		const worldZ = coordinate.z;
+
+		const centerY = Math.floor(playerPosition.y);
+		const startY = centerY + CAVE_SPAWN_ABOVE;
+		const endY = centerY - CAVE_SPAWN_BELOW;
+
+		const upper = resolveBlockAtWorldCoords(worldX, startY + 1, worldZ);
+
+		if (!upper.loaded) {
+			return null;
+		}
+
+		let upperBlockId = upper.blockId;
+
+		for (let worldY = startY; worldY >= endY; worldY--) {
+			const resolvedLower = resolveBlockAtWorldCoords(worldX, worldY, worldZ);
+
+			copyResolvedBlock(resolvedLower, lowerBlockScratch);
+
+			if (!lowerBlockScratch.loaded) {
+				return null;
+			}
+
+			if (
+				isCollidableBlock(lowerBlockScratch.blockId) &&
+				upperBlockId === BlockType.Air
+			) {
+				const head = resolveBlockAtWorldCoords(worldX, worldY + 2, worldZ);
+
+				if (head.loaded && head.blockId === BlockType.Air) {
+					const packedLight = getLightByWorldCoords(worldX, worldY + 1, worldZ);
+
+					const skyLight = (packedLight >>> 4) & 0x0f;
+					const blockLight = packedLight & 0x0f;
+
+					if (
+						skyLight < CAVE_SPAWN_MAX_SKY_LIGHT &&
+						blockLight < CAVE_SPAWN_MAX_BLOCK_LIGHT &&
+						!this.#isMobTooClose(worldX, worldZ, 4)
+					) {
+						return {
+							x: worldX + 0.5,
+							y: worldY + 1 + (config.spawnYOffset ?? 0.2),
+							z: worldZ + 0.5,
+						};
+					}
 				}
 			}
 

@@ -1,6 +1,5 @@
 ﻿import type { SceneContext, Vec3 } from "@/code/Engine";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
-import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import { setVec3, vec3Zero } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
 import { Chunk } from "@/code/World/Chunk/Chunk";
@@ -122,7 +121,7 @@ export abstract class FlyingMob extends BaseMob {
 
 	private static tickAll(deltaMs: number): void {
 		const dt = deltaMs * 0.001;
-		if (dt <= 0 || isUiOpen()) return;
+		if (dt <= 0) return;
 
 		// PERF: night flag hoisted out of the per-bird tick — was
 		// Map1.environment + division per bird per frame.

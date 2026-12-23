@@ -21,6 +21,7 @@ import {
 	setThinInstances,
 	updateStorageBuffer,
 } from "@/code/Engine";
+import { isInCave, onCaveStateChanged } from "@/code/Lib/GameRuntimeState";
 import MapFog from "@/code/Maps/MapFog";
 import { getEyeLiquid } from "@/code/Maps/UnderWaterEffect";
 import {
@@ -1143,6 +1144,13 @@ class FarTileManagerImpl {
 	// the horizon is ready the instant the eye breaks the surface.
 	private farTilesUnderwater = false;
 
+	// Cave gate: while underground the horizon is fully buried, so far tiles
+	// are pure overdraw. Draw-only like the underwater gate: streaming and
+	// uploads keep running so the horizon is ready when the player climbs out.
+	private farTilesInCave = false;
+	/** Unsubscribes the event-driven cave-state listener (see init). */
+	private unsubscribeCaveState: (() => void) | null = null;
+
 	private readonly tiles = new Map<number, TileEntry>();
 	private readonly pendingByKey = new Set<number>();
 	private readonly keyByRequestId = new Map<number, number>();
@@ -1309,6 +1317,14 @@ class FarTileManagerImpl {
 		// Record the generation the current ladder was built with so the
 		// first update() does not trigger a redundant purge + rebuild.
 		this.ladderSignature = getFarTileLadderSignature();
+
+		// Cave transitions are event-driven rather than polled once per
+		// frame: subscribe and seed from the current state (the manager may
+		// attach while the player is already underground).
+		this.unsubscribeCaveState = onCaveStateChanged((inCave) =>
+			this.setFarTilesInCave(inCave),
+		);
+		this.setFarTilesInCave(isInCave());
 
 		// Lite provides no per-hook unregister for onBeforeRender, so the
 		// frame pump is instead gated by `this.disposed` (see frame()) and
@@ -1636,6 +1652,9 @@ class FarTileManagerImpl {
 		this.resetOriginAllocator();
 
 		// Streaming bookkeeping.
+		this.unsubscribeCaveState?.();
+		this.unsubscribeCaveState = null;
+
 		const pool = ChunkWorkerPool.getInstance();
 		pool.onFarTileGenerated = null;
 		this.tiles.clear();
@@ -2329,7 +2348,8 @@ class FarTileManagerImpl {
 	}
 
 	private applyFarTilesVisibility(): void {
-		const base = this.farTilesVisible && !this.farTilesUnderwater;
+		const base =
+			this.farTilesVisible && !this.farTilesUnderwater && !this.farTilesInCave;
 		if (base === farTilesBaseVisible) return;
 		farTilesBaseVisible = base;
 
@@ -2342,6 +2362,13 @@ class FarTileManagerImpl {
 		if (this.waterReversed.mesh) {
 			setMeshBaseVisible(this.waterReversed.mesh, base);
 		}
+	}
+
+	/** Event-driven cave gate (see onCaveStateChanged in init). */
+	private setFarTilesInCave(inCave: boolean): void {
+		if (inCave === this.farTilesInCave) return;
+		this.farTilesInCave = inCave;
+		this.applyFarTilesVisibility();
 	}
 
 	public setFarTilesVisible(visible: boolean): void {

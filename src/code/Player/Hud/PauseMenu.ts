@@ -349,7 +349,7 @@ export class PauseMenu {
 		}, 1000);
 	}
 
-	private persistSetting<K extends Exclude<keyof GameSettings, "msaaEnabled">>(
+	private persistSetting<K extends keyof GameSettings>(
 		key: K,
 		value: GameSettings[K],
 	): void {
@@ -511,6 +511,20 @@ export class PauseMenu {
 					resizeEngine(engine);
 				}
 				this.persistSetting("renderScale", scale);
+			},
+		});
+
+		this.createToggle(graphicsPanel, {
+			label: "MSAA 4x (applies next load)",
+			initialValue: SETTING_PARAMS.ENABLE_MSAA,
+			onInput: (value) => {
+				/*
+				 * The sample count is baked into the WebGPU surface and every
+				 * pipeline, so this cannot apply live. Persist it and leave
+				 * SETTING_PARAMS alone so the HUD keeps reporting the MSAA
+				 * actually in use this session.
+				 */
+				this.persistSetting("msaaEnabled", value);
 			},
 		});
 

@@ -1,10 +1,10 @@
+import { isTouchDevice } from "@/code/Lib/DeviceProfile";
 import {
 	DEFAULT_CROSSHAIR_OPTIONS,
 	normalizeCrosshairColor,
 	normalizeCrosshairId,
 	normalizeCrosshairSize,
 } from "@/code/Player/Hud/Crosshair/CrosshairOptions";
-import { isTouchDevice } from "@/code/Lib/DeviceProfile";
 import {
 	LOD_OFFSET_KEYS,
 	type LodOffsetKey,

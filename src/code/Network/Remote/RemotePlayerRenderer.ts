@@ -52,8 +52,8 @@ import {
 	createRigShaderMaterial,
 	getRigFallbackTexture,
 	PLAYER_LIGHT_SAMPLE_Y_OFFSET,
-	packedLightToLightColor,
 	PUNCH_DURATION_S,
+	packedLightToLightColor,
 	setRigHeadPitch,
 	setRigLightColor,
 	setRigPunch,
@@ -775,7 +775,10 @@ export class RemotePlayerVisual {
 			this.smoothedSpeed +=
 				(instantaneousSpeed - this.smoothedSpeed) * Math.min(1, sampleDt * 6);
 
-			if (instantaneousSpeed === 0 && this.smoothedSpeed < WALK_SPEED_ZERO_EPS) {
+			if (
+				instantaneousSpeed === 0 &&
+				this.smoothedSpeed < WALK_SPEED_ZERO_EPS
+			) {
 				this.smoothedSpeed = 0;
 			}
 

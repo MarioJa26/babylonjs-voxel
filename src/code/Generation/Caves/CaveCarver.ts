@@ -23,6 +23,18 @@ const CHAMBER_BASE = 0.15;
 const CHAMBER_DEPTH_WEIGHT = 0.4;
 const BRIDGE_WEIGHT = 0.7;
 
+/*
+ * Large open rooms (Minecraft-style caverns) reuse the cheese noise at a lower
+ * threshold than the normal chambers. The depth factor keeps them modest near
+ * the surface and fully open once the player is deep underground. The depth
+ * gate additionally fades rooms out before they can influence the surface
+ * density modifier (see SurfaceGenerator.computeCaveModifier).
+ */
+const ROOM_BASE = 0.2;
+const ROOM_DEPTH_WEIGHT = 0.5;
+const ROOM_MIN_DEPTH = 16;
+const ROOM_FADE_DEPTH = 48;
+
 export type CaveCarveEvaluation = {
 	shouldCarve: boolean;
 	carveStrength: number;
@@ -133,6 +145,8 @@ export function evaluateCaveCarve(
 
 	const tunnelDelta = tunnel - tunnelThreshold;
 	const cheeseDelta = cheese - cheeseThreshold;
+	const roomDelta =
+		cheese - (params.CAVE_ROOM_CHEESE_THRESHOLD + thresholdBias + detailOffset);
 
 	const connectedTunnelStrength =
 		tunnelDelta + Math.max(0, cheeseDelta) * CONNECTED_CHEESE_WEIGHT;
@@ -143,10 +157,15 @@ export function evaluateCaveCarve(
 			tunnelDelta + CONNECTIVITY_MARGIN,
 			cheeseDelta + CONNECTIVITY_MARGIN * 0.5,
 		) * BRIDGE_WEIGHT;
+	const roomStrength =
+		roomDelta *
+		(ROOM_BASE + cheeseDepthT * ROOM_DEPTH_WEIGHT) *
+		clamp01((depthBelowSurface - ROOM_MIN_DEPTH) / ROOM_FADE_DEPTH);
 	const carveStrength = Math.max(
 		connectedTunnelStrength,
 		chamberStrength,
 		bridgeStrength,
+		roomStrength,
 	);
 	const tunnelCore =
 		connectedTunnelStrength > -0.015 ||
@@ -222,6 +241,11 @@ export function cellCannotCarve(
 	const maxTunnelDelta = tMax - minTunnelThreshold;
 	const maxCheeseDelta = cMax - minCheeseThreshold;
 
+	// Rooms reuse the cheese field at their own (lower) threshold.
+	const minRoomThreshold =
+		params.CAVE_ROOM_CHEESE_THRESHOLD + densityBiasMin + detailOffsetMin;
+	const maxRoomDelta = cMax - minRoomThreshold;
+
 	// connectedTunnelStrength = tunnelDelta + max(0, cheeseDelta) * 0.25
 	const maxConnected =
 		maxTunnelDelta + Math.max(0, maxCheeseDelta) * CONNECTED_CHEESE_WEIGHT;
@@ -234,6 +258,11 @@ export function cellCannotCarve(
 		maxCheeseDelta *
 		(maxCheeseDelta > 0 ? CHAMBER_BASE + CHAMBER_DEPTH_WEIGHT : CHAMBER_BASE);
 
+	// roomStrength = roomDelta * (0.2 + cheeseDepthT * 0.5)
+	const maxRoom =
+		maxRoomDelta *
+		(maxRoomDelta > 0 ? ROOM_BASE + ROOM_DEPTH_WEIGHT : ROOM_BASE);
+
 	// bridgeStrength = min(tunnelDelta + 0.06, cheeseDelta + 0.03) * 0.7
 	const maxBridge =
 		Math.min(
@@ -245,5 +274,5 @@ export function cellCannotCarve(
 	// passes build their per-Y density tables with different arithmetic. A
 	// small safety margin rejects slightly fewer cells but never rejects one
 	// that could carve.
-	return Math.max(maxConnected, maxChamber, maxBridge) < -1e-5;
+	return Math.max(maxConnected, maxChamber, maxBridge, maxRoom) < -1e-5;
 }

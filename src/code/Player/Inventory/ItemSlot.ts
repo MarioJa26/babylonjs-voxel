@@ -507,7 +507,11 @@ export class ItemSlot implements EventListenerObject {
 		}
 
 		window.addEventListener("pointerup", ItemSlot.#onSessionPointerUp, true);
-		window.addEventListener("pointermove", ItemSlot.#onSessionPointerMove, true);
+		window.addEventListener(
+			"pointermove",
+			ItemSlot.#onSessionPointerMove,
+			true,
+		);
 		window.addEventListener("pointercancel", ItemSlot.#cancelSession);
 		window.addEventListener("blur", ItemSlot.#cancelSession);
 	}

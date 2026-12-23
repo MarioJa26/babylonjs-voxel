@@ -46,6 +46,12 @@ export type MobSpawnConfig = {
 	nightSpawn?: boolean;
 
 	/**
+	 * May also spawn underground in caves (dark solid floors) while the
+	 * player is in cave mode, regardless of the surface day/night cycle.
+	 */
+	caveSpawn?: boolean;
+
+	/**
 	 * Natural spawning only runs during the day. Spawn eggs ignore this
 	 * setting.
 	 */
@@ -310,7 +316,7 @@ export class MobRegistry {
 		this.#indexedCells.clear();
 	}
 
-	pickSpawnType(): MobSpawnConfig | null {
+	pickSpawnType(caveOnly = false): MobSpawnConfig | null {
 		let totalWeight = 0;
 		let fallback: MobSpawnConfig | null = null;
 
@@ -321,7 +327,11 @@ export class MobRegistry {
 		for (const config of this.#configs.values()) {
 			const naturalCount = this.#naturalCountsByType.get(config.mobType) ?? 0;
 
-			if (naturalCount >= config.maxCount || config.spawnWeight <= 0) {
+			if (
+				naturalCount >= config.maxCount ||
+				config.spawnWeight <= 0 ||
+				(caveOnly && config.caveSpawn !== true)
+			) {
 				continue;
 			}
 
@@ -342,7 +352,11 @@ export class MobRegistry {
 		for (const config of this.#configs.values()) {
 			const naturalCount = this.#naturalCountsByType.get(config.mobType) ?? 0;
 
-			if (naturalCount >= config.maxCount || config.spawnWeight <= 0) {
+			if (
+				naturalCount >= config.maxCount ||
+				config.spawnWeight <= 0 ||
+				(caveOnly && config.caveSpawn !== true)
+			) {
 				continue;
 			}
 

@@ -12,7 +12,12 @@ import {
 import type { IControls } from "../../Interface/IControls";
 import { frameProfiler } from "../../Lib/FrameProfiler";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "../../Lib/FrameWorkBudget";
-import { getIsPaused, isUiOpen, setInCave } from "../../Lib/GameRuntimeState";
+import {
+	getIsPaused,
+	isUiOpen,
+	onUiFocusChanged,
+	setInCave,
+} from "../../Lib/GameRuntimeState";
 import { getPipelineStats } from "../../Lib/PipelineStats";
 import { worldToChunkCoord } from "../../Lib/VoxelMath";
 import { Map1 } from "../../Maps/Map1";
@@ -277,6 +282,13 @@ export class PlayerLoopController {
 	// ---- cave state ----
 	#lastCaveState = false;
 
+	// ---- UI focus caches (event-driven, see onUiFocusChanged) ----
+	// The per-frame hot path reads these fields instead of re-deriving the
+	// aggregate from the open-UI set; transitions update them synchronously.
+	#uiOpen = false;
+	#paused = false;
+	#unsubscribeUiFocus: (() => void) | null = null;
+
 	// ---- occlusion culling ----
 	#occlusionCuller = new OcclusionCuller();
 	#lastOcclusionStats = { total: 0, occluded: 0, timeMs: 0 };
@@ -365,6 +377,15 @@ export class PlayerLoopController {
 		private readonly onDeath: () => void = () => {},
 	) {
 		this.scene = scene;
+
+		// Seed from the current state, then react to transitions only: the
+		// tick gate and the frame snapshot read the cached fields below.
+		this.#uiOpen = isUiOpen();
+		this.#paused = getIsPaused();
+		this.#unsubscribeUiFocus = onUiFocusChanged((uiOpen, paused) => {
+			this.#uiOpen = uiOpen;
+			this.#paused = paused;
+		});
 	}
 
 	public bind(): void {
@@ -508,7 +529,7 @@ export class PlayerLoopController {
 		// Paused: skip the simulation body, but still commit a profiler sample.
 		// The streaming and farTiles hooks are not pause-gated, so their
 		// section time has to be committed somewhere or it accumulates.
-		if (getIsPaused()) {
+		if (this.#paused) {
 			this.#commitFrame(deltaMs, frameStart);
 			return;
 		}
@@ -770,6 +791,8 @@ export class PlayerLoopController {
 		this.#disposed = true;
 		window.removeEventListener("keydown", this.#profilerKeyDown);
 		resetGpuPressure();
+		this.#unsubscribeUiFocus?.();
+		this.#unsubscribeUiFocus = null;
 		if (this.#offSpawnPrepared) {
 			this.#offSpawnPrepared();
 			this.#offSpawnPrepared = null;
@@ -845,7 +868,7 @@ export class PlayerLoopController {
 		state.velocityZ = velocity.z;
 		state.horizontalSpeedSq = velocity.x * velocity.x + velocity.z * velocity.z;
 
-		state.uiOpen = isUiOpen();
+		state.uiOpen = this.#uiOpen;
 		state.underwater = isEyeUnderwater(
 			state.cameraX,
 			state.cameraY,

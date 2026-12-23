@@ -1,6 +1,5 @@
 ﻿import type { SceneContext, Vec3 } from "@/code/Engine";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
-import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import { setVec3, vec3Zero } from "@/code/Lib/Math";
 import { Map1 } from "@/code/Maps/Map1";
 import { playLandingDust } from "@/code/Maps/PlayParticles";
@@ -140,7 +139,7 @@ export abstract class AquaticMob extends BaseMob {
 	static readonly ticks = new MobTickSet<AquaticMob>(AquaticMob.tickAll);
 
 	private static tickAll(deltaMs: number): void {
-		if (deltaMs <= 0 || isUiOpen()) {
+		if (deltaMs <= 0) {
 			return;
 		}
 
