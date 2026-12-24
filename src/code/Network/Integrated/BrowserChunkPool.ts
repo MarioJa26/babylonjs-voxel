@@ -90,7 +90,8 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 			initWaits.push(
 				new Promise<void>((resolve, reject) => {
 					const timer = setTimeout(
-						() => reject(new Error("generation worker init timed out")),
+						() =>
+							reject(new Error("generation worker init timed out")),
 						30_000,
 					);
 					const wait = (event: MessageEvent<ServerChunkResponse>) => {
@@ -98,6 +99,16 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 							clearTimeout(timer);
 							worker.removeEventListener("message", wait);
 							resolve();
+						} else if (event.data.type === "error") {
+							/*
+							 * A failed init must reject the wait; otherwise the
+							 * pool waits for init-done forever and every
+							 * dispatched task hangs silently behind the dead
+							 * init promise.
+							 */
+							clearTimeout(timer);
+							worker.removeEventListener("message", wait);
+							reject(new Error(event.data.error));
 						}
 					};
 					worker.addEventListener("message", wait);

@@ -218,7 +218,12 @@ const PLAYER_PROTECTED_RADIUS_SQ =
 	CHUNK_SIZE;
 
 function yieldToEventLoop(): Promise<void> {
-	return new Promise((resolve) => setImmediate(resolve));
+	/*
+	 * Node has setImmediate (a macrotask); the browser doesn't. A 0ms
+	 * setTimeout is the closest cross-platform equivalent — both yield the
+	 * current task and reschedule on a later macrotask turn.
+	 */
+	return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 /**

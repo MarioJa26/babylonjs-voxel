@@ -27,7 +27,10 @@ let wasmEnabledDone = false;
 /** Tasks chain behind init so nothing generates with a stale seed. */
 let initPromise: Promise<void> = Promise.resolve();
 
-function post(message: ServerChunkResponse, transfer: Transferable[] = []): void {
+function post(
+	message: ServerChunkResponse,
+	transfer: Transferable[] = [],
+): void {
 	if (transfer.length > 0) {
 		self.postMessage(message, transfer);
 	} else {
@@ -52,19 +55,37 @@ function exactBuffer(data: Uint8Array | Uint16Array): Transferable | null {
 }
 
 async function handleInit(seed: string, wasmEnabled: boolean): Promise<void> {
-	if (wasmEnabled && !wasmEnabledDone) {
-		wasmEnabledDone = true;
-		await enableWasmNoise();
+	try {
+		if (wasmEnabled && !wasmEnabledDone) {
+			wasmEnabledDone = true;
+			await enableWasmNoise();
+		}
+		setTerrainSeed(seed);
+		generator = new WorldGenerator({
+			...GenerationParams,
+			SEED: seed,
+		} as GenerationParamsType);
+		post({ type: "init-done" });
+	} catch (error) {
+		/*
+		 * A failed init must be reported to the pool; otherwise the pool
+		 * waits for init-done forever and every dispatched task hangs
+		 * silently behind the dead init promise.
+		 */
+		post({
+			type: "error",
+			id: -1,
+			error: `serverChunk worker init failed: ${
+				error instanceof Error ? error.message : String(error)
+			}`,
+		});
+		throw error;
 	}
-	setTerrainSeed(seed);
-	generator = new WorldGenerator({
-		...GenerationParams,
-		SEED: seed,
-	} as GenerationParamsType);
-	post({ type: "init-done" });
 }
 
-function handleTask(request: Extract<ServerChunkRequest, { type: "task" }>): void {
+function handleTask(
+	request: Extract<ServerChunkRequest, { type: "task" }>,
+): void {
 	try {
 		if (generator === null) {
 			throw new Error("serverChunk worker received a task before init");
