@@ -114,11 +114,11 @@ export class WaterSimulation {
 	) {}
 
 	/**
-	 * Seed the scheduler from a newly available chunk. Generated water is
-	 * written directly into the chunk buffer, so it does not pass through the
-	 * normal block-placement hook that schedules a liquid tick.
+	 * Seed the scheduler from a newly available chunk. Generated liquid
+	 * (water, lava, oil) is written directly into the chunk buffer, so it does
+	 * not pass through the normal block-placement hook that schedules a tick.
 	 *
-	 * Only water cells that can actually flow are scheduled. In particular,
+	 * Only liquid cells that can actually flow are scheduled. In particular,
 	 * solidly surrounded ocean cells do not need a tick. Replaceable cells on a
 	 * chunk face also probe the adjacent chunk, so a neighbouring source gets a
 	 * retry when its previously-missing destination becomes available.
@@ -132,9 +132,12 @@ export class WaterSimulation {
 		const originY = chunk.chunkY * CHUNK_SIZE;
 		const originZ = chunk.chunkZ * CHUNK_SIZE;
 		const last = CHUNK_SIZE - 1;
-		const delay = WATER_LIQUID.flowDelay;
-
-		const schedule = (worldX: number, worldY: number, worldZ: number): void => {
+		const schedule = (
+			worldX: number,
+			worldY: number,
+			worldZ: number,
+			delay: number,
+		): void => {
 			this.scheduler.schedule(worldX, worldY, worldZ, delay);
 		};
 
@@ -151,10 +154,10 @@ export class WaterSimulation {
 				for (let localX = 0; localX < CHUNK_SIZE; localX++) {
 					const blockId = chunk.getBlock(localX, localY, localZ);
 
-					const isWater = blockId === BlockType.Water;
+					const liquid = getLiquidDefinitionByBlockId(blockId);
 					const isReplaceable = this.isReplaceableBlock(blockId);
 
-					if (!isWater && !isReplaceable) {
+					if (liquid === null && !isReplaceable) {
 						continue;
 					}
 
@@ -162,7 +165,7 @@ export class WaterSimulation {
 					const isMinX = localX === 0;
 					const isMaxX = localX === last;
 
-					if (isWater) {
+					if (liquid !== null) {
 						let canFlow = false;
 
 						// Check local neighbours first. Usually this resolves the
@@ -229,58 +232,39 @@ export class WaterSimulation {
 						}
 
 						if (canFlow) {
-							schedule(worldX, worldY, worldZ);
+							schedule(worldX, worldY, worldZ, liquid.flowDelay);
 						}
 
 						continue;
 					}
 
-					// At this point the cell is replaceable. Retry water in an
-					// already-loaded neighbouring chunk when this boundary cell
-					// becomes available.
-					if (
-						isMinX &&
-						this.blocks.getBlock(worldX - 1, worldY, worldZ) === BlockType.Water
-					) {
-						schedule(worldX - 1, worldY, worldZ);
-					}
-
-					if (
-						isMaxX &&
-						this.blocks.getBlock(worldX + 1, worldY, worldZ) === BlockType.Water
-					) {
-						schedule(worldX + 1, worldY, worldZ);
-					}
-
-					if (
-						isMinY &&
-						this.blocks.getBlock(worldX, worldY - 1, worldZ) === BlockType.Water
-					) {
-						schedule(worldX, worldY - 1, worldZ);
-					}
-
-					if (
-						isMaxY &&
-						this.blocks.getBlock(worldX, worldY + 1, worldZ) === BlockType.Water
-					) {
-						schedule(worldX, worldY + 1, worldZ);
-					}
-
-					if (
-						isMinZ &&
-						this.blocks.getBlock(worldX, worldY, worldZ - 1) === BlockType.Water
-					) {
-						schedule(worldX, worldY, worldZ - 1);
-					}
-
-					if (
-						isMaxZ &&
-						this.blocks.getBlock(worldX, worldY, worldZ + 1) === BlockType.Water
-					) {
-						schedule(worldX, worldY, worldZ + 1);
-					}
+					/*
+					 * At this point the cell is replaceable. Retry any liquid in
+					 * an already-loaded neighbouring chunk when this boundary
+					 * cell becomes available.
+					 */
+					if (isMinX) this.retryBoundaryLiquid(worldX - 1, worldY, worldZ);
+					if (isMaxX) this.retryBoundaryLiquid(worldX + 1, worldY, worldZ);
+					if (isMinY) this.retryBoundaryLiquid(worldX, worldY - 1, worldZ);
+					if (isMaxY) this.retryBoundaryLiquid(worldX, worldY + 1, worldZ);
+					if (isMinZ) this.retryBoundaryLiquid(worldX, worldY, worldZ - 1);
+					if (isMaxZ) this.retryBoundaryLiquid(worldX, worldY, worldZ + 1);
 				}
 			}
+		}
+	}
+
+	private retryBoundaryLiquid(
+		worldX: number,
+		worldY: number,
+		worldZ: number,
+	): void {
+		const liquid = getLiquidDefinitionByBlockId(
+			this.blocks.getBlock(worldX, worldY, worldZ),
+		);
+
+		if (liquid !== null) {
+			this.scheduler.schedule(worldX, worldY, worldZ, liquid.flowDelay);
 		}
 	}
 

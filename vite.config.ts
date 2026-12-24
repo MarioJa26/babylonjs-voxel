@@ -23,6 +23,8 @@ export default defineConfig({
 	},
 
 	server: {
+		// Reachable from other devices (phone testing) without --host.
+		host: true,
 		hmr: false,
 		port: 8080,
 

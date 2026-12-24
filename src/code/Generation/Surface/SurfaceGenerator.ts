@@ -1089,6 +1089,10 @@ export class SurfaceGenerator {
 			// Every worldY in this chunk is < 0, so every column previously
 			// wrote block 29 with overwrite=true. One bulk fill is identical.
 			fillChunk(29);
+			// No sky reaches this chunk. The scratch mask is reused across
+			// calls, so it must be cleared instead of leaking the previous
+			// chunk's columns (light seeding reads it as "sky above").
+			topSunlightMask.fill(0);
 			return {
 				topSunlightMask,
 				topSurfaceYMap,

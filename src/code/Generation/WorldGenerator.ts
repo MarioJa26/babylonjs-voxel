@@ -560,17 +560,40 @@ export class WorldGenerator {
 				);
 			}
 
-			const emissionMinWorldY = hadStructureSeal
-				? LightGenerator.SEALED_EMISSION_MIN_WORLD_Y
-				: LightGenerator.EMISSION_MIN_WORLD_Y;
+			/*
+			 * Pool encasing runs after the biome pass so its plain cobble is
+			 * not retextured into biome stone.
+			 */
+			this.undergroundGenerator.applyPoolShell(
+				chunkX,
+				chunkY,
+				chunkZ,
+				blocks,
+				this.placeBlockLocalCallback,
+				this.seedAsInt,
+			);
+
+			const lavaMinWorldY = this.undergroundGenerator.lastLavaMinWorldY;
+
+			const emissionMinWorldY = Math.min(
+				hadStructureSeal
+					? LightGenerator.SEALED_EMISSION_MIN_WORLD_Y
+					: LightGenerator.EMISSION_MIN_WORLD_Y,
+				lavaMinWorldY,
+			);
 
 			const light = this.createBuffer(chunkVolume);
 
 			/*
-			 * Deep chunks remain unlit. The newly allocated light array is
-			 * already zero-filled.
+			 * Deep chunks remain unlit unless they hold an emitter. Lava pools
+			 * can sit far below LIGHTING_MIN_WORLD_Y, so a chunk that placed
+			 * lava lowers the emission floor and skips this early out; solid
+			 * deep chunks still get the all-zero fast path.
 			 */
-			if (chunkTopWorldY < WorldGenerator.LIGHTING_MIN_WORLD_Y) {
+			if (
+				lavaMinWorldY === Number.POSITIVE_INFINITY &&
+				chunkTopWorldY < WorldGenerator.LIGHTING_MIN_WORLD_Y
+			) {
 				return { blocks, light };
 			}
 
