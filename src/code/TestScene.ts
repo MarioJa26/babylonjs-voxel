@@ -40,7 +40,11 @@ import { installLightDebugTool } from "./World/Chunk/LightDebugTool";
 import { updateGlobalUniforms } from "./World/Chunk/Meshing/ChunkMesher";
 import { ensureDefaultInstance } from "./World/Chunk/Simulation/WaterSimulation";
 import { createFallbackSpawn } from "./World/Core/SpawnPoint";
-import { getServerNameFromUrl, worldSeedFor } from "./World/Core/WorldContext";
+import {
+	getIntegratedWorldFromUrl,
+	getServerNameFromUrl,
+	worldSeedFor,
+} from "./World/Core/WorldContext";
 import { WorldStorage } from "./World/Core/WorldStorage";
 import { SETTING_PARAMS } from "./World/Settings/SETTINGS_PARAMS";
 
@@ -142,8 +146,18 @@ export class TestScene {
 		scene.camera = playerCamera.playerCamera;
 
 		const serverNick = getServerNameFromUrl();
+		const integratedWorld = getIntegratedWorldFromUrl();
 
-		if (serverNick === null) {
+		if (integratedWorld !== null) {
+			await this.initMultiplayer(
+				engine,
+				scene,
+				player,
+				playerCamera,
+				null,
+				integratedWorld,
+			);
+		} else if (serverNick === null) {
 			await this.initSingleplayer(engine, scene, player, playerCamera);
 		} else {
 			await this.initMultiplayer(
@@ -197,11 +211,20 @@ export class TestScene {
 		scene: SceneContext,
 		player: Player,
 		playerCamera: PlayerCamera,
-		serverNick: string,
+		serverNick: string | null,
+		// Solo integrated server: the authoritative room runs in this tab.
+		// The world keeps the singleplayer world's identity/seed; storage
+		// is namespaced separately (`integrated:<name>`) so server-mode
+		// saves never collide with the plain singleplayer saves.
+		integratedWorldName: string | null = null,
 	): Promise<void> {
-		const savedServer = findSavedServerByName(serverNick);
+		const savedServer =
+			serverNick !== null ? findSavedServerByName(serverNick) : undefined;
 
-		const serverUrl = savedServer?.url ?? reconstructWsUrl(serverNick);
+		const serverUrl =
+			integratedWorldName !== null
+				? undefined
+				: (savedServer?.url ?? reconstructWsUrl(serverNick ?? ""));
 
 		const savedPlayerName = getPlayerName();
 
@@ -223,7 +246,16 @@ export class TestScene {
 		 */
 		player.createHud(scene);
 
-		const networkManager = new NetworkManager(player, serverUrl);
+		const networkManager = new NetworkManager(
+			player,
+			serverUrl,
+			integratedWorldName !== null
+				? {
+						worldName: `integrated:${integratedWorldName}`,
+						seed: worldSeedFor(integratedWorldName),
+					}
+				: null,
+		);
 
 		this.#networkManager = networkManager;
 
@@ -245,7 +277,7 @@ export class TestScene {
 				console.error("[TestScene] Multiplayer connection failed:", error);
 
 				networkManager.notifySystemMessage(
-					"Unable to connect to the multiplayer server.",
+					"Unable to connect to the multiplayer server. Start it with start.bat (or npm run launch), then connect again.",
 				);
 			});
 

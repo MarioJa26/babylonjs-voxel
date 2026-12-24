@@ -22,6 +22,7 @@ import {
 	normalizeCrosshairId,
 } from "../Player/Hud/Crosshair/CrosshairOptions";
 import {
+	integratedPath,
 	isMpCacheName,
 	isValidWorldName,
 	removeStoredWorldSeed,
@@ -918,6 +919,16 @@ export class MainMenu {
 			window.location.href = worldPath(name);
 		};
 		row.appendChild(playBtn);
+
+		// Integrated server (solo): same world, but played through the
+		// authoritative in-tab room (server-owned crates/stations/mobs).
+		const serverBtn = document.createElement("button");
+		btnSmallMinecraft(serverBtn, "Server");
+		serverBtn.title = "Play on the integrated in-tab server (solo)";
+		serverBtn.onclick = () => {
+			window.location.href = integratedPath(name);
+		};
+		row.appendChild(serverBtn);
 
 		const deleteBtn = document.createElement("button");
 		btnSmallMinecraft(deleteBtn, "Delete");

@@ -9,11 +9,41 @@
  */
 
 import { packChunkKeyFast } from "@/code/World/Storage/ChunkKey.ts";
-import {
-	ChunkWorkerPool,
-	TaskPriority,
-} from "../workers/ChunkWorkerPool.ts";
+import { TaskPriority } from "../workers/workerProtocol.ts";
 import type { ServerWorldStorage } from "./ServerWorldStorage.ts";
+
+/**
+ * The generation backend this service dispatches to. The Node server uses
+ * worker threads (workers/ChunkWorkerPool); the integrated in-tab server
+ * substitutes a Web Worker pool with the same shape, so generation stays
+ * off the UI thread in both. Structural on purpose — no Node imports here.
+ */
+export interface ChunkGenerationPool {
+	initialize(
+		seed: string,
+		wasmEnabled: boolean,
+		poolSizeOverride: number,
+	): Promise<void>;
+	dispatch(
+		chunkX: number,
+		chunkY: number,
+		chunkZ: number,
+		priority: TaskPriority,
+	): Promise<RawChunkResult>;
+	dispatchAll(
+		coords: { chunkX: number; chunkY: number; chunkZ: number }[],
+		priority: TaskPriority,
+	): Promise<RawChunkResult[]>;
+	postRelight(
+		chunkX: number,
+		chunkY: number,
+		chunkZ: number,
+		blocks: Uint8Array | Uint16Array,
+		topSunlightMask?: Uint8Array,
+		neighborLight?: ReadonlyArray<Uint8Array | null>,
+	): Promise<Uint8Array>;
+	terminate(): Promise<void>;
+}
 
 export interface ChunkData {
 	chunkX: number;
@@ -177,7 +207,25 @@ function createPersistQueueEntry(data: ChunkData): PersistQueueEntry {
 }
 
 export class ChunkGenerationService {
-	private readonly pool = new ChunkWorkerPool();
+	private pool: ChunkGenerationPool | null = null;
+	private readonly poolFactory: () => Promise<ChunkGenerationPool>;
+
+	/**
+	 * @param poolFactory Creates the generation backend on first use. The
+	 * default lazily imports the Node worker pool so browser bundles (the
+	 * integrated in-tab server) never pull `node:worker_threads` into
+	 * their module graph — they inject a Web Worker pool instead.
+	 */
+	constructor(
+		poolFactory: () => Promise<ChunkGenerationPool> = async () => {
+			const { ChunkWorkerPool } = await import(
+				"../workers/ChunkWorkerPool.ts"
+			);
+			return new ChunkWorkerPool();
+		},
+	) {
+		this.poolFactory = poolFactory;
+	}
 
 	private seed = "default";
 	private wasmEnabled = true;
@@ -238,11 +286,16 @@ export class ChunkGenerationService {
 			return existing;
 		}
 
-		const initialization = this.pool.initialize(
-			this.seed,
-			this.wasmEnabled,
-			this.poolSizeOverride,
-		);
+		const initialization = (async () => {
+			if (this.pool === null) {
+				this.pool = await this.poolFactory();
+			}
+			await this.pool.initialize(
+				this.seed,
+				this.wasmEnabled,
+				this.poolSizeOverride,
+			);
+		})();
 
 		this.initPromise = initialization;
 
@@ -345,7 +398,7 @@ export class ChunkGenerationService {
 	): Promise<ChunkData> {
 		await this.ensurePool();
 
-		const raw = await this.pool.dispatch(chunkX, chunkY, chunkZ, priority);
+		const raw = await this.pool!.dispatch(chunkX, chunkY, chunkZ, priority);
 
 		return toChunkData(chunkX, chunkY, chunkZ, raw);
 	}
@@ -749,7 +802,7 @@ export class ChunkGenerationService {
 			 * This avoids allocating one additional coordinate object per
 			 * owned chunk.
 			 */
-			const rawResults = await this.pool.dispatchAll(owned, priority);
+			const rawResults = await this.pool!.dispatchAll(owned, priority);
 
 			if (rawResults.length !== ownedCount) {
 				throw new Error(
@@ -952,7 +1005,7 @@ export class ChunkGenerationService {
 	): Promise<Uint8Array> {
 		await this.ensurePool();
 
-		return this.pool.postRelight(
+		return this.pool!.postRelight(
 			chunkX,
 			chunkY,
 			chunkZ,
@@ -975,7 +1028,7 @@ export class ChunkGenerationService {
 			 * Pool termination rejects queued and in-flight work, allowing all
 			 * deferred batch promises and single-generation promises to settle.
 			 */
-			await this.pool.terminate();
+			await this.pool?.terminate();
 			await Promise.allSettled(activeGenerations);
 		} finally {
 			this.dedupMap.clear();

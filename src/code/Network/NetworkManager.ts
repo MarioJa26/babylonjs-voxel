@@ -258,9 +258,13 @@ export class NetworkManager {
 		this._canvasHeight = canvas.clientHeight;
 	};
 
-	constructor(player: Player, serverUrl?: string) {
+	constructor(
+		player: Player,
+		serverUrl?: string,
+		integrated?: { worldName: string; seed: string } | null,
+	) {
 		this.player = player;
-		this.client = new NetClient(serverUrl);
+		this.client = new NetClient(serverUrl, integrated ?? null);
 		this.renderer = new RemotePlayerRenderer(Map1.engine, player.sceneRef);
 		this.hud = new MultiplayerHUD(
 			(msg) => this.sendChat(msg),

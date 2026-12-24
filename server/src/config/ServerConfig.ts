@@ -6,9 +6,12 @@
  * overrides any seed a client sends on join.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { REACH_DISTANCE } from "@/code/Player/State/PlayerStats";
+
+// NOTE: this module is bundle-safe for the browser (the integrated in-tab
+// server imports it). The server.properties file loader lives in
+// ServerConfigLoader.ts (Node-only, node:fs) and feeds the parsed result
+// in through setServerConfig below.
 
 export interface ServerConfig {
 	seed: string;
@@ -39,7 +42,7 @@ export interface ServerConfig {
 	chunkWorkerThreads: number;
 }
 
-const DEFAULTS: ServerConfig = {
+export const DEFAULT_SERVER_CONFIG: ServerConfig = {
 	seed: "b102:overworld",
 	serverPort: 2567,
 	maxPlayers: 24,
@@ -59,13 +62,13 @@ const DEFAULTS: ServerConfig = {
 	chunkWorkerThreads: 0,
 };
 
-function parseBoolean(value: string | undefined, fallback: boolean): boolean {
+export function parseBoolean(value: string | undefined, fallback: boolean): boolean {
 	if (value === undefined) return fallback;
 	const normalized = value.toLowerCase();
 	return normalized === "true" || value === "1" || normalized === "yes";
 }
 
-function parseIntSafe(value: string | undefined, fallback: number): number {
+export function parseIntSafe(value: string | undefined, fallback: number): number {
 	if (value === undefined) return fallback;
 	const n = Number.parseInt(value, 10);
 	return Number.isNaN(n) ? fallback : n;
@@ -74,7 +77,7 @@ function parseIntSafe(value: string | undefined, fallback: number): number {
 /**
  * Parse a server.properties file (key=value, # comments).
  */
-function parseProperties(content: string): Record<string, string> {
+export function parseProperties(content: string): Record<string, string> {
 	const props: Record<string, string> = Object.create(null);
 	for (const rawLine of content.split("\n")) {
 		const line = rawLine.trim();
@@ -91,80 +94,44 @@ function parseProperties(content: string): Record<string, string> {
 let cachedConfig: ServerConfig | null = null;
 
 /**
- * Load server config from server.properties. Results are cached —
- * subsequent calls return the same object.
+ * Install a fully-resolved config (the Node properties loader feeds its
+ * result through here). Results are cached — subsequent calls return the
+ * same object, matching the previous loadServerConfig caching behaviour.
  */
-export function loadServerConfig(
-	configPath = resolve(process.cwd(), "server.properties"),
-): ServerConfig {
+/** Clear the cache so the Node loader can install a freshly read file. */
+export function resetServerConfigCache(): void {
+	cachedConfig = null;
+}
+
+export function setServerConfig(config: ServerConfig): ServerConfig {
 	if (cachedConfig) return cachedConfig;
-
-	let props: Record<string, string> = Object.create(null);
-
-	if (existsSync(configPath)) {
-		try {
-			const content = readFileSync(configPath, "utf-8");
-			props = parseProperties(content);
-			console.log(`[ServerConfig] Loaded from ${configPath}`);
-		} catch (err) {
-			console.warn(
-				`[ServerConfig] Failed to read ${configPath}, using defaults:`,
-				err,
-			);
-		}
-	} else {
-		console.warn(`[ServerConfig] ${configPath} not found, using defaults`);
-	}
-
-	cachedConfig = {
-		seed: props.seed ?? DEFAULTS.seed,
-		serverPort: parseIntSafe(props["server-port"], DEFAULTS.serverPort),
-		maxPlayers: parseIntSafe(props["max-players"], DEFAULTS.maxPlayers),
-		serverName: props["server-name"] ?? DEFAULTS.serverName,
-		motd: props["server-motd"] ?? DEFAULTS.motd,
-		version: props["server-version"] ?? DEFAULTS.version,
-		gamemode: props.gamemode ?? DEFAULTS.gamemode,
-		difficulty: props.difficulty ?? DEFAULTS.difficulty,
-		maxReach: parseIntSafe(props["max-reach"], DEFAULTS.maxReach),
-		tickRate: parseIntSafe(props["tick-rate"], DEFAULTS.tickRate),
-		dayDuration: parseIntSafe(props["day-duration"], DEFAULTS.dayDuration),
-		dayCycle: parseBoolean(props["day-cycle"], DEFAULTS.dayCycle),
-		wasmEnabled: parseBoolean(props["wasm-enabled"], DEFAULTS.wasmEnabled),
-		worldStoragePath: props["world-storage-path"] ?? DEFAULTS.worldStoragePath,
-		chunkCacheSize: Math.max(
-			0,
-			parseIntSafe(props["chunk-cache-size"], DEFAULTS.chunkCacheSize),
-		),
-		chunkWorkerThreads: Math.max(
-			0,
-			parseIntSafe(
-				props["chunk-worker-threads"],
-				DEFAULTS.chunkWorkerThreads,
-			),
-		),
-	};
-
+	cachedConfig = config;
 	return cachedConfig;
 }
 
 /**
- * Get the already-loaded config. Throws if loadServerConfig hasn't been called.
+ * Initialize from defaults plus overrides — the integrated in-tab server's
+ * entry point (no properties file exists in a browser). Calling it before
+ * the first getServerConfig is what makes VoxelRoom's field-initializer
+ * config read work in-tab.
+ */
+export function initServerConfig(
+	overrides: Partial<ServerConfig> = {},
+): ServerConfig {
+	if (cachedConfig) return cachedConfig;
+	cachedConfig = { ...DEFAULT_SERVER_CONFIG, ...overrides };
+	return cachedConfig;
+}
+
+/**
+ * Get the already-loaded config. Throws if neither the Node loader nor
+ * initServerConfig has run yet.
  */
 export function getServerConfig(): ServerConfig {
 	if (!cachedConfig) {
 		throw new Error(
-			"ServerConfig not initialized — call loadServerConfig() first",
+			"ServerConfig not initialized — call loadServerConfig() (Node) or initServerConfig() first",
 		);
 	}
 	return cachedConfig;
-}
-
-/**
- * Force a config reload. Used by tests or after editing server.properties.
- */
-export function reloadServerConfig(
-	configPath = resolve(process.cwd(), "server.properties"),
-): ServerConfig {
-	cachedConfig = null;
-	return loadServerConfig(configPath);
 }

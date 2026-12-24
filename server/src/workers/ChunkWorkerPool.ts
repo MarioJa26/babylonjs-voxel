@@ -9,7 +9,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 import { detectPhysicalCores } from "./PhysicalCores";
-import { PendingTaskKindType } from "./workerProtocol.ts";
+import { PendingTaskKindType, TaskPriority } from "./workerProtocol.ts";
+
+export { TaskPriority } from "./workerProtocol.ts";
 
 interface ChunkResult {
 	blocks: Uint8Array | Uint16Array;
@@ -105,24 +107,6 @@ function pendingTaskKindLabel(kind: PendingTaskKindType): string {
 	}
 }
 
-/**
- * Worker queue priority tiers.
- *
- * Interactive work is served before background work. Within each tier, FIFO
- * order is retained.
- */
-export const TaskPriority = {
-	/** A player is waiting for this chunk or relight operation. */
-	Interactive: 0,
-
-	/** Background warming, such as spawn-area pre-generation. */
-	Background: 1,
-
-	/** Speculative work that should only consume otherwise-idle capacity. */
-	Speculative: 2,
-} as const;
-
-export type TaskPriority = (typeof TaskPriority)[keyof typeof TaskPriority];
 
 function priorityTierName(tier: TaskPriority): string {
 	switch (tier) {

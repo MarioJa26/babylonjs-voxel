@@ -21,7 +21,59 @@
  *    `ensureEditsApplied` with a class-level `appliedEditsScratch` array to
  *    track pending edits without GC pressure.
  */
-import { type Client, ClientState, CloseCode, Room } from "colyseus";
+/**
+ * Transport seam: the room core below never imports Colyseus at runtime.
+ * The Node server passes the real Room class as the factory base; the
+ * integrated in-tab server passes a loopback base with the same shape.
+ * `state` mirrors Colyseus ClientState numerically (LEAVING=4, CLOSED=5)
+ * and the close code mirrors CloseCode.WITH_ERROR (4002).
+ */
+export interface VoxelRoomClient {
+	sessionId: string;
+	state?: number;
+	sendBytes(type: string, data: Uint8Array): void;
+	leave?(code?: number, message?: string): unknown;
+}
+
+type Client = VoxelRoomClient;
+
+const CLIENT_STATE_LEAVING = 4;
+const CLIENT_STATE_CLOSED = 5;
+const CLOSE_CODE_WITH_ERROR = 4002;
+
+/** The slice of the Colyseus Room API this room actually uses. */
+export interface VoxelRoomBase {
+	maxClients: number;
+	onMessageBytes(
+		type: string,
+		handler: (client: VoxelRoomClient, data: Uint8Array) => void,
+	): void;
+	broadcastBytes(
+		type: string,
+		data: Uint8Array,
+		options?: { except?: VoxelRoomClient },
+	): void;
+}
+
+/**
+ * Construct signature of a transport base class. Non-abstract on
+ * purpose: the room class extends a type variable, and TypeScript only
+ * allows non-abstract extension of an abstract-construct signature by an
+ * abstract class (which the concrete room is not). Both bases in use
+ * (Colyseus Room, IntegratedRoomBase) are concrete.
+ */
+export type VoxelRoomBaseCtor = new (...args: any[]) => VoxelRoomBase;
+
+/** The room as both bases' consumers need it: lifecycle + transport. */
+export interface VoxelRoomInstance extends VoxelRoomBase {
+	onCreate(options: { worldName?: string; seed?: string }): Promise<void>;
+	onJoin(
+		client: VoxelRoomClient,
+		options: { name?: string },
+	): Promise<void>;
+	onLeave(client: VoxelRoomClient, code?: number): void;
+	onDispose(): Promise<void>;
+}
 import { ChatRelay } from "@b102/chat/server";
 import { isNightTimeFraction, MOB_STATS } from "@/code/Entities/Mobs/MobConfig";
 import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap.ts";
@@ -154,7 +206,7 @@ import { serializeVoxelData } from "@/code/World/Storage/VoxelSerializer.ts";
 import { BlockType } from "@/code/World/Texture/BlockType.ts";
 import heldItemDefinitions from "../../../public/data/items.json";
 import { getServerConfig } from "../config/ServerConfig.ts";
-import { TaskPriority } from "../workers/ChunkWorkerPool.ts";
+import { TaskPriority } from "../workers/workerProtocol.ts";
 import { ChunkGenerationService } from "../world/ChunkGenerationService.ts";
 import {
 	CONTAINER_HEIGHT,
@@ -533,7 +585,27 @@ function createChunkBatchWorkspace(): ChunkBatchWorkspace {
 	};
 }
 
-export class VoxelRoom extends Room {
+/**
+ * Generation-service factory override, installed by the integrated
+ * in-tab host (Web Worker pool) and null on the Node server (worker
+ * threads). Set before room creation, cleared on dispose.
+ */
+let chunkGenerationFactory: (() => ChunkGenerationService) | null = null;
+
+export function setChunkGenerationFactory(
+	factory: (() => ChunkGenerationService) | null,
+): void {
+	chunkGenerationFactory = factory;
+}
+
+/**
+ * Build the room class on a transport base: the real Colyseus Room on the
+ * Node server, a loopback base in the browser. The class body is shared
+ * verbatim — its self-references (VoxelRoom.EMPTY_BLOCKS etc.) bind to
+ * the class-expression name either way.
+ */
+export function createVoxelRoomClass<B extends VoxelRoomBaseCtor>(Base: B) {
+return class VoxelRoom extends Base {
 	private players = new Map<string, ServerPlayerState>();
 	/**
 	 * Self-correcting tick timer.
@@ -980,8 +1052,10 @@ export class VoxelRoom extends Room {
 	private freedIndexSet = new Set<number>();
 	private lastFullSnapshot = 0;
 
-	constructor() {
-		super();
+	// Mixin-compatible: Colyseus Room takes (type, options); the loopback
+	// base takes nothing, and extra args are ignored there.
+	constructor(..._args: any[]) {
+		super(...(_args as []));
 		const maxPlayers = this.config.maxPlayers;
 		if (!Number.isInteger(maxPlayers) || maxPlayers < 1 || maxPlayers > 256) {
 			throw new Error("maxPlayers must be an integer from 1 to 256");
@@ -999,7 +1073,10 @@ export class VoxelRoom extends Room {
 		// Register the room's authoritative chat commands with the relay.
 		this.registerChatCommands();
 
-		this.chunkGen = new ChunkGenerationService();
+		this.chunkGen =
+			chunkGenerationFactory !== null
+				? chunkGenerationFactory()
+				: new ChunkGenerationService();
 		this.seed = this.config.seed;
 		this.chunkGen.setSeed(
 			this.seed,
@@ -1090,8 +1167,8 @@ export class VoxelRoom extends Room {
 				cached ?? (await this.worldStorage.loadPlayerPosition(name));
 
 			if (
-				client.state === ClientState.LEAVING ||
-				client.state === ClientState.CLOSED
+				client.state === CLIENT_STATE_LEAVING ||
+				client.state === CLIENT_STATE_CLOSED
 			) {
 				this.freeIndex(index);
 				return;
@@ -2271,7 +2348,7 @@ export class VoxelRoom extends Room {
 		this.protocolViolations.set(client.sessionId, count);
 		if (count >= MAX_PROTOCOL_VIOLATIONS) {
 			this.protocolViolations.delete(client.sessionId);
-			client.leave(CloseCode.WITH_ERROR, "Too many malformed packets");
+			void client.leave?.(CLOSE_CODE_WITH_ERROR, "Too many malformed packets");
 		}
 		return count;
 	}
@@ -3844,8 +3921,8 @@ export class VoxelRoom extends Room {
 	private isClientActive(client: Client): boolean {
 		return (
 			!this.disposing &&
-			client.state !== ClientState.LEAVING &&
-			client.state !== ClientState.CLOSED &&
+			client.state !== CLIENT_STATE_LEAVING &&
+			client.state !== CLIENT_STATE_CLOSED &&
 			this.players.has(client.sessionId)
 		);
 	}
@@ -4930,4 +5007,7 @@ export class VoxelRoom extends Room {
 		}
 		client.sendBytes("binary", enc.getBytes());
 	}
+};
 }
+
+export type VoxelRoomClass = ReturnType<typeof createVoxelRoomClass>;

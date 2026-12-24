@@ -302,7 +302,16 @@ export class NetClient {
 
 	worldName = "default";
 
-	constructor(private serverUrl: string = NetClient.defaultServerUrl()) {}
+	constructor(
+		private serverUrl: string = NetClient.defaultServerUrl(),
+		/**
+		 * Integrated in-tab server (solo): when set, connect() runs the
+		 * real VoxelRoom loopback-hosted in this tab instead of dialing a
+		 * network server. worldName is the room's storage world (its own
+		 * IndexedDB namespace, separate from singleplayer worlds).
+		 */
+		private readonly integrated: { worldName: string; seed: string } | null = null,
+	) {}
 
 	private static defaultServerUrl(): string {
 		if (typeof window === "undefined") {
@@ -325,6 +334,11 @@ export class NetClient {
 
 		this.playerName = playerName;
 		this.worldName = worldName;
+
+		if (this.integrated !== null) {
+			await this.connectIntegrated(playerName, this.roomGeneration);
+			return;
+		}
 
 		const client = new ColyseusSDK(this.serverUrl);
 		this.client = client;
@@ -365,6 +379,82 @@ export class NetClient {
 			}
 
 			console.error("[NetClient] Connection failed:", err);
+			throw err;
+		}
+	}
+
+	/**
+	 * Integrated solo mode: host the authoritative room in this tab and
+	 * talk to it through a fake Colyseus room object, so every manager
+	 * above (chunks, mobs, containers, stations) runs its unchanged
+	 * multiplayer path. The room chunk is imported lazily — singleplayer
+	 * and networked multiplayer never bundle it.
+	 */
+	private async connectIntegrated(
+		playerName: string,
+		generation: number,
+	): Promise<void> {
+		const integrated = this.integrated!;
+		try {
+			const { startIntegratedRoom } = await import(
+				"./Integrated/IntegratedRoom"
+			);
+			const host = await startIntegratedRoom(
+				integrated.worldName,
+				integrated.seed,
+			);
+
+			if (generation !== this.roomGeneration) {
+				await host.leave();
+				throw new Error("Connection superseded");
+			}
+
+			const fakeRoom: any = {
+				sessionId: host.client.sessionId,
+				onMessage: (
+					_type: string,
+					cb: (data: Uint8Array) => void,
+				) => {
+					host.client.onData = cb;
+				},
+				onLeave: (
+					cb: (code: number, reason?: string) => void,
+				) => {
+					host.client.onLeaveRequest = cb;
+				},
+				onError: (
+					cb: (code: number, message?: string) => void,
+				) => {
+					host.client.onErrorRequest = cb;
+				},
+				sendBytes: (_type: string, data: Uint8Array) => {
+					host.deliver(data);
+				},
+				leave: async () => {
+					await host.leave();
+				},
+			};
+
+			this.room = fakeRoom;
+			this.setupRoomHandlers(fakeRoom, generation);
+			await host.join(playerName);
+
+			if (generation !== this.roomGeneration) {
+				await host.leave();
+				throw new Error("Connection superseded");
+			}
+
+			this.connected = true;
+			this.callbacks.onConnected?.();
+			void this.uploadOwnSkin();
+		} catch (err) {
+			if (generation === this.roomGeneration) {
+				this.connected = false;
+				this.room = null;
+				this.client = null;
+				this.resetRemoteState();
+			}
+			console.error("[NetClient] Integrated connection failed:", err);
 			throw err;
 		}
 	}
