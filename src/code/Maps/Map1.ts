@@ -92,10 +92,23 @@ export class Map1 {
 			// Far tiles (LOD6+): real decimated geometry out to the horizon.
 			FarTileManager.init(Map1.engine, Map1.mainScene);
 			await WorldStorage.initialize();
-			new PlayerLoadingGate(Map1.mainScene, this.#player);
 		} catch (error) {
 			console.error("Error loading environment or textures:", error);
 		}
+	}
+
+	/**
+	 * Begin world loading: teleport the player to spawn and start streaming
+	 * chunks around them.
+	 *
+	 * Deliberately separate from asyncInit (which only builds the static
+	 * environment: atlas, distant terrain, far tiles, storage) so the caller
+	 * can wait for the server connection before the world starts loading.
+	 * The game is always server-backed now — the world should not stream
+	 * until the room is joined.
+	 */
+	public startLoading(): void {
+		new PlayerLoadingGate(Map1.mainScene, this.#player);
 	}
 
 	public static update(deltaMs: number = 16.67): void {

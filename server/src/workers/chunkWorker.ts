@@ -11,7 +11,11 @@ import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
 // Node-only loader (node:fs/promises + node:path). Must stay out of the
 // browser bundle, so it lives in WasmNoiseNode.ts rather than WasmNoise.ts.
 import { loadWasmNoiseFromFile } from "@/code/Lib/WasmNoiseNode";
-import { compressBlocks } from "../world/ChunkCompression.ts";
+import {
+	collectChunkTransferables,
+	finalizeBatch,
+	finalizeGenerated,
+} from "./chunkWorkerCore.ts";
 import { PendingTaskKindType } from "./workerProtocol.ts";
 
 type ChunkCoord = {
@@ -315,92 +319,50 @@ async function ensureInit(
 	}
 }
 
-function isTransferableBuffer(buffer: ArrayBufferLike): buffer is ArrayBuffer {
-	return buffer instanceof ArrayBuffer;
-}
-
 /**
- * Collects unique transferable buffers in O(n).
+ * Posts a message, transferring the finalized chunk's buffers when they are
+ * transferable ArrayBuffers (SAB-safe, whole-buffer-only, deduped — see
+ * chunkWorkerCore.collectChunkTransferables).
  */
-function collectBatchTransferables(
-	items: readonly FinalizedChunk[],
-): ArrayBuffer[] {
-	const transfer: ArrayBuffer[] = [];
-	const seen = new Set<ArrayBuffer>();
-
-	for (let i = 0; i < items.length; i++) {
-		const item = items[i];
-
-		const blocksBuffer = item.blocks.buffer;
-
-		if (isTransferableBuffer(blocksBuffer) && !seen.has(blocksBuffer)) {
-			seen.add(blocksBuffer);
-			transfer.push(blocksBuffer);
-		}
-
-		const lightBuffer = item.light.buffer;
-
-		if (isTransferableBuffer(lightBuffer) && !seen.has(lightBuffer)) {
-			seen.add(lightBuffer);
-			transfer.push(lightBuffer);
-		}
+function postResult(message: object, transfer: ArrayBuffer[]): void {
+	if (transfer.length === 0) {
+		workerPort.postMessage(message);
+	} else {
+		workerPort.postMessage(message, transfer);
 	}
-
-	return transfer;
-}
-
-/**
- * Posts a message with two potentially transferable typed-array buffers.
- */
-function postWithBuffers(
-	message: GenSuccess,
-	firstBuffer: ArrayBufferLike,
-	secondBuffer: ArrayBufferLike,
-): void {
-	const firstTransferable = isTransferableBuffer(firstBuffer);
-	const secondTransferable = isTransferableBuffer(secondBuffer);
-
-	if (firstTransferable) {
-		if (secondTransferable && secondBuffer !== firstBuffer) {
-			workerPort.postMessage(message, [firstBuffer, secondBuffer]);
-		} else {
-			workerPort.postMessage(message, [firstBuffer]);
-		}
-
-		return;
-	}
-
-	if (secondTransferable) {
-		workerPort.postMessage(message, [secondBuffer]);
-		return;
-	}
-
-	workerPort.postMessage(message);
 }
 
 async function handleRequest(request: GenRequest): Promise<void> {
 	try {
 		const activeGenerator = await ensureInit(request.seed, request.wasmEnabled);
 
-		const raw = activeGenerator.generateChunkData(
-			request.chunkX,
-			request.chunkY,
-			request.chunkZ,
+		const finalized = finalizeGenerated(
+			activeGenerator.generateChunkData(
+				request.chunkX,
+				request.chunkY,
+				request.chunkZ,
+			),
 		);
-
-		const compressed = compressBlocks(raw.blocks);
 
 		const message: GenSuccess = {
 			id: request.id,
 			kind: PendingTaskKindType.SINGLE,
-			blocks: compressed.data,
-			light: raw.light,
-			palette: compressed.palette,
-			isUniform: compressed.isUniform,
-			uniformBlockId: compressed.uniformBlockId,
+			blocks: finalized.blocks,
+			light: finalized.light,
+			palette: finalized.palette,
+			isUniform: finalized.isUniform,
+			uniformBlockId: finalized.uniformBlockId,
 		};
 
-		postWithBuffers(message, message.blocks.buffer, message.light.buffer);
+		postResult(
+			message,
+			collectChunkTransferables([
+				{
+					blocks: finalized.blocks,
+					light: finalized.light,
+				},
+			]),
+		);
 	} catch (error: unknown) {
 		postError(request.id, error);
 	}
@@ -410,32 +372,11 @@ async function handleBatchRequest(request: GenBatchRequest): Promise<void> {
 	try {
 		const activeGenerator = await ensureInit(request.seed, request.wasmEnabled);
 
-		const requestItems = request.items;
-		const itemCount = requestItems.length;
-		const items = new Array<FinalizedChunk>(itemCount);
-
 		/*
-		 * Preserve caller-provided ordering for terrain column-cache locality.
+		 * finalizeBatch preserves caller-provided ordering for terrain
+		 * column-cache locality.
 		 */
-		for (let i = 0; i < itemCount; i++) {
-			const coordinate = requestItems[i];
-
-			const raw = activeGenerator.generateChunkData(
-				coordinate.chunkX,
-				coordinate.chunkY,
-				coordinate.chunkZ,
-			);
-
-			const compressed = compressBlocks(raw.blocks);
-
-			items[i] = {
-				blocks: compressed.data,
-				light: raw.light,
-				palette: compressed.palette,
-				isUniform: compressed.isUniform,
-				uniformBlockId: compressed.uniformBlockId,
-			};
-		}
+		const items = finalizeBatch(activeGenerator, request.items);
 
 		const message: GenBatchSuccess = {
 			id: request.id,
@@ -443,13 +384,7 @@ async function handleBatchRequest(request: GenBatchRequest): Promise<void> {
 			items,
 		};
 
-		const transfer = collectBatchTransferables(items);
-
-		if (transfer.length === 0) {
-			workerPort.postMessage(message);
-		} else {
-			workerPort.postMessage(message, transfer);
-		}
+		postResult(message, collectChunkTransferables(items));
 	} catch (error: unknown) {
 		postError(request.id, error);
 	}
@@ -473,13 +408,7 @@ async function handleRelightRequest(request: RelightRequest): Promise<void> {
 			light,
 		};
 
-		const buffer = light.buffer;
-
-		if (isTransferableBuffer(buffer)) {
-			workerPort.postMessage(message, [buffer]);
-		} else {
-			workerPort.postMessage(message);
-		}
+		postResult(message, collectChunkTransferables([{ blocks: light, light }]));
 	} catch (error: unknown) {
 		postError(request.id, error);
 	}

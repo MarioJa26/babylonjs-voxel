@@ -1,7 +1,6 @@
 import type { SceneContext } from "@/code/Engine";
 import { onSceneDispose } from "@/code/Engine";
 import { getArrowTooltipStats } from "@/code/Entities/Arrow/ArrowTypes";
-import { getMayaDungeonEncounter } from "@/code/Entities/Maya/MayaDungeonEncounter";
 import { activeWorldSeedAsInt } from "@/code/Entities/Maya/TempleLootTable";
 import { isTouchDevice } from "@/code/Lib/DeviceProfile";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
@@ -69,20 +68,6 @@ function setBar(fill: HTMLDivElement, prev: number, pct: number): number {
 	if (pct === prev) return prev;
 	fill.style.transform = `scaleX(${pct / 100})`;
 	return pct;
-}
-
-/** Squared distance at which the Maya Guardian's health bar is shown. */
-const BOSS_BAR_RANGE = 40;
-const BOSS_BAR_RANGE_SQ = BOSS_BAR_RANGE * BOSS_BAR_RANGE;
-
-function bossDistanceSq(
-	pos: { x: number; y: number; z: number },
-	player: { x: number; y: number; z: number },
-): number {
-	const dx = pos.x - player.x;
-	const dy = pos.y - player.y;
-	const dz = pos.z - player.z;
-	return dx * dx + dy * dy + dz * dz;
 }
 
 type CrateCellSnapshot = {
@@ -536,48 +521,19 @@ export class PlayerHud {
 	}
 
 	/**
-	 * Drive the boss bar from the encounter system. Only shown while the boss is
-	 * close enough to matter, so walking away from a half-finished fight does
-	 * not leave it pinned on screen.
+	 * Drive the boss bar. The Maya dungeon encounter that produced live bosses
+	 * was singleplayer-only and has been removed — in the always-server-backed
+	 * game there is no client-side boss to track, so the bar never shows.
 	 */
 	private updateBossBar(): void {
 		const container = this.#bossBarContainer;
-		const fill = this.#bossBarFill;
-		if (!container || !fill) return;
+		if (!container) return;
 
-		// Gate on gamemode first: creative mode never shows the bar, and the
-		// check is cheaper than asking the encounter system for its boss.
-		if (this.#player.stats?.gamemode === Gamemodes.Creative) {
-			if (this.#prevBossPct >= 0) {
-				container.style.display = "none";
-				this.#prevBossPct = -1;
-			}
-			return;
+		// Nothing to show, but a previously-drawn bar must be cleared.
+		if (this.#prevBossPct >= 0) {
+			container.style.display = "none";
+			this.#prevBossPct = -1;
 		}
-
-		const boss = getMayaDungeonEncounter()?.getLiveBoss() ?? null;
-		const visible =
-			boss !== null &&
-			bossDistanceSq(boss.position, this.#player.position) <= BOSS_BAR_RANGE_SQ;
-
-		if (!visible) {
-			if (this.#prevBossPct >= 0) {
-				container.style.display = "none";
-				this.#prevBossPct = -1;
-			}
-			return;
-		}
-
-		// Guarded: updateStats runs every frame, and re-parsing "flex" into the
-		// inline style each time is pure CSSOM churn while the bar is already up.
-		if (container.style.display !== "flex") {
-			container.style.display = "flex";
-		}
-		this.#prevBossPct = setBar(
-			fill,
-			this.#prevBossPct,
-			statPct(boss.hp, boss.maxHp),
-		);
 	}
 
 	/**

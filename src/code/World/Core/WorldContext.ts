@@ -15,11 +15,6 @@ export const WORLD_ROUTE_PREFIX = "/world/";
 // the saved-servers list to a ws:// address; it carries no player name.
 export const SERVER_ROUTE_PREFIX = "/server/";
 
-// Integrated-server route: /integrated/<world-name>. Runs the authoritative
-// room in-tab (solo only); the world name shares singleplayer's identity
-// (seed/storage naming derived from it by the caller), just like /world/.
-export const INTEGRATED_ROUTE_PREFIX = "/integrated/";
-
 const APP_PREFIX = "b102";
 const WORLD_LOCAL_STORAGE_PREFIX = `${APP_PREFIX}.world.`;
 const MP_CACHE_PREFIX = "__mp__cache__";
@@ -108,24 +103,6 @@ export function getServerNameFromUrl(
 /** URL path for a saved server, e.g. `/server/localhost`. */
 export function serverPath(name: string): string {
 	return SERVER_ROUTE_PREFIX + encodeURIComponent(name);
-}
-
-/**
- * Parse the integrated-server world name from the URL path, e.g.
- * `/integrated/My%20World` -> `My World`. Null when not on that route.
- */
-export function getIntegratedWorldFromUrl(
-	pathname: string = currentPathname(),
-): string | null {
-	const raw = firstRouteSegment(pathname, INTEGRATED_ROUTE_PREFIX);
-	if (raw === null || raw.length === 0) return null;
-	const name = sanitizeWorldName(decodePathSegment(raw));
-	return isValidWorldName(name) ? name : null;
-}
-
-/** URL path for a world's integrated (in-tab server) session. */
-export function integratedPath(name: string): string {
-	return INTEGRATED_ROUTE_PREFIX + encodeURIComponent(name);
 }
 
 /**

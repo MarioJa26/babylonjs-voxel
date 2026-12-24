@@ -16,7 +16,6 @@ import {
 	serializeEntities,
 	serializeVoxelData,
 } from "../Storage/VoxelSerializer";
-import type { SpawnPosition } from "./SpawnPoint";
 import {
 	getServerNameFromUrl,
 	getWorldNameFromUrl,
@@ -270,27 +269,6 @@ class WorldStorageImpl {
 		}
 	}
 
-	async loadChunk(
-		chunkId: bigint,
-		options?: LoadChunkOptions,
-	): Promise<SavedChunkData | null> {
-		if (GLOBAL_VALUES.DISABLE_CHUNK_LOADING) return null;
-		const store = this.store ?? (await this.getStore());
-		if (!store) return null;
-
-		const [cx, cy, cz] = chunkIdToCoords(chunkId);
-		const includeVoxelData = options?.includeVoxelData ?? true;
-
-		if (!includeVoxelData) {
-			const exists = await store.hasChunk(cx, cy, cz);
-			return exists ? CHUNK_EXISTS_WITHOUT_BLOCKS : null;
-		}
-
-		const blob = await store.readChunk(cx, cy, cz);
-		if (!blob) return null;
-		return deserializeVoxelDataShared(blob);
-	}
-
 	/**
 	 * Build the storage read coordinates for a batch of chunk ids.
 	 *
@@ -509,54 +487,6 @@ class WorldStorageImpl {
 		await store.flush();
 	}
 
-	/**
-	 * Persist the prepared world spawn point so the spawn search/prepare step
-	 * never runs again for this world.
-	 */
-	async saveSpawnPoint(p: SpawnPosition): Promise<void> {
-		const store = this.store ?? (await this.getStore());
-		if (!store) return;
-		await store.setMeta("spawn", JSON.stringify(p));
-	}
-
-	/**
-	 * Load a previously prepared spawn point, or null if the world has not
-	 * had one prepared yet.
-	 */
-	async loadSpawnPoint(): Promise<SpawnPosition | null> {
-		const store = this.store ?? (await this.getStore());
-		if (!store) return null;
-		const v = await store.getMeta("spawn");
-		if (!v) return null;
-		try {
-			const p = JSON.parse(v) as Partial<SpawnPosition>;
-			if (
-				typeof p.x === "number" &&
-				typeof p.y === "number" &&
-				typeof p.z === "number"
-			) {
-				return { x: p.x, y: p.y, z: p.z };
-			}
-		} catch {
-			// ignore malformed payloads
-		}
-		return null;
-	}
-
-	/**
-	 * Explicitly wipe the local chunk store (IndexedDB + memory cache).
-	 *
-	 * Deliberately NOT called when connecting to a server anymore: the
-	 * per-server cache must persist and expand across sessions. Kept for
-	 * future explicit user-triggered resets.
-	 */
-	async clearLocalChunkCache(): Promise<void> {
-		const store = this.store ?? (await this.getStore());
-		if (!store) return;
-		// discardPendingWrites: queued local saves are wiped anyway, so
-		// commit-then-erase would be wasted I/O on reconnect.
-		await store.clear({ discardPendingWrites: true });
-	}
 }
 
 /**

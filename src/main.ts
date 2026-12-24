@@ -1,7 +1,6 @@
 import { enableWasmNoise } from "./code/Lib/WasmNoise";
 import { MainMenu } from "./code/UI/MainMenu";
 import {
-	getIntegratedWorldFromUrl,
 	getServerNameFromUrl,
 	getWorldNameFromUrl,
 } from "./code/World/Core/WorldContext";
@@ -53,12 +52,11 @@ async function main(): Promise<void> {
 
 	const serverName = getServerNameFromUrl();
 	const worldName = getWorldNameFromUrl();
-	const integratedName = getIntegratedWorldFromUrl();
-	const bootName = serverName ?? integratedName ?? worldName;
+	const bootName = serverName ?? worldName;
 
-	// /server/<nick> (multiplayer), /integrated/<name> (in-tab server) or
-	// /world/<name> (singleplayer) all boot the game; everything else shows
-	// the main menu. TestScene re-parses the URL and picks the mode.
+	// /server/<nick> (networked multiplayer) or /world/<name> (solo, the
+	// authoritative room runs in this tab) boot the game; everything else
+	// shows the main menu. TestScene re-parses the URL and picks the mode.
 	if (!bootName) {
 		const menu = new MainMenu();
 		menu.mount(document.body);

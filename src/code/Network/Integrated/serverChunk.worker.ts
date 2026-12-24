@@ -15,7 +15,11 @@ import {
 import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
 import { WorldGenerator } from "@/code/Generation/WorldGenerator";
 import { enableWasmNoise } from "@/code/Lib/WasmNoise";
-import { compressBlocks } from "../../../../server/src/world/ChunkCompression";
+import {
+	collectChunkTransferables,
+	finalizeBatch,
+	finalizeGenerated,
+} from "../../../../server/src/workers/chunkWorkerCore";
 import {
 	IntegratedTaskKind,
 	type ServerChunkRequest,
@@ -38,20 +42,17 @@ function post(
 	}
 }
 
-function exactBuffer(data: Uint8Array | Uint16Array): Transferable | null {
-	const buffer = data.buffer;
-	if (buffer instanceof SharedArrayBuffer) {
-		/*
-		 * SABs are not transferables — listing one in the transfer list
-		 * throws. They cross the worker boundary by reference anyway, so
-		 * just don't list it. (The generator allocates light maps as SABs
-		 * in isolated contexts; the worker keeps no reference afterwards.)
-		 */
-		return null;
-	}
-	return buffer.byteLength === data.byteLength && data.byteOffset === 0
-		? (buffer as Transferable)
-		: null;
+/**
+ * Transferables for one result. Reuses the shared SAB-safe/whole-buffer-only
+ * collection from chunkWorkerCore (which this in-tab worker previously
+ * duplicated with its own `exactBuffer` — and which had a subtler bug the
+ * shared version handles: a sub-view whose buffer is shared is not transferred).
+ */
+function singleTransferables(
+	blocks: Uint8Array | Uint16Array,
+	light: Uint8Array,
+): Transferable[] {
+	return collectChunkTransferables([{ blocks, light }]);
 }
 
 async function handleInit(seed: string, wasmEnabled: boolean): Promise<void> {
@@ -91,49 +92,25 @@ function handleTask(
 			throw new Error("serverChunk worker received a task before init");
 		}
 		if (request.kind === IntegratedTaskKind.Single) {
-			const raw = generator.generateChunkData(
-				request.chunkX,
-				request.chunkY,
-				request.chunkZ,
+			const result = finalizeGenerated(
+				generator.generateChunkData(
+					request.chunkX,
+					request.chunkY,
+					request.chunkZ,
+				),
 			);
-			const compressed = compressBlocks(raw.blocks);
-			const result = {
-				blocks: compressed.data,
-				light: raw.light,
-				palette: compressed.palette,
-				isUniform: compressed.isUniform,
-				uniformBlockId: compressed.uniformBlockId,
-			};
-			const transfer: Transferable[] = [];
-			const blocksBuffer = exactBuffer(result.blocks);
-			const lightBuffer = exactBuffer(result.light);
-			if (blocksBuffer) transfer.push(blocksBuffer);
-			if (lightBuffer && lightBuffer !== blocksBuffer) {
-				transfer.push(lightBuffer);
-			}
 			post(
 				{ type: "result", id: request.id, kind: request.kind, result },
-				transfer,
+				singleTransferables(result.blocks, result.light),
 			);
 			return;
 		}
 		if (request.kind === IntegratedTaskKind.Batch) {
-			const items = request.items.map((coord) => {
-				const raw = generator!.generateChunkData(
-					coord.chunkX,
-					coord.chunkY,
-					coord.chunkZ,
-				);
-				const compressed = compressBlocks(raw.blocks);
-				return {
-					blocks: compressed.data,
-					light: raw.light,
-					palette: compressed.palette,
-					isUniform: compressed.isUniform,
-					uniformBlockId: compressed.uniformBlockId,
-				};
-			});
-			post({ type: "result", id: request.id, kind: request.kind, items });
+			const items = finalizeBatch(generator, request.items);
+			post(
+				{ type: "result", id: request.id, kind: request.kind, items },
+				collectChunkTransferables(items),
+			);
 			return;
 		}
 		const light = generator.relightChunk(
@@ -144,10 +121,9 @@ function handleTask(
 			request.topSunlightMask,
 			request.neighborLight,
 		);
-		const lightBuffer = exactBuffer(light);
 		post(
 			{ type: "result", id: request.id, kind: request.kind, light },
-			lightBuffer ? [lightBuffer] : [],
+			collectChunkTransferables([{ blocks: light, light }]),
 		);
 	} catch (error) {
 		post({

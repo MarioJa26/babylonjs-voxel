@@ -8,17 +8,12 @@ import {
 	type SceneContext,
 	startEngine,
 	stopEngine,
-	vec3,
 } from "@/code/Engine";
 import { applyAudioSettings } from "./Audio/AudioManager";
 import { Arrow } from "./Entities/Arrow/Arrow";
 import { CustomBoat } from "./Entities/Boats/CustomBoat";
-import { createMayaDungeonEncounter } from "./Entities/Maya/MayaDungeonEncounter";
 import { preloadMobSkins } from "./Entities/Mobs/MobInstancePool";
-import { createMobCoordinator } from "./Entities/Mobs/MobSetup";
 import { GenerationParams } from "./Generation/NoiseAndParameters/GenerationParams";
-import { setTerrainSeed } from "./Generation/Surface/TerrainHeightMap";
-import { computeSeedAsInt } from "./Generation/WorldSeed";
 import { beginFrameClock } from "./Lib/FrameClock";
 import { FRAME_WORK_BUDGET } from "./Lib/FrameWorkBudget";
 import { Map1 } from "./Maps/Map1";
@@ -38,13 +33,7 @@ import { PlayerStatePersistence } from "./Player/State/PlayerStatePersistence";
 import { applyGameSettingsToEngine, loadGameSettings } from "./UI/GameSettings";
 import { installLightDebugTool } from "./World/Chunk/LightDebugTool";
 import { updateGlobalUniforms } from "./World/Chunk/Meshing/ChunkMesher";
-import { ensureDefaultInstance } from "./World/Chunk/Simulation/WaterSimulation";
-import { createFallbackSpawn } from "./World/Core/SpawnPoint";
-import {
-	getIntegratedWorldFromUrl,
-	getServerNameFromUrl,
-	worldSeedFor,
-} from "./World/Core/WorldContext";
+import { getServerNameFromUrl, worldSeedFor } from "./World/Core/WorldContext";
 import { WorldStorage } from "./World/Core/WorldStorage";
 import { SETTING_PARAMS } from "./World/Settings/SETTINGS_PARAMS";
 
@@ -146,19 +135,17 @@ export class TestScene {
 		scene.camera = playerCamera.playerCamera;
 
 		const serverNick = getServerNameFromUrl();
-		const integratedWorld = getIntegratedWorldFromUrl();
 
-		if (integratedWorld !== null) {
+		if (serverNick === null) {
+			// Solo world: the authoritative room runs in this tab.
 			await this.initMultiplayer(
 				engine,
 				scene,
 				player,
 				playerCamera,
 				null,
-				integratedWorld,
+				this.worldName,
 			);
-		} else if (serverNick === null) {
-			await this.initSingleplayer(engine, scene, player, playerCamera);
 		} else {
 			await this.initMultiplayer(
 				engine,
@@ -265,10 +252,17 @@ export class TestScene {
 		/*
 		 * Connection deliberately remains outside the scene-startup critical
 		 * path. Observe rejection so a failed join cannot become an unhandled
-		 * promise rejection.
+		 * promise rejection. The world only starts loading (player teleport
+		 * + chunk streaming) once the room is actually joined — see
+		 * Map1.startLoading — so a failed connection never streams a world.
 		 */
 		void networkManager
 			.connect(playerName, MULTIPLAYER_ROOM_NAME)
+			.then(() => {
+				if (!this.#disposed) {
+					map.startLoading();
+				}
+			})
 			.catch((error: unknown) => {
 				if (this.#disposed) {
 					return;
@@ -277,7 +271,7 @@ export class TestScene {
 				console.error("[TestScene] Multiplayer connection failed:", error);
 
 				networkManager.notifySystemMessage(
-					"Unable to connect to the multiplayer server. Start it with start.bat (or npm run launch), then connect again.",
+					"Unable to connect to the server. Check that it is running, then connect again.",
 				);
 			});
 
@@ -334,80 +328,6 @@ export class TestScene {
 				remoteItemManager.update(deltaMs);
 			},
 		);
-	}
-
-	private async initSingleplayer(
-		engine: EngineContext,
-		scene: SceneContext,
-		player: Player,
-		playerCamera: PlayerCamera,
-	): Promise<void> {
-		/*
-		 * worldSeedFor may normalize or hash the world name. Calculate it once
-		 * and share the result between terrain generation and encounter seeding.
-		 */
-		const worldSeed = worldSeedFor(this.worldName);
-
-		setTerrainSeed(worldSeed);
-
-		const map = new Map1(engine, scene, player);
-
-		await map.initPromise;
-
-		if (this.#disposed) {
-			return;
-		}
-
-		await ensureDefaultInstance();
-
-		if (this.#disposed) {
-			return;
-		}
-
-		this.initSharedPlayerSystems(scene, player);
-
-		createFallbackSpawn(0, 0);
-		player.respawn();
-
-		const persistence = new PlayerStatePersistence(
-			scene,
-			player,
-			this.worldName,
-		);
-
-		this.#playerStatePersistence = persistence;
-
-		/*
-		 * The mob systems may request the player position frequently. Reuse
-		 * one borrowed vector rather than allocating a new vector per query.
-		 */
-		const coordinatorPosition = vec3(0, 0, 0);
-
-		const getCoordinatorPosition = () => {
-			const position = player.position;
-
-			coordinatorPosition.x = position.x;
-			coordinatorPosition.y = position.y;
-			coordinatorPosition.z = position.z;
-
-			return coordinatorPosition;
-		};
-
-		createMobCoordinator(scene, getCoordinatorPosition);
-
-		/*
-		 * Maya temple dungeons are populated on the main thread from the
-		 * shared layout. Multiplayer servers own their encounter spawns.
-		 */
-		createMayaDungeonEncounter(
-			scene,
-			getCoordinatorPosition,
-			computeSeedAsInt(worldSeed),
-		);
-
-		this.registerFrameUpdate(engine, scene, player, playerCamera, (): void => {
-			persistence.update();
-		});
 	}
 
 	private initSharedPlayerSystems(scene: SceneContext, player: Player): void {
