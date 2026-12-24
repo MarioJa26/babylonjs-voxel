@@ -9,11 +9,11 @@
  * interactive chunks beat background warming.
  */
 
-import type { ChunkGenerationPool } from "../../../../server/src/world/ChunkGenerationService";
 import { TaskPriority } from "../../../../server/src/workers/workerProtocol";
+import type { ChunkGenerationPool } from "../../../../server/src/world/ChunkGenerationService";
 import {
-	IntegratedTaskKind,
 	type IntegratedChunkResult,
+	IntegratedTaskKind,
 	type ServerChunkRequest,
 	type ServerChunkResponse,
 } from "./serverChunkProtocol";
@@ -90,8 +90,7 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 			initWaits.push(
 				new Promise<void>((resolve, reject) => {
 					const timer = setTimeout(
-						() =>
-							reject(new Error("generation worker init timed out")),
+						() => reject(new Error("generation worker init timed out")),
 						30_000,
 					);
 					const wait = (event: MessageEvent<ServerChunkResponse>) => {
@@ -167,9 +166,7 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 			chunkZ,
 			blocks,
 			topSunlightMask,
-			neighborLight: neighborLight
-				? [...neighborLight]
-				: undefined,
+			neighborLight: neighborLight ? [...neighborLight] : undefined,
 		});
 	}
 
@@ -221,17 +218,29 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 		return null;
 	}
 
-	private onWorkerMessage(state: PoolWorker, message: ServerChunkResponse): void {
+	private onWorkerMessage(
+		state: PoolWorker,
+		message: ServerChunkResponse,
+	): void {
 		state.busy = false;
 		if (message.type === "result") {
 			const pending = this.pending.get(message.id);
 			this.pending.delete(message.id);
 			if (pending) {
-				if (pending.kind === IntegratedTaskKind.Single && message.kind === IntegratedTaskKind.Single) {
+				if (
+					pending.kind === IntegratedTaskKind.Single &&
+					message.kind === IntegratedTaskKind.Single
+				) {
 					pending.resolve(message.result as never);
-				} else if (pending.kind === IntegratedTaskKind.Batch && message.kind === IntegratedTaskKind.Batch) {
+				} else if (
+					pending.kind === IntegratedTaskKind.Batch &&
+					message.kind === IntegratedTaskKind.Batch
+				) {
 					pending.resolve(message.items as never);
-				} else if (pending.kind === IntegratedTaskKind.Relight && message.kind === IntegratedTaskKind.Relight) {
+				} else if (
+					pending.kind === IntegratedTaskKind.Relight &&
+					message.kind === IntegratedTaskKind.Relight
+				) {
 					pending.resolve(message.light as never);
 				} else {
 					pending.reject(new Error("generation worker task kind mismatch"));

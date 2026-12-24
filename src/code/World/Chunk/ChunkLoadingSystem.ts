@@ -239,6 +239,11 @@ const processScheduler: ChunkProcessScheduler = new ChunkProcessScheduler({
 	hasChunkBoundEntities: (chunk): boolean =>
 		chunkEntityRegistry.hasChunkBoundEntities(chunk),
 
+	// In remote mode the apply stage discards every stored blob, so reading
+	// them from the local chunk store is pure I/O waste — skip the stage.
+	storageReadsEnabled: (): boolean =>
+		!ChunkWorkerPool.getInstance().isRemoteGenerationEnabled(),
+
 	applyLoadedChunkFromSavedData,
 	applyHydratedChunkFromSavedData,
 

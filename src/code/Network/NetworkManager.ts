@@ -64,6 +64,7 @@ import {
 } from "@/code/World/Explosion/ExplosionEvents";
 import { FarTileManager } from "@/code/World/FarTiles/FarTileManager";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
+import { setRemoteCrateInsertHandler } from "@/code/World/Machines/MachineTransfer";
 import { RemoteChunkProvider } from "./chunk/RemoteChunkProvider";
 import { MultiplayerHUD } from "./MultiplayerHUD";
 import { NetClient, type RemotePlayer } from "./NetClient";
@@ -74,7 +75,6 @@ import {
 	BlockEditRejectReason,
 	type ExplosionData,
 } from "./protocol/messages";
-import { setRemoteCrateInsertHandler } from "@/code/World/Machines/MachineTransfer";
 import { RemoteContainerManager } from "./Remote/RemoteContainerManager";
 import { RemotePlayerRenderer } from "./Remote/RemotePlayerRenderer";
 import { RemoteStationManager } from "./Remote/RemoteStationManager";

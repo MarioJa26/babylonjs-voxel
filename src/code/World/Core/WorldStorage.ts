@@ -486,7 +486,6 @@ class WorldStorageImpl {
 		if (!store) return;
 		await store.flush();
 	}
-
 }
 
 /**

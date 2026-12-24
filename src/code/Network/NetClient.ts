@@ -310,7 +310,10 @@ export class NetClient {
 		 * network server. worldName is the room's storage world (its own
 		 * IndexedDB namespace, separate from singleplayer worlds).
 		 */
-		private readonly integrated: { worldName: string; seed: string } | null = null,
+		private readonly integrated: {
+			worldName: string;
+			seed: string;
+		} | null = null,
 	) {}
 
 	private static defaultServerUrl(): string {
@@ -411,20 +414,13 @@ export class NetClient {
 
 			const fakeRoom: any = {
 				sessionId: host.client.sessionId,
-				onMessage: (
-					_type: string,
-					cb: (data: Uint8Array) => void,
-				) => {
+				onMessage: (_type: string, cb: (data: Uint8Array) => void) => {
 					host.client.onData = cb;
 				},
-				onLeave: (
-					cb: (code: number, reason?: string) => void,
-				) => {
+				onLeave: (cb: (code: number, reason?: string) => void) => {
 					host.client.onLeaveRequest = cb;
 				},
-				onError: (
-					cb: (code: number, message?: string) => void,
-				) => {
+				onError: (cb: (code: number, message?: string) => void) => {
 					host.client.onErrorRequest = cb;
 				},
 				sendBytes: (_type: string, data: Uint8Array) => {
@@ -1176,10 +1172,7 @@ export class NetClient {
 	sendContainerInsert(x: number, y: number, z: number, itemId: number): void {
 		const room = this.getConnectedRoom();
 		if (room === null) return;
-		room.sendBytes(
-			"binary",
-			encodeContainerInsert({ x, y, z, itemId }),
-		);
+		room.sendBytes("binary", encodeContainerInsert({ x, y, z, itemId }));
 	}
 
 	sendContainerClose(x: number, y: number, z: number): void {

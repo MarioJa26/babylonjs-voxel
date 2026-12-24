@@ -55,6 +55,17 @@ export interface ChunkProcessSchedulerAdapter {
 	unloadChunkBoundEntitiesForChunk(chunk: Chunk): Promise<void>;
 	/** Fast path: when false, skip the await + withIoTimeout + markSuspend/markResume. */
 	hasChunkBoundEntities?(chunk: Chunk): boolean;
+	/**
+	 * Whether the LoadFromStorage stage should read from the local chunk store.
+	 *
+	 * In remote mode (in-tab server or networked MP) the server is authoritative
+	 * and `applyLoadedChunkFromSavedData` discards every stored blob, routing the
+	 * chunk to the server instead. Reading them at all is wasted IndexedDB I/O —
+	 * the exact data would be thrown away. When false, the LoadFromStorage stage
+	 * is skipped entirely and the maps stay empty (the apply stage sees nothing
+	 * to apply and queues generation, as it already does in remote mode).
+	 */
+	storageReadsEnabled(): boolean;
 
 	applyLoadedChunkFromSavedData(
 		state: InFlightProcessState,
@@ -765,6 +776,19 @@ export class ChunkProcessScheduler {
 
 						this._nearIdScratch.length = 0;
 						this._farIdScratch.length = 0;
+
+						/*
+						 * Remote mode: the server owns chunk data, and the apply
+						 * stage discards every stored blob it would find (see
+						 * applyLoadedChunkFromSavedData). Skip the read entirely
+						 * — the maps stay empty, the apply stage applies nothing,
+						 * and each chunk falls through to server generation.
+						 */
+						if (!this.adapter.storageReadsEnabled()) {
+							this.beginSlice(state);
+							state.stage = ProcessStage.ApplyLoadedChunks;
+							break;
+						}
 
 						for (
 							let i = 0, length = state.nearRequests.length;

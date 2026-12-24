@@ -43,16 +43,36 @@ function post(
 }
 
 /**
- * Transferables for one result. Reuses the shared SAB-safe/whole-buffer-only
- * collection from chunkWorkerCore (which this in-tab worker previously
- * duplicated with its own `exactBuffer` — and which had a subtler bug the
- * shared version handles: a sub-view whose buffer is shared is not transferred).
+ * Transferables for one single-chunk result: at most two buffers, so the
+ * dedup is a plain identity check. Inlined (rather than calling the shared
+ * collectChunkTransferables) because the per-chunk path is hot and the shared
+ * collector allocates a Set + array that two buffers don't need. Same rules:
+ * ArrayBuffer only (SABs cross by reference), whole-buffer-only (offset 0,
+ * full length).
  */
 function singleTransferables(
 	blocks: Uint8Array | Uint16Array,
 	light: Uint8Array,
 ): Transferable[] {
-	return collectChunkTransferables([{ blocks, light }]);
+	const transfer: Transferable[] = [];
+	const blocksBuffer = blocks.buffer;
+	if (
+		blocksBuffer instanceof ArrayBuffer &&
+		blocksBuffer.byteLength === blocks.byteLength &&
+		blocks.byteOffset === 0
+	) {
+		transfer.push(blocksBuffer);
+	}
+	const lightBuffer = light.buffer;
+	if (
+		lightBuffer instanceof ArrayBuffer &&
+		lightBuffer.byteLength === light.byteLength &&
+		light.byteOffset === 0 &&
+		lightBuffer !== blocksBuffer
+	) {
+		transfer.push(lightBuffer);
+	}
+	return transfer;
 }
 
 async function handleInit(seed: string, wasmEnabled: boolean): Promise<void> {

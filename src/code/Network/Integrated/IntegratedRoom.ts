@@ -10,6 +10,7 @@
  * bundle never includes the server room.
  */
 
+import { initServerConfig } from "../../../../server/src/config/ServerConfig";
 import {
 	createVoxelRoomClass,
 	setChunkGenerationFactory,
@@ -17,7 +18,6 @@ import {
 	type VoxelRoomClient,
 	type VoxelRoomInstance,
 } from "../../../../server/src/rooms/VoxelRoom";
-import { initServerConfig } from "../../../../server/src/config/ServerConfig";
 import { ChunkGenerationService } from "../../../../server/src/world/ChunkGenerationService";
 import { BrowserChunkPool } from "./BrowserChunkPool";
 
@@ -47,6 +47,12 @@ export class LoopbackRoomClient implements VoxelRoomClient {
 
 export class IntegratedRoomBase implements VoxelRoomBase {
 	maxClients = 4;
+	/**
+	 * No wire in a loopback, so chunk bytes are sent raw instead of being
+	 * deflated here and inflated in the same process. The client already
+	 * decodes the raw ChunkData/ChunkDataBatch message types.
+	 */
+	deflateChunks = false;
 	private readonly clientSet = new Set<LoopbackRoomClient>();
 	private binaryHandler:
 		| ((client: VoxelRoomClient, data: Uint8Array) => void)

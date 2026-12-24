@@ -53,6 +53,16 @@ export interface VoxelRoomBase {
 		data: Uint8Array,
 		options?: { except?: VoxelRoomClient },
 	): void;
+	/**
+	 * When set to false, chunk data is sent RAW (no deflate). Absent or true
+	 * means "deflate when the runtime supports it" — the real network server.
+	 *
+	 * The integrated in-tab loopback sets this false: there is no wire to
+	 * compress for, so deflating and then inflating the bytes in the same
+	 * process is pure waste. The client already decodes the raw
+	 * ChunkData/ChunkDataBatch message types, so no client change is needed.
+	 */
+	deflateChunks?: boolean;
 }
 
 /**
@@ -2742,7 +2752,8 @@ return class VoxelRoom extends Base {
 		const count = chunks.length;
 		if (count === 0) return;
 
-		if (!deflateSupported()) {
+		// Loopback (no wire) or an unsupported codec both send raw.
+		if (this.deflateChunks === false || !deflateSupported()) {
 			let groupStart = 0;
 			let size = 0;
 
@@ -3970,7 +3981,7 @@ return class VoxelRoom extends Base {
 				);
 			}
 
-			if (!deflateSupported()) {
+			if (this.deflateChunks === false || !deflateSupported()) {
 				client.sendBytes("binary", encodeChunkData(chunk));
 				return;
 			}
