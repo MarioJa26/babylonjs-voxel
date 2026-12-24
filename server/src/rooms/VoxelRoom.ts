@@ -35,6 +35,7 @@ import {
 	BLOCK_EDIT_ENTRY_BYTES,
 	decodeArrowShootInto,
 	decodeContainerCloseInto,
+	decodeContainerInsertInto,
 	decodeContainerOpenInto,
 	decodeContainerSetSlotInto,
 	decodeExplosionInto,
@@ -91,6 +92,7 @@ import {
 	BlockEditRejectReason,
 	type ChatMessageData,
 	type ContainerCloseData,
+	type ContainerInsertData,
 	type ContainerOpenData,
 	ContainerRejectReason,
 	type ContainerSetSlotData,
@@ -884,6 +886,12 @@ export class VoxelRoom extends Room {
 		y: 0,
 		z: 0,
 	};
+	private readonly containerInsertScratch: ContainerInsertData = {
+		x: 0,
+		y: 0,
+		z: 0,
+		itemId: 0,
+	};
 	// Reusable decode targets for the station family, in the house style for hot
 	// binary paths: zero allocation per message.
 	private readonly stationOpenScratch: StationOpenData = {
@@ -1026,6 +1034,7 @@ export class VoxelRoom extends Room {
 		this.containerStore = new ServerContainerStore(
 			this.worldStorage,
 			this.seedAsInt,
+			maxStackForItemId,
 		);
 		this.stationStore = new ServerStationStore(
 			this.worldStorage,
@@ -3450,6 +3459,24 @@ export class VoxelRoom extends Room {
 				break;
 			}
 
+			case MessageType.ContainerInsert: {
+				const insert = decodeContainerInsertInto(
+					dec,
+					this.containerInsertScratch,
+				);
+				if (!this.players.has(client.sessionId)) return;
+				if (!this.isValidContainerCoords(insert)) return;
+				// Async (LevelDB load-through) — copy the fields out of the
+				// scratch before awaiting, the next message reuses it.
+				void this.handleContainerInsert(
+					insert.x,
+					insert.y,
+					insert.z,
+					insert.itemId,
+				);
+				break;
+			}
+
 			case MessageType.StationOpen: {
 				const open = decodeStationOpenInto(dec, this.stationOpenScratch);
 				void this.handleStationOpen(client, open.x, open.y, open.z);
@@ -4667,6 +4694,99 @@ export class VoxelRoom extends Room {
 		for (const sessionId of viewers) {
 			this.sendToSession(sessionId, update);
 		}
+	}
+
+	/**
+	 * One item handed to a crate by a belt/machine (client-side machine
+	 * runtime, server-owned crate). No viewer or reach requirement — the
+	 * belt already removed the item from its line, and factories keep
+	 * running while their owner is away — but the block must still be a
+	 * crate. A refused insert (crate gone or full) drops the item as a
+	 * world item at the crate instead of deleting it: the client removed
+	 * it from the belt optimistically, so the server owes it a landing
+	 * spot either way.
+	 */
+	private async handleContainerInsert(
+		x: number,
+		y: number,
+		z: number,
+		itemId: number,
+	): Promise<void> {
+		if (
+			!Number.isInteger(itemId) ||
+			itemId < 1 ||
+			itemId > MAX_CONTAINER_ITEM_ID
+		) {
+			return;
+		}
+		if (this.getAuthoritativeBlock(x, y, z) !== BlockType.WoodCrate) {
+			this.dropRejectedInsert(x, y, z, itemId);
+			return;
+		}
+		await this.containerStore.open(x, y, z);
+		// Re-validate after the await: the crate may have been broken while
+		// its contents loaded from storage.
+		if (this.getAuthoritativeBlock(x, y, z) !== BlockType.WoodCrate) {
+			this.dropRejectedInsert(x, y, z, itemId);
+			return;
+		}
+		const result = this.containerStore.insertOne(x, y, z, itemId);
+		if (result === null) {
+			this.dropRejectedInsert(x, y, z, itemId);
+			return;
+		}
+		const { container, row, col } = result;
+		const stored = container.slots[row * container.width + col];
+		const update = encodeContainerSlotUpdate({
+			x,
+			y,
+			z,
+			version: container.version,
+			row,
+			col,
+			itemId: stored.itemId,
+			stackSize: stored.stackSize,
+		});
+		const viewers = this.containerViewers.get(containerKey(x, y, z));
+		if (viewers !== undefined) {
+			for (const sessionId of viewers) {
+				this.sendToSession(sessionId, update);
+			}
+		}
+	}
+
+	/** Land a refused belt insert as a world item at the crate position. */
+	private dropRejectedInsert(
+		x: number,
+		y: number,
+		z: number,
+		itemId: number,
+	): void {
+		const item = this.itemSim.add(
+			itemId,
+			1,
+			x + 0.5,
+			y + 0.5,
+			z + 0.5,
+			(Math.random() - 0.5) * 1.5,
+			2,
+			(Math.random() - 0.5) * 1.5,
+		);
+		this.broadcastBytes(
+			"binary",
+			encodeItemSpawn({
+				id: item.id,
+				itemId: item.itemId,
+				stackSize: item.stackSize,
+				x: item.x,
+				y: item.y,
+				z: item.z,
+				vx: item.vx,
+				vy: item.vy,
+				vz: item.vz,
+			}),
+			{},
+		);
 	}
 
 	/**

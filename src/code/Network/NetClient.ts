@@ -26,6 +26,7 @@ import {
 	decodeWorldConfigInto,
 	encodeArrowShoot,
 	encodeContainerClose,
+	encodeContainerInsert,
 	encodeContainerOpen,
 	encodeContainerSetSlot,
 	encodeExplosion,
@@ -1078,6 +1079,16 @@ export class NetClient {
 		room.sendBytes(
 			"binary",
 			encodeContainerSetSlot({ x, y, z, row, col, itemId, stackSize }),
+		);
+	}
+
+	/** Belt/machine sink (client-side machine runtime): hand one item to a crate. */
+	sendContainerInsert(x: number, y: number, z: number, itemId: number): void {
+		const room = this.getConnectedRoom();
+		if (room === null) return;
+		room.sendBytes(
+			"binary",
+			encodeContainerInsert({ x, y, z, itemId }),
 		);
 	}
 

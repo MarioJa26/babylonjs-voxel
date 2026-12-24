@@ -74,6 +74,7 @@ import {
 	BlockEditRejectReason,
 	type ExplosionData,
 } from "./protocol/messages";
+import { setRemoteCrateInsertHandler } from "@/code/World/Machines/MachineTransfer";
 import { RemoteContainerManager } from "./Remote/RemoteContainerManager";
 import { RemotePlayerRenderer } from "./Remote/RemotePlayerRenderer";
 import { RemoteStationManager } from "./Remote/RemoteStationManager";
@@ -268,6 +269,12 @@ export class NetworkManager {
 		this.chunkProvider = new RemoteChunkProvider(this.client);
 		this.containers = new RemoteContainerManager(this.client);
 		this.stations = new RemoteStationManager(this.client);
+		// Belts/machines run client-side even here, but crates are
+		// server-owned: route their inserts to the server instead of the
+		// local block-inventory store (which made stored items vanish).
+		setRemoteCrateInsertHandler((x, y, z, itemId) =>
+			this.containers.sendInsert(x, y, z, itemId),
+		);
 		this.initializeCanvas();
 	}
 
@@ -1231,6 +1238,7 @@ export class NetworkManager {
 		workerPool.disableRemoteMode();
 
 		this.client.disconnect();
+		setRemoteCrateInsertHandler(null);
 		this.containers.dispose();
 		this.stations.dispose();
 		this.renderer.dispose();

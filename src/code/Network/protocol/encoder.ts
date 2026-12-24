@@ -17,6 +17,7 @@ import {
 	type ChatMessageData,
 	ChunkResultKind,
 	type ContainerCloseData,
+	type ContainerInsertData,
 	type ContainerOpenData,
 	type ContainerRejectedData,
 	type ContainerSetSlotData,
@@ -2185,6 +2186,7 @@ export function decodeItemPickupRejectedInto(
 // ContainerSetSlot (C→S):     [type:1][x:i32][y:i32][z:i32][row:u8][col:u8][itemId:u16][stack:u16]
 // ContainerSlotUpdate (S→C):  [type:1][x:i32][y:i32][z:i32][version:u32][row:u8][col:u8][itemId:u16][stack:u16]
 // ContainerClose (C→S):       [type:1][x:i32][y:i32][z:i32]
+// ContainerInsert (C→S):      [type:1][x:i32][y:i32][z:i32][itemId:u16]
 // ContainerRejected (S→C):    [type:1][x:i32][y:i32][z:i32][reason:u8]
 // ---------------------------------------------------------------------------
 
@@ -2329,6 +2331,23 @@ export function decodeContainerCloseInto(
 	target: ContainerCloseData,
 ): typeof target {
 	return dec.readCoordsInto(target);
+}
+
+export function encodeContainerInsert(data: ContainerInsertData): Uint8Array {
+	const enc = new BinaryEncoder(17);
+	enc.writeUint8(MessageType.ContainerInsert);
+	enc.writeCoords(data.x, data.y, data.z);
+	enc.writeUint16(data.itemId);
+	return enc.getBytes();
+}
+
+export function decodeContainerInsertInto(
+	dec: BinaryDecoder,
+	target: ContainerInsertData,
+): typeof target {
+	dec.readCoordsInto(target);
+	target.itemId = dec.readUint16();
+	return target;
 }
 
 export function encodeContainerRejected(

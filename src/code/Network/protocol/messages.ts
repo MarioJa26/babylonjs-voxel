@@ -108,6 +108,7 @@ export const MessageType = {
 	StationRejected: 0x3b, // S->C: open/write refused, forces UI close
 	StationClaimResult: 0x3c, // C->S: take the server-owned result stack
 	StationResultClaimed: 0x3d, // S->C: result handed to the claiming client
+	ContainerInsert: 0x3e, // C->S: belt/machine hands one item to the crate at (x, y, z)
 } as const;
 
 export type MessageType = (typeof MessageType)[keyof typeof MessageType];
@@ -473,6 +474,21 @@ export interface ContainerCloseData {
 	x: number;
 	y: number;
 	z: number;
+}
+
+/**
+ * C→S: hand one item to the crate at a block position (belt/machine sink).
+ * The server picks the slot (first empty or matching non-full, row-major —
+ * the same rule the singleplayer insert uses), bumps the crate version and
+ * fans the resulting ContainerSlotUpdate out to viewers. Unlike
+ * ContainerSetSlot this needs no viewer registration and no reach check:
+ * belts keep running while their owner is away from the crate.
+ */
+export interface ContainerInsertData {
+	x: number;
+	y: number;
+	z: number;
+	itemId: number;
 }
 
 /** Why the server refused a container open/write. */

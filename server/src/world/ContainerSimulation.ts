@@ -144,6 +144,12 @@ export class ServerContainerStore {
 	constructor(
 		private readonly storage: ServerWorldStorage,
 		private readonly seedAsInt: number = 0,
+		/**
+		 * Resolves an item's stack ceiling for belt/machine inserts. The room
+		 * passes its held-item table; the default keeps the store usable
+		 * headless (every item at the 64 default, like stations).
+		 */
+		private readonly maxStackForItem: (itemId: number) => number = () => 64,
 	) {}
 
 	/**
@@ -331,6 +337,59 @@ export class ServerContainerStore {
 
 		this.persist(container);
 		return container;
+	}
+
+	/**
+	 * Hand one item to a loaded crate (belt/machine sink): the first slot in
+	 * row-major order that is empty or already holds this item below its
+	 * stack ceiling takes it — the same rule the singleplayer insert in
+	 * MachineTransfer uses, so a belt line behaves identically in both
+	 * modes. Returns the slot that changed (for viewer fan-out), or null
+	 * when the crate is not loaded or has no room.
+	 */
+	insertOne(
+		x: number,
+		y: number,
+		z: number,
+		itemId: number,
+	): { container: ServerContainer; row: number; col: number } | null {
+		const container = this.containers.get(containerKey(x, y, z));
+		if (container === undefined) return null;
+		if (
+			!Number.isInteger(itemId) ||
+			itemId < 1 ||
+			itemId > MAX_CONTAINER_ITEM_ID
+		) {
+			return null;
+		}
+
+		const maxStack = Math.min(
+			this.maxStackForItem(itemId),
+			MAX_CONTAINER_STACK,
+		);
+		let acceptedIndex = -1;
+		for (let i = 0; i < container.slots.length; i++) {
+			const slot = container.slots[i];
+			if (slot.itemId === 0) {
+				container.slots[i] = { itemId, stackSize: 1 };
+				acceptedIndex = i;
+				break;
+			}
+			if (slot.itemId === itemId && slot.stackSize < maxStack) {
+				slot.stackSize++;
+				acceptedIndex = i;
+				break;
+			}
+		}
+		if (acceptedIndex < 0) return null;
+
+		container.version = (container.version + 1) >>> 0;
+		this.persist(container);
+		return {
+			container,
+			row: Math.floor(acceptedIndex / container.width),
+			col: acceptedIndex % container.width,
+		};
 	}
 
 	/**

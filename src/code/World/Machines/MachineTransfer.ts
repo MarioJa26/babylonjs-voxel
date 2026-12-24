@@ -39,6 +39,32 @@ import {
 	type MachineRecord,
 } from "./MachineTypes";
 
+/**
+ * Multiplayer insert sink for server-owned blocks (crates), installed by
+ * NetworkManager while connected and cleared on disconnect. The machine
+ * runtime is client-owned in every mode, but crate contents are
+ * server-owned in multiplayer: inserting into the local block-inventory
+ * store there accepted the item off the belt into a store the server
+ * never reads — the item simply vanished. When a handler is installed,
+ * crate inserts go through it (one item per call, like the local path)
+ * and station inserts refuse outright (no server insert message yet),
+ * so nothing is ever silently swallowed. Null in singleplayer.
+ */
+export type RemoteCrateInsertHandler = (
+	x: number,
+	y: number,
+	z: number,
+	itemId: number,
+) => boolean;
+
+let remoteCrateInsertHandler: RemoteCrateInsertHandler | null = null;
+
+export function setRemoteCrateInsertHandler(
+	handler: RemoteCrateInsertHandler | null,
+): void {
+	remoteCrateInsertHandler = handler;
+}
+
 /** Whether the record last returned by getLiveRecord came from the store. */
 let liveFromStore = false;
 /** Host of that store record (null = the world store). */
@@ -211,6 +237,11 @@ export function tryInsertInto(
 	// Station: feed its input slot.
 	const stationKind = stationKindForBlock(blockId);
 	if (stationKind !== undefined) {
+		// Multiplayer stations are server-owned too (see the crate branch
+		// below), and there is no server insert message for them yet —
+		// refuse rather than write the local store the server never sees.
+		// The item stays on its belt, visibly jammed, instead of vanishing.
+		if (remoteCrateInsertHandler !== null) return 0;
 		const state = getStationState(x, y, z, stationKind);
 		const maxStack = getItemMaxStack(stack.itemId);
 		if (
@@ -231,6 +262,15 @@ export function tryInsertInto(
 	// take the first empty one, whichever comes first - never scan the whole
 	// crate looking for a stack while an earlier slot could accept the item.
 	if (blockId === BlockType.WoodCrate) {
+		// Multiplayer: the crate is server-owned, so the item must land
+		// there — writing the local store here took it off the belt into
+		// storage the server never reads (the reported "item disappears
+		// on a server" bug). The handler sends one ContainerInsert per
+		// item and reports false while disconnected, in which case the
+		// item stays on the belt.
+		if (remoteCrateInsertHandler !== null) {
+			return remoteCrateInsertHandler(x, y, z, stack.itemId) ? 1 : 0;
+		}
 		const inv = getBlockInventory(x, y, z);
 		const maxStack = getItemMaxStack(stack.itemId);
 		for (const row of inv.slots) {

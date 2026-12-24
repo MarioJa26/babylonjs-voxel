@@ -137,6 +137,19 @@ export class RemoteContainerManager {
 		this.client.sendContainerClose(x, y, z);
 	}
 
+	/**
+	 * Hand one item to the crate (belt/machine sink). Fire-and-forget from
+	 * the caller's side: the server applies the same first-empty-or-matching
+	 * slot rule as the singleplayer insert, persists, and fans the slot
+	 * update out to viewers. Returns false when disconnected so the caller
+	 * keeps the item on its belt instead of losing it.
+	 */
+	sendInsert(x: number, y: number, z: number, itemId: number): boolean {
+		if (!this.client.isConnected) return false;
+		this.client.sendContainerInsert(x, y, z, itemId);
+		return true;
+	}
+
 	private handleBinaryMessage(data: Uint8Array): void {
 		if (data.byteLength < 1) return;
 
