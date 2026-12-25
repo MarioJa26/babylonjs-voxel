@@ -250,6 +250,7 @@ export class PlayerLoopController {
 	#lastDebugHudUpdateMs = 0;
 	#mainThreadMs = 0;
 	static readonly DEBUG_HUD_INTERVAL_MS = 1250;
+	static readonly DEBUG_HUD_SPIKE_INTERVAL_MS = 250;
 
 	#lastProfilerReportMs = 0;
 	#cachedReport: ReturnType<typeof frameProfiler.report> | null = null;
@@ -259,6 +260,8 @@ export class PlayerLoopController {
 	static readonly SLOW_FRAME_SAMPLE_MS = 24;
 
 	#previousOnChunkLoaded: typeof Chunk.onChunkLoaded | null = null;
+
+	#chunkHookInstalled = false;
 
 	#blockTickScheduler = BlockTickScheduler.getInstance();
 	#randomTickEngine = new RandomTickEngine((x, y, z, blockId) => {
@@ -315,6 +318,7 @@ export class PlayerLoopController {
 		this.#offSpawnPrepared = onSpawnPrepared(() => this.#installStreaming());
 
 		this.#previousOnChunkLoaded = Chunk.onChunkLoaded;
+		this.#chunkHookInstalled = true;
 		Chunk.onChunkLoaded = (chunk: Chunk) => {
 			this.#previousOnChunkLoaded?.(chunk);
 			this.#occlusionCuller.incrementalAdd(chunk);
@@ -567,20 +571,31 @@ export class PlayerLoopController {
 		this.#commitFrame(deltaMs, frameStart);
 	}
 
+	#commitDeltaMs = 0;
+	#commitStartMs = 0;
+
 	#commitFrame(deltaMs: number, frameStart: number): void {
-		queueMicrotask(() => {
-			if (this.#disposed) {
-				return;
-			}
-
-			if (this.#pendingGpuLagMs > 0) {
-				frameProfiler.noteSectionValue("gpuLag", this.#pendingGpuLagMs);
-				this.#pendingGpuLagMs = 0;
-			}
-
-			frameProfiler.endFrame(deltaMs, performance.now() - frameStart);
-		});
+		this.#commitDeltaMs = deltaMs;
+		this.#commitStartMs = frameStart;
+		queueMicrotask(this.#flushFrame);
 	}
+
+	// Bound once so committing a frame does not allocate a closure.
+	#flushFrame = (): void => {
+		if (this.#disposed) {
+			return;
+		}
+
+		if (this.#pendingGpuLagMs > 0) {
+			frameProfiler.noteSectionValue("gpuLag", this.#pendingGpuLagMs);
+			this.#pendingGpuLagMs = 0;
+		}
+
+		frameProfiler.endFrame(
+			this.#commitDeltaMs,
+			performance.now() - this.#commitStartMs,
+		);
+	};
 
 	public dispose(): void {
 		this.#disposed = true;
@@ -592,8 +607,11 @@ export class PlayerLoopController {
 			this.#offSpawnPrepared();
 			this.#offSpawnPrepared = null;
 		}
-		if (this.#previousOnChunkLoaded !== null) {
-			Chunk.onChunkLoaded = this.#previousOnChunkLoaded;
+		// A null previous hook must be restored too, or the static keeps this
+		// controller (and everything it references) alive.
+		if (this.#chunkHookInstalled) {
+			this.#chunkHookInstalled = false;
+			Chunk.onChunkLoaded = this.#previousOnChunkLoaded!;
 			this.#previousOnChunkLoaded = null;
 		}
 	}
@@ -906,13 +924,14 @@ export class PlayerLoopController {
 		const cy = worldToChunkCoord(pos.y);
 		const cz = worldToChunkCoord(pos.z);
 		this.updateChunksAroundPlayer(cx, cy, cz, pos);
-		try {
-			void processFrameBudgetedStreamingWork(cx, cy, cz);
-		} catch (err) {
-			console.error("[T0-ERR] processFrameBudgetedStreamingWork threw:", err);
-		}
+		// try/catch cannot see a rejected promise, so attach a handler.
+		processFrameBudgetedStreamingWork(cx, cy, cz).catch(this.#onStreamingError);
 		frameProfiler.end("streaming");
 	}
+
+	#onStreamingError = (err: unknown): void => {
+		console.error("[T0-ERR] processFrameBudgetedStreamingWork threw:", err);
+	};
 
 	#frozenOnce = false;
 	#cameraStillFrames = 0;
@@ -973,11 +992,12 @@ export class PlayerLoopController {
 		}
 
 		const now = performance.now();
-		if (
-			!spike &&
-			now - this.#lastDebugHudUpdateMs <
-				PlayerLoopController.DEBUG_HUD_INTERVAL_MS
-		) {
+		// Spikes refresh sooner, but not on every slow frame: the full HUD
+		// rebuild is costly enough to prolong a run of spikes.
+		const minInterval = spike
+			? PlayerLoopController.DEBUG_HUD_SPIKE_INTERVAL_MS
+			: PlayerLoopController.DEBUG_HUD_INTERVAL_MS;
+		if (now - this.#lastDebugHudUpdateMs < minInterval) {
 			return;
 		}
 
@@ -1544,4 +1564,43 @@ export class PlayerLoopController {
 
 		return PlayerLoopController.#DIRECTION_NAMES[index];
 	}
+}
+
+/*
+ * Capture hook for chunk-streaming flight benchmarks. Mirrors __b102Profiler
+ * in FrameProfiler.ts: no per-frame cost, and only reads the existing debug
+ * counters when a capture harness calls it.
+ */
+if (typeof window !== "undefined") {
+	(window as unknown as Record<string, unknown>).__b102ChunkCapture =
+		(): Record<string, unknown> => {
+			const pool = ChunkWorkerPool.getInstance();
+			const report = frameProfiler.report(300);
+			const latency = { p50: 0, p90: 0, p99: 0, max: 0 };
+			getChunkLatencyPercentilesInto(latency);
+			const updateChunks = { p50: 0, p99: 0, max: 0 };
+			getUpdateChunksPercentiles(updateChunks);
+
+			return {
+				t: performance.now(),
+				load: { ...getDebugStats() },
+				worker: { ...pool.getDebugStats() },
+				remote: pool.getRemotePipelineStats(),
+				pipeline: {
+					...getPipelineStats(),
+					latency,
+					updateChunks,
+				},
+				frame: {
+					frames: report.frames,
+					p50: report.frame.p50,
+					p95: report.frame.p95,
+					cpuP95: report.frameCpu.p95,
+					streamingP95:
+						report.sections.find((s) => s.name === "streaming")?.p95 ?? 0,
+					remotePumpP95:
+						report.offFrame.find((s) => s.name === "remotePump")?.p95 ?? 0,
+				},
+			};
+		};
 }

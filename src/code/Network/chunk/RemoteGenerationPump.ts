@@ -7,6 +7,10 @@ import {
 	unpackChunkCoords,
 } from "../../World/Chunk/DataStructures/ChunkCoords";
 import { ChunkResultKind } from "../protocol/messages";
+import {
+	type RemoteBatchAccess,
+	RemoteBatchSelector,
+} from "./RemoteBatchSelector";
 import type {
 	RemoteChunkProvider,
 	RemoteChunkResult,
@@ -21,6 +25,8 @@ export type RemotePumpHost = {
 	registerChunk(chunk: Chunk): void;
 	queueLocalTerrain(chunk: Chunk): void;
 	schedulePump(): void;
+	/** Optional current-desire predicate from the streaming controller. */
+	isChunkDesired?(chunk: Chunk): boolean;
 };
 
 type RemoteParkedRetry = {
@@ -30,6 +36,9 @@ type RemoteParkedRetry = {
 
 type RemotePendingEntry = {
 	chunk: Chunk;
+	cx: number;
+	cy: number;
+	cz: number;
 	dispatchedAtMs: number;
 	providerGeneration: number;
 };
@@ -40,6 +49,8 @@ function assertNever(value: never): never {
 
 const MAX_OUTSTANDING_REMOTE = 256;
 const REMOTE_BATCH_SIZE = 32;
+const REMOTE_PRUNE_THRESHOLD = 1024;
+const REMOTE_PRUNE_MAX_PROBES = 256;
 const REMOTE_PENDING_STALE_MS = 45_000;
 const REMOTE_PENDING_REAP_INTERVAL_MS = 5_000;
 const REMOTE_BACKPRESSURE_RETRY_MS = 100;
@@ -72,6 +83,24 @@ export class RemoteGenerationPump {
 	 * Therefore repeated complete retry cycles continue increasing backoff.
 	 */
 	private readonly remoteRetryTier = new Map<Chunk, number>();
+
+	private readonly batchSelector = new RemoteBatchSelector<Chunk>(
+		this.remoteTaskQueue,
+		this.remoteTaskQueueSet,
+	);
+	private readonly batchAccess: RemoteBatchAccess<Chunk> = {
+		isLive: (chunk) => this.isLiveRemoteRequestChunk(chunk),
+		isDesired: (chunk) => this.isDesiredRemoteChunk(chunk),
+		isPending: (chunk) => this.remotePendingChunks.has(chunk.id),
+		release: (chunk) => {
+			chunk.isTerrainScheduled = false;
+		},
+	};
+
+	private selectMsTotal = 0;
+	private selectProbesTotal = 0;
+	private selectCycles = 0;
+	private lastSelectProbes = 0;
 
 	private remoteRetryParkTimer: ReturnType<typeof setTimeout> | null = null;
 	private remotePumpScheduled = false;
@@ -117,6 +146,9 @@ export class RemoteGenerationPump {
 		pendingCount: number;
 		pendingCap: number;
 		parkedCount: number;
+		selectMsTotal: number;
+		selectProbesTotal: number;
+		selectCycles: number;
 	} {
 		return {
 			enabled: this.remoteGenerationEnabled,
@@ -124,11 +156,15 @@ export class RemoteGenerationPump {
 			pendingCount: this.remotePendingChunks.size,
 			pendingCap: MAX_OUTSTANDING_REMOTE,
 			parkedCount: this.remoteRetryParked.size,
+			selectMsTotal: this.selectMsTotal,
+			selectProbesTotal: this.selectProbesTotal,
+			selectCycles: this.selectCycles,
 		};
 	}
 
 	enqueueRemoteGeneration(chunk: Chunk, _deferLighting = true): void {
-		if (!this.isLiveRemoteRequestChunk(chunk) || chunk.isLoaded) {
+		if (!this.isLiveDesiredChunk(chunk) || chunk.isLoaded) {
+			chunk.isTerrainScheduled = false;
 			return;
 		}
 
@@ -326,9 +362,36 @@ export class RemoteGenerationPump {
 
 		this.cancelBackpressureRetry();
 
-		const toCheck = this.selectColumnBatch(
+		const selectStart = performance.now();
+
+		/*
+		 * Bounded rolling prune first: during a fast flight the queue can
+		 * accumulate thousands of chunks the player has already left behind.
+		 * Their Chunk objects stay in the registry until the unload queue
+		 * drains, so without a desire check they would occupy the 256
+		 * outstanding-request slots and be generated for nothing.
+		 */
+		let probes = 0;
+		const queued = this.remoteTaskQueue.length;
+
+		if (queued > REMOTE_PRUNE_THRESHOLD) {
+			const budget = Math.min(
+				REMOTE_PRUNE_MAX_PROBES,
+				Math.max(32, queued >> 6),
+			);
+			this.batchSelector.pruneStale(budget, this.batchAccess);
+			probes += this.batchSelector.lastProbes;
+		}
+
+		const toCheck = this.batchSelector.select(
 			Math.min(REMOTE_BATCH_SIZE, available),
+			this.batchAccess,
 		);
+		probes += this.batchSelector.lastProbes;
+
+		this.selectMsTotal += performance.now() - selectStart;
+		this.selectProbesTotal += probes;
+		this.selectCycles++;
 
 		if (toCheck.length === 0) return;
 
@@ -344,8 +407,8 @@ export class RemoteGenerationPump {
 				generation !== this.providerGeneration ||
 				provider !== this.remoteChunkProvider
 			) {
-				this.remotePumpScheduled = false;
-
+				// setRemoteChunkProvider() already reset remotePumpScheduled. A new
+				// cycle may own it now, so it must not be cleared here.
 				for (let i = 0; i < toCheck.length; i++) {
 					this.requeueRemoteChunk(toCheck[i], false);
 				}
@@ -409,8 +472,7 @@ export class RemoteGenerationPump {
 		this.remoteRetryCount.clear();
 		this.remoteNoBlobRetries.clear();
 
-		this.remoteTaskQueue.length = 0;
-		this.remoteTaskQueueSet.clear();
+		this.batchSelector.reset();
 
 		this.remotePumpScheduled = false;
 		this.remoteChunkProvider = provider;
@@ -496,134 +558,18 @@ export class RemoteGenerationPump {
 		);
 	}
 
-	private selectColumnBatch(maxCount: number): Chunk[] {
-		const result: Chunk[] = [];
+	private isDesiredRemoteChunk(chunk: Chunk | undefined): boolean {
+		return (
+			chunk !== undefined &&
+			(this.host.isChunkDesired === undefined ||
+				this.host.isChunkDesired(chunk))
+		);
+	}
 
-		if (maxCount <= 0 || this.remoteTaskQueue.length === 0) {
-			return result;
-		}
-
-		const queue = this.remoteTaskQueue;
-		const queueSet = this.remoteTaskQueueSet;
-		const pending = this.remotePendingChunks;
-
-		// Dead slots (selected or invalidated entries nulled in place) are
-		// skipped by every iteration below; only this method reads the
-		// array directly (all other queue logic goes through queueSet).
-		const DEAD = null as unknown as Chunk;
-
-		let anchorX = 0;
-		let anchorZ = 0;
-		let hasAnchor = false;
-		let scannedAll = true;
-
-		/*
-		 * Selection scan — no compaction here. Stops as soon as the batch
-		 * is full (possible only via anchor-column selections; remaining
-		 * entries stay queued unscanned until a later cycle, and the
-		 * dispatch path revalidates everything it actually sends).
-		 * Previously this scanned and compacted the entire queue on every
-		 * pump cycle to select a 32-chunk batch from thousands queued.
-		 */
-		for (let read = 0; read < queue.length; read++) {
-			const chunk = queue[read];
-
-			if (chunk === DEAD) {
-				continue;
-			}
-
-			if (!queueSet.has(chunk)) {
-				queue[read] = DEAD;
-				continue;
-			}
-
-			if (!this.isLiveRemoteRequestChunk(chunk) || chunk.isLoaded) {
-				queueSet.delete(chunk);
-				chunk.isTerrainScheduled = false;
-				queue[read] = DEAD;
-				continue;
-			}
-
-			if (pending.has(chunk.id)) {
-				queueSet.delete(chunk);
-				queue[read] = DEAD;
-				continue;
-			}
-
-			if (!hasAnchor) {
-				hasAnchor = true;
-				anchorX = chunk.chunkX;
-				anchorZ = chunk.chunkZ;
-
-				result.push(chunk);
-				queueSet.delete(chunk);
-				queue[read] = DEAD;
-
-				if (result.length >= maxCount) {
-					scannedAll = false;
-					break;
-				}
-
-				continue;
-			}
-
-			if (
-				result.length < maxCount &&
-				chunk.chunkX === anchorX &&
-				chunk.chunkZ === anchorZ
-			) {
-				result.push(chunk);
-				queueSet.delete(chunk);
-				queue[read] = DEAD;
-
-				if (result.length >= maxCount) {
-					scannedAll = false;
-					break;
-				}
-			}
-		}
-
-		/*
-		 * If the preferred column did not fill the batch (only possible
-		 * after a full scan), consume additional chunks from the earliest
-		 * survivors without disturbing the relative order of the rest.
-		 */
-		if (result.length < maxCount && scannedAll) {
-			for (let i = 0; i < queue.length && result.length < maxCount; i++) {
-				const chunk = queue[i];
-
-				if (chunk === DEAD) {
-					continue;
-				}
-
-				result.push(chunk);
-				queueSet.delete(chunk);
-				queue[i] = DEAD;
-			}
-		}
-
-		/*
-		 * Amortized compaction: only when dead slots have accumulated
-		 * beyond a threshold, or when the scan completed (queue draining —
-		 * keeps the array tight exactly when it is about to empty).
-		 */
-		const deadSlots = queue.length - queueSet.size;
-
-		if (scannedAll || deadSlots > 1024) {
-			let write = 0;
-
-			for (let read = 0; read < queue.length; read++) {
-				const chunk = queue[read];
-
-				if (chunk !== DEAD) {
-					queue[write++] = chunk;
-				}
-			}
-
-			queue.length = write;
-		}
-
-		return result;
+	private isLiveDesiredChunk(chunk: Chunk | undefined): boolean {
+		return (
+			this.isLiveRemoteRequestChunk(chunk) && this.isDesiredRemoteChunk(chunk)
+		);
 	}
 
 	private finishRemotePumpCycle(toCheck: Chunk[]): void {
@@ -652,7 +598,7 @@ export class RemoteGenerationPump {
 		for (let i = 0; i < toCheck.length; i++) {
 			const chunk = toCheck[i];
 
-			if (!this.isLiveRemoteRequestChunk(chunk) || chunk.isLoaded) {
+			if (!this.isLiveDesiredChunk(chunk) || chunk.isLoaded) {
 				chunk.isTerrainScheduled = false;
 				continue;
 			}
@@ -691,12 +637,12 @@ export class RemoteGenerationPump {
 		}
 
 		if (front) {
-			this.remoteTaskQueue.unshift(chunk);
+			this.batchSelector.pushFront(chunk);
 		} else {
 			this.remoteTaskQueue.push(chunk);
+			this.remoteTaskQueueSet.add(chunk);
 		}
 
-		this.remoteTaskQueueSet.add(chunk);
 		chunk.isTerrainScheduled = true;
 		return true;
 	}
@@ -749,7 +695,7 @@ export class RemoteGenerationPump {
 		for (let i = 0; i < toRequest.length; i++) {
 			const chunk = toRequest[i];
 
-			if (!this.isLiveRemoteRequestChunk(chunk) || chunk.isLoaded) {
+			if (!this.isLiveDesiredChunk(chunk) || chunk.isLoaded) {
 				chunk.isTerrainScheduled = false;
 				continue;
 			}
@@ -768,6 +714,9 @@ export class RemoteGenerationPump {
 
 			const entry: RemotePendingEntry = {
 				chunk,
+				cx: chunk.chunkX,
+				cy: chunk.chunkY,
+				cz: chunk.chunkZ,
 				dispatchedAtMs,
 				providerGeneration: generation,
 			};
@@ -1049,9 +998,13 @@ export class RemoteGenerationPump {
 			return;
 		}
 
-		const resultKey = packCoords(result.chunkX, result.chunkY, result.chunkZ);
-
-		if (resultKey !== expectedKey) {
+		// Compare numbers so the success path does not allocate a BigInt key.
+		if (
+			result.chunkX !== expectedEntry.cx ||
+			result.chunkY !== expectedEntry.cy ||
+			result.chunkZ !== expectedEntry.cz
+		) {
+			const resultKey = packCoords(result.chunkX, result.chunkY, result.chunkZ);
 			const got = unpackChunkCoords(resultKey);
 			const want = unpackChunkCoords(expectedKey);
 
@@ -1356,14 +1309,15 @@ export class RemoteGenerationPump {
 		chunk.isTerrainScheduled = false;
 
 		/*
-		 * Disposal may have released a pending slot. Continue immediately rather
-		 * than waiting for the backpressure timer.
+		 * Disposal may have released a pending slot. Coalesce into one deferred
+		 * pump: unloading disposes many chunks in a row, and pumping inside each
+		 * dispose hook repeats the prune/select work and re-enters the pipeline.
 		 */
 		if (
 			this.remoteChunkProvider !== null &&
 			this.remotePendingChunks.size < MAX_OUTSTANDING_REMOTE
 		) {
-			this.pumpRemoteGeneration();
+			this.scheduleRemotePumpContinuation();
 		}
 	}
 }

@@ -1,8 +1,8 @@
 ﻿import { estimatePhysicalCores } from "@/code/Lib/estimatePhysicalCores";
 import { frameProfiler } from "@/code/Lib/FrameProfiler";
 import { FRAME_WORK_BUDGET, FrameWorkKind } from "@/code/Lib/FrameWorkBudget";
+import { RemoteGenerationPump } from "@/code/Network/chunk/RemoteGenerationPump";
 import type { RemoteChunkProvider } from "../../Network/chunk/RemoteChunkProvider";
-import { RemoteGenerationPump } from "../../Network/chunk/RemoteGenerationPump";
 import { getWorldNameFromUrl, worldSeedFor } from "../Core/WorldContext";
 import { WorldStorage } from "../Core/WorldStorage";
 import { SETTING_PARAMS } from "../Settings/SETTINGS_PARAMS";
@@ -37,7 +37,7 @@ import {
 	flushDirtyMergedGroups,
 	setRequestFlush,
 } from "./Meshing/MergedMeshManager";
-import { getChunkFast } from "./Runtime/ChunkRegistry";
+import { peekChunk } from "./Runtime/ChunkRegistry";
 import { DeferredLightStore } from "./Runtime/DeferredLightStore";
 import { DispatchAccounting } from "./Runtime/DispatchAccounting";
 import { DistantTerrainScheduler } from "./Runtime/DistantTerrainScheduler";
@@ -146,6 +146,13 @@ type WorkerTaskContextShape = {
 };
 type WorkerTaskContext = WorkerTaskContextShape | null;
 
+// Shared so disposing a chunk does not allocate 32 closures.
+const toDeadPrecompute = (item: { chunk: Chunk | null; lod: number }) => ({
+	chunk: null,
+	lod: item.lod,
+});
+const toDeadRelight = () => null;
+
 export class ChunkWorkerPool {
 	private static instance: ChunkWorkerPool | undefined;
 	private static readonly WORKER_ERROR_COOLDOWN_MS = 120;
@@ -162,6 +169,19 @@ export class ChunkWorkerPool {
 	private workerTaskContext: WorkerTaskContext[] = [];
 	private persistentTaskCtx: WorkerTaskContextShape[] = [];
 
+	/*
+	 * Static hook from ChunkLoadingSystem, which owns the streaming controller.
+	 * ChunkWorkerPool cannot import it directly (controller imports the pool).
+	 */
+	private static desiredChunkProvider: ((chunk: Chunk) => boolean) | null =
+		null;
+
+	public static setDesiredChunkProvider(
+		provider: ((chunk: Chunk) => boolean) | null,
+	): void {
+		ChunkWorkerPool.desiredChunkProvider = provider;
+	}
+
 	private remote = new RemoteGenerationPump({
 		registerChunk: (chunk) => {
 			this.broadcastLightRegister(chunk);
@@ -169,6 +189,8 @@ export class ChunkWorkerPool {
 		},
 		queueLocalTerrain: (chunk) => this.queueLocalTerrainGeneration(chunk),
 		schedulePump: () => this.scheduleProcessQueuePump(),
+		isChunkDesired: (chunk) =>
+			ChunkWorkerPool.desiredChunkProvider?.(chunk) ?? true,
 	});
 
 	public isRemoteGenerationEnabled(): boolean {
@@ -410,6 +432,12 @@ export class ChunkWorkerPool {
 	}
 
 	private clearWorkerTaskContext(workerIndex: number): void {
+		const ctx = this.persistentTaskCtx[workerIndex];
+		if (ctx !== undefined) {
+			// The context object is reused; do not let it pin finished work.
+			ctx.chunk = null;
+			ctx.distantTask = null;
+		}
 		this.workerTaskContext[workerIndex] = null;
 	}
 
@@ -845,7 +873,8 @@ export class ChunkWorkerPool {
 		neighborMaskCache.delete(chunk);
 		for (let i = 0; i < NEIGHBOR_OFFSETS_26.length; i++) {
 			const { dx, dy, dz } = NEIGHBOR_OFFSETS_26[i];
-			const n = getChunkFast(
+			// peekChunk: these mostly-miss probes must not evict hot cache slots.
+			const n = peekChunk(
 				chunk.chunkX + dx,
 				chunk.chunkY + dy,
 				chunk.chunkZ + dz,
@@ -919,6 +948,15 @@ export class ChunkWorkerPool {
 		channel.port2.postMessage(0);
 	}
 
+	// Created once: the central flush runs many times per frame.
+	private readonly _runProcessQueue = (): void => this.processQueue();
+	private readonly _runMeshDrain = (): void => this.processMeshQueueLoop();
+	private readonly _runDeferredLight = (): void =>
+		this.processDeferredLightingQueue();
+	private readonly _runLightReg = (): void => this._drainLightRegistration();
+	private readonly _runRemeshFlush = (): void => this.flushPendingRemeshQueue();
+	private readonly _runLightDirty = (): void => this.processLightDirtyQueue();
+
 	private _centralFlush = (): void => {
 		this._centralSchedulerScheduled = false;
 		const flags = this._pendingWorkFlags;
@@ -926,37 +964,27 @@ export class ChunkWorkerPool {
 
 		if (flags & ChunkWorkerPool.WORK_PROCESS_QUEUE) {
 			this.processQueuePumpScheduled = false;
-			frameProfiler.measureOffFrame("poolQueue", () => this.processQueue());
+			frameProfiler.measureOffFrame("poolQueue", this._runProcessQueue);
 		}
 		if (flags & ChunkWorkerPool.WORK_MESH) {
 			this.meshDrainScheduled = false;
-			frameProfiler.measureOffFrame("poolMeshDrain", () =>
-				this.processMeshQueueLoop(),
-			);
+			frameProfiler.measureOffFrame("poolMeshDrain", this._runMeshDrain);
 		}
 		if (flags & ChunkWorkerPool.WORK_DEFERRED_LIGHT) {
 			this.deferredLightingPumpScheduled = false;
-			frameProfiler.measureOffFrame("poolLighting", () =>
-				this.processDeferredLightingQueue(),
-			);
+			frameProfiler.measureOffFrame("poolLighting", this._runDeferredLight);
 		}
 		if (flags & ChunkWorkerPool.WORK_LIGHT_REG) {
 			this._lightRegDrainScheduled = false;
-			frameProfiler.measureOffFrame("poolLighting", () =>
-				this._drainLightRegistration(),
-			);
+			frameProfiler.measureOffFrame("poolLighting", this._runLightReg);
 		}
 		if (flags & ChunkWorkerPool.WORK_REMESH_FLUSH) {
 			this.remeshFlushScheduled = false;
-			frameProfiler.measureOffFrame("poolLighting", () =>
-				this.flushPendingRemeshQueue(),
-			);
+			frameProfiler.measureOffFrame("poolLighting", this._runRemeshFlush);
 		}
 		if (flags & ChunkWorkerPool.WORK_LIGHT_DIRTY) {
 			this.lightDirtyPumpScheduled = false;
-			frameProfiler.measureOffFrame("poolLighting", () =>
-				this.processLightDirtyQueue(),
-			);
+			frameProfiler.measureOffFrame("poolLighting", this._runLightDirty);
 		}
 	};
 
@@ -1257,8 +1285,10 @@ export class ChunkWorkerPool {
 			pending >= ChunkWorkerPool.MAX_MESH_QUEUE &&
 			this.meshResults.hasPending
 		) {
-			const dropped = this.meshResults.peekOldest()!.data;
-			this.recycleMeshBuffers(workerIndex, dropped);
+			// Return the buffers to the worker that produced them.
+			const oldest = this.meshResults.peekOldest()!;
+			const dropped = oldest.data;
+			this.recycleMeshBuffers(oldest.workerIndex, dropped);
 			const droppedChunk = this.resolveChunkByMessageId(dropped.chunkId);
 			if (
 				droppedChunk?.isLoaded &&
@@ -1631,8 +1661,8 @@ export class ChunkWorkerPool {
 					lightSeedLength > 0;
 
 				if (isStale) {
-					this.clearWorkerTaskContext(workerIndex);
-					this._markWorkerIdle(workerIndex);
+					// The message handler frees this worker after we return. Freeing
+					// it here too could dispatch a task and then free it mid-task.
 					if (needsLightRefinement) {
 						scheduleChunkAndNeighborsRemesh(
 							chunk,
@@ -1652,7 +1682,6 @@ export class ChunkWorkerPool {
 							);
 						});
 					}
-					this.scheduleProcessQueuePump();
 					return false;
 				}
 
@@ -1801,13 +1830,9 @@ export class ChunkWorkerPool {
 		return this.remeshFlight.isAnyLodInflight(chunk);
 	}
 
-	public getRemotePipelineStats(): {
-		enabled: boolean;
-		taskQueueLength: number;
-		pendingCount: number;
-		pendingCap: number;
-		parkedCount: number;
-	} {
+	public getRemotePipelineStats(): ReturnType<
+		RemoteGenerationPump["getRemotePipelineStats"]
+	> {
 		return this.remote.getRemotePipelineStats();
 	}
 
@@ -2102,7 +2127,15 @@ export class ChunkWorkerPool {
 			let precomputeLod: number | undefined;
 			let taskType: TaskType;
 
-			if (this.terrainTasks.size > 0) {
+			// Terrain never runs on the light worker (when there are others). If it
+			// is the only idle one, fall through so it can take remesh work.
+			const terrainReady =
+				this.terrainTasks.size > 0 &&
+				(this.workers.length <= 1 ||
+					this.idleWorkers.effectiveCount >
+						(this.idleWorkers.has(ChunkWorkerPool.LIGHT_WORKER_INDEX) ? 1 : 0));
+
+			if (terrainReady) {
 				taskChunk = this.dequeueNextTerrainChunk();
 				if (!taskChunk) continue;
 				taskType = TaskType.Terrain;
@@ -2188,28 +2221,26 @@ export class ChunkWorkerPool {
 				);
 			}
 
-			const workerIndex = this._consumeNextIdleWorker();
+			let workerIndex = this._consumeNextIdleWorker();
 			if (workerIndex === -1) break;
+
+			if (
+				taskType === TaskType.Terrain &&
+				workerIndex === ChunkWorkerPool.LIGHT_WORKER_INDEX &&
+				this.workers.length > 1
+			) {
+				// terrainReady guarantees another worker is idle.
+				const other = this._consumeNextIdleWorker();
+				this._markWorkerIdle(workerIndex);
+				if (other === -1) break;
+				workerIndex = other;
+			}
 
 			const worker = this.workers[workerIndex];
 
 			if (taskType === TaskType.Terrain) {
 				if (!taskChunk) {
 					this._markWorkerIdle(workerIndex);
-					continue;
-				}
-
-				if (
-					workerIndex === ChunkWorkerPool.LIGHT_WORKER_INDEX &&
-					this.workers.length > 1
-				) {
-					this.terrainTasks.add(taskChunk);
-					this._markWorkerIdle(workerIndex);
-
-					if (this.getEffectiveIdleWorkerCount() <= 1) {
-						break;
-					}
-
 					continue;
 				}
 
@@ -2300,11 +2331,8 @@ export class ChunkWorkerPool {
 		for (let lod = 0; lod < 16; lod++) {
 			const key = packInflightKey(chunk.numericId, lod);
 
-			this.lodPrecomputes.invalidateKey(key, (item) => ({
-				chunk: null,
-				lod: item.lod,
-			}));
-			this.relights.invalidateKey(key, () => null);
+			this.lodPrecomputes.invalidateKey(key, toDeadPrecompute);
+			this.relights.invalidateKey(key, toDeadRelight);
 
 			this.lodPrecomputes.deleteKey(key);
 			this.relights.deleteKey(key);
@@ -2317,6 +2345,9 @@ export class ChunkWorkerPool {
 		const instance = ChunkWorkerPool.instance;
 		if (!instance) return;
 		ChunkWorkerPool.instance = undefined;
+		// Without this every hot reload leaves a full set of workers running.
+		for (const worker of instance.workers) worker.terminate();
+		instance._centralChannel?.port1.close();
 	}
 }
 

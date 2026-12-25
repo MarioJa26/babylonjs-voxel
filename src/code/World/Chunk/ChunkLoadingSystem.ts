@@ -143,6 +143,15 @@ const streamingController: ChunkStreamingController =
 		onQueueSnapshotChanged: refreshQueueDebugSnapshot,
 	});
 
+/*
+ * Let the remote pump drop chunks that stopped being desired while queued.
+ * Without this, a fast flight leaves thousands of live-but-unwanted Chunk
+ * objects occupying the remote queue until the unload queue drains.
+ */
+ChunkWorkerPool.setDesiredChunkProvider(
+	(chunk) => streamingController.getDesiredState(chunk.numericId) !== undefined,
+);
+
 addChunkDisposeHook((chunk) => {
 	streamingController.onChunkDisposed(chunk);
 
@@ -522,8 +531,8 @@ export function validateChunksAround(
 					});
 
 					if (!isTracked) {
-						//Was checked above!
-						untracked!.push({
+						// untracked may not exist yet on this path.
+						(untracked ??= []).push({
 							chunkX: x,
 							chunkY: y,
 							chunkZ: z,
