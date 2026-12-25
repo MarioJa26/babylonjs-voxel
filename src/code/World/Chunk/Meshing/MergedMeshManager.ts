@@ -504,6 +504,7 @@ function buildCapacityLadder(maxFaces: number): number[] {
 }
 
 function capacityLadder(): number[] {
+	// biome-ignore lint/suspicious/noAssignInExpressions: <explanation>
 	return (_capacityLadder ??= buildCapacityLadder(maxFacesPerArena()));
 }
 

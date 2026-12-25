@@ -6,7 +6,6 @@ import {
 	type ShaderMaterial,
 	setShaderUniform,
 } from "@/code/Engine";
-import { vec3Zero } from "@/code/Lib/Math";
 import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
 import { Map1 } from "@/code/Maps/Map1";
 import MapFog from "@/code/Maps/MapFog";
@@ -106,8 +105,6 @@ let sceneRef: SceneContext | null = null;
 
 const cachedUniforms = {
 	lightDirection: { x: 0, y: 1, z: 0 },
-	cameraPosition: vec3Zero(),
-	time: 0,
 	sunLightIntensity: 1,
 	wetness: 0,
 	brightness: 1,
@@ -652,6 +649,9 @@ export async function initAtlas(): Promise<void> {
 		transparent: transparentTexture,
 	} = await packAtlas(engine);
 
+	// Disposed while the atlas was packing: don't build materials for a dead scene.
+	if (sceneRef !== scene || engineRef !== engine) return;
+
 	setDiffuseArray(diffuse);
 	setNormalArray(normal);
 
@@ -952,12 +952,9 @@ export function updateGlobalUniforms(
 			uniforms.shadeWetBright = (1 - 0.35 * wetness) * brightness;
 			pushShadeWetBrightUniforms();
 		}
+	}
 
-		timeFrameCounter = 1;
-		if (timeMaterials.length > 0) {
-			setTransparentTimeUniform(nowSeconds);
-		}
-	} else if (
+	if (
 		timeMaterials.length > 0 &&
 		timeFrameCounter++ % TRANSPARENT_TIME_UPDATE_INTERVAL === 0
 	) {

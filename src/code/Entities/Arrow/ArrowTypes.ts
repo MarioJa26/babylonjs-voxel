@@ -120,7 +120,7 @@ export const ARROW_TYPE_COUNT = ARROW_TYPES.length;
 const ITEM_ID_TO_TYPE_INDEX = new Map<number, number>();
 
 for (let i = 0; i < ARROW_TYPES.length; i++) {
-	ITEM_ID_TO_TYPE_INDEX.set(ARROW_TYPES[i]!.itemId, i);
+	ITEM_ID_TO_TYPE_INDEX.set(ARROW_TYPES[i]?.itemId, i);
 }
 
 /** Map an ammunition item id to its arrow-type index (defaults to wood). */

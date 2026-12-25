@@ -532,6 +532,7 @@ export function validateChunksAround(
 
 					if (!isTracked) {
 						// untracked may not exist yet on this path.
+						// biome-ignore lint/suspicious/noAssignInExpressions: <explanation>
 						(untracked ??= []).push({
 							chunkX: x,
 							chunkY: y,

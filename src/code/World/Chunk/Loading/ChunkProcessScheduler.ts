@@ -177,9 +177,9 @@ export class ChunkProcessScheduler {
 		this.createReusableProcessState();
 	private processContinuationScheduled = false;
 
-	private readonly _saveScratch: Chunk[] = [];
-	private readonly _nearIdScratch: bigint[] = [];
-	private readonly _farIdScratch: bigint[] = [];
+	private _saveScratch: Chunk[] = [];
+	private _nearIdScratch: bigint[] = [];
+	private _farIdScratch: bigint[] = [];
 	private readonly _recoveredRequests: QueuedChunkRequest[] = [];
 
 	/*
@@ -529,7 +529,7 @@ export class ChunkProcessScheduler {
 						}
 
 						if (this._saveScratch.length > 0) {
-							this.markSuspend();
+							this.markSuspend(state);
 
 							try {
 								await this.withIoTimeout(
@@ -546,10 +546,11 @@ export class ChunkProcessScheduler {
 								console.error("Background save failed:", error);
 								state.savedChunkIds.clear();
 								state.savedChunkRevisions.clear();
+								// A timed-out save may still be reading the array.
+								this._saveScratch = [];
 								this.unloadRetryAfterMs = performance.now() + 250;
 							} finally {
-								this.markResume();
-								this.beginSlice(state);
+								this.markResume(state);
 							}
 						}
 
@@ -590,7 +591,7 @@ export class ChunkProcessScheduler {
 
 							// B5 sync fast path: no bound entities -> no await/Promise/timer/suspend.
 							if (this.adapter.hasChunkBoundEntities?.(chunk) !== false) {
-								this.markSuspend();
+								this.markSuspend(state);
 
 								try {
 									await this.withIoTimeout(
@@ -603,8 +604,7 @@ export class ChunkProcessScheduler {
 									state.unloadBatchIndex++;
 									continue;
 								} finally {
-									this.markResume();
-									this.beginSlice(state);
+									this.markResume(state);
 								}
 							}
 
@@ -690,24 +690,27 @@ export class ChunkProcessScheduler {
 								continue;
 							}
 
+							// Every skip below must report the request as abandoned. It
+							// has left loadQueue, but the controller still maps the chunk
+							// to it, and a mapped chunk is never pushed or rescued again.
 							if (!chunk.isTerrainScheduled) {
+								this.notifySingleRequest(
+									this.adapter.onLoadRequestsAbandoned,
+									request,
+								);
 								continue;
 							}
 
 							const desired = this.adapter.getDesiredState(chunk.numericId);
 
-							// No recorded desire at all: the chunk is not known to be
-							// wanted (its state was pruned or never recorded), so drop
-							// the request. `isTerrainScheduled` is intentionally left
-							// set — the chunk is registered as an orphan candidate
-							// below and sweepOrphanedChunks re-queues it with a fresh
-							// desired state. Clearing the flag here would strand it.
-							//
-							// The registration is what makes that rescue reachable: the
-							// sweep only walks its candidate set, so without this line
-							// the chunk would be invisible and its world hole permanent.
+							// No recorded desire (pruned or never recorded): drop the
+							// request but leave isTerrainScheduled set, so abandoning it
+							// registers an orphan for the sweep to re-queue.
 							if (desired === undefined) {
-								this.adapter.markPotentialOrphan(chunk);
+								this.notifySingleRequest(
+									this.adapter.onLoadRequestsAbandoned,
+									request,
+								);
 								continue;
 							}
 
@@ -739,6 +742,10 @@ export class ChunkProcessScheduler {
 							const residency = ChunkLifecycle.dispatchLoad(chunk);
 
 							if (residency !== ResidencyState.Loading) {
+								this.notifySingleRequest(
+									this.adapter.onLoadRequestsAbandoned,
+									request,
+								);
 								continue;
 							}
 
@@ -785,7 +792,6 @@ export class ChunkProcessScheduler {
 						 * and each chunk falls through to server generation.
 						 */
 						if (!this.adapter.storageReadsEnabled()) {
-							this.beginSlice(state);
 							state.stage = ProcessStage.ApplyLoadedChunks;
 							break;
 						}
@@ -833,34 +839,36 @@ export class ChunkProcessScheduler {
 									: undefined;
 
 							if (nearPromise && farPromise) {
-								this.markSuspend();
+								this.markSuspend(state);
 								await this.withIoTimeout(
 									"WorldStorage.loadChunks (near+far)",
 									Promise.all([nearPromise, farPromise]),
 								);
 							} else if (nearPromise) {
-								this.markSuspend();
+								this.markSuspend(state);
 								await this.withIoTimeout(
 									"WorldStorage.loadChunks (near)",
 									nearPromise,
 								);
 							} else if (farPromise) {
-								this.markSuspend();
+								this.markSuspend(state);
 								await this.withIoTimeout(
 									"WorldStorage.loadChunks (far)",
 									farPromise,
 								);
 							}
 
-							this.markResume();
-							this.beginSlice(state);
+							this.markResume(state);
 							state.stage = ProcessStage.ApplyLoadedChunks;
 						} catch (error) {
 							console.warn("Failed to load chunks from storage", error);
-							state.nearLoadedDataMap.clear();
-							state.farLoadedDataMap.clear();
-							this.markResume();
-							this.beginSlice(state);
+							// A timed-out read is not cancelled and may still write
+							// into these later, so give up ownership of them.
+							state.nearLoadedDataMap = new Map();
+							state.farLoadedDataMap = new Map();
+							this._nearIdScratch = [];
+							this._farIdScratch = [];
+							this.markResume(state);
 							state.stage = ProcessStage.ApplyLoadedChunks;
 						}
 
@@ -925,19 +933,18 @@ export class ChunkProcessScheduler {
 						try {
 							state.hydrateMap.clear();
 
-							this.markSuspend();
+							this.markSuspend(state);
 							await this.withIoTimeout(
 								"WorldStorage.loadChunkBlobs (hydration)",
 								WorldStorage.loadChunkBlobs(state.hydrateIds, state.hydrateMap),
 							);
 
-							this.markResume();
-							this.beginSlice(state);
+							this.markResume(state);
 						} catch (error) {
 							console.warn("Failed to hydrate chunks from storage", error);
-							state.hydrateMap.clear();
-							this.markResume();
-							this.beginSlice(state);
+							state.hydrateMap = new Map();
+							state.hydrateIds = [];
+							this.markResume(state);
 						}
 
 						state.stage = ProcessStage.ApplyHydration;
@@ -1112,20 +1119,16 @@ export class ChunkProcessScheduler {
 			this.adapter.onProcessError?.(error);
 		} finally {
 			// Covers every exit path, including the `return` in Finalize.
-			this.markSuspend();
 			if (this._offFrameMs > 0) {
 				frameProfiler.noteOffFrameValue("streamAsync", this._offFrameMs);
 			}
 
-			// Book the slice's own synchronous cost against the shared frame pool.
-			// `offFrameMs` above covers the awaited storage reads, which happen
-			// outside any frame and so must NOT be charged here.
-			const synchronousSliceMs = Math.max(
-				0,
-				performance.now() - state.sliceStartMs - this._offFrameMs,
+			// Synchronous work since the last resume. Earlier parts of this run
+			// were booked at each suspend; awaited time is never charged.
+			FRAME_WORK_BUDGET.record(
+				FrameWorkKind.Streaming,
+				Math.max(0, performance.now() - state.sliceStartMs),
 			);
-
-			FRAME_WORK_BUDGET.record(FrameWorkKind.Streaming, synchronousSliceMs);
 
 			this.isProcessing = false;
 
@@ -1370,17 +1373,22 @@ export class ChunkProcessScheduler {
 		);
 	}
 
-	private markResume(): void {
+	/** Call right before an await: book the synchronous work done so far. */
+	private markSuspend(state: InFlightProcessState): void {
 		const now = performance.now();
-		if (this._offFrameStart !== 0)
-			this._offFrameMs += now - this._offFrameStart;
+		FRAME_WORK_BUDGET.record(
+			FrameWorkKind.Streaming,
+			Math.max(0, now - state.sliceStartMs),
+		);
 		this._offFrameStart = now;
 	}
 
-	private markSuspend(): void {
-		if (this._offFrameStart === 0) return;
+	/** Call after an await: account the wait and start a fresh slice. */
+	private markResume(state: InFlightProcessState): void {
+		if (this._offFrameStart === 0) return; // nothing was awaited
 		this._offFrameMs += performance.now() - this._offFrameStart;
 		this._offFrameStart = 0;
+		this.beginSlice(state);
 	}
 
 	public scheduleProcessContinuation(): void {
@@ -1390,12 +1398,18 @@ export class ChunkProcessScheduler {
 
 		this.processContinuationScheduled = true;
 
-		requestAnimationFrame(() => {
-			this.processContinuationScheduled = false;
-
-			void this.processQueues()
-				.then(() => this.onContinuationSlice?.())
-				.catch((error) => this.adapter.onProcessError?.(error));
-		});
+		requestAnimationFrame(this.runContinuation);
 	}
+
+	// Created once: a continuation is scheduled on most streaming frames.
+	private readonly afterContinuation = (): void => this.onContinuationSlice?.();
+	private readonly onContinuationError = (error: unknown): void =>
+		this.adapter.onProcessError?.(error);
+	private readonly runContinuation = (): void => {
+		this.processContinuationScheduled = false;
+
+		void this.processQueues()
+			.then(this.afterContinuation)
+			.catch(this.onContinuationError);
+	};
 }

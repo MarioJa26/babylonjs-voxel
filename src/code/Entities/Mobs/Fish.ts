@@ -109,7 +109,7 @@ export function getFishInstancePool(): MobInstancePool {
 }
 
 function randomFishColor(): Color3 {
-	const c = FISH_COLORS[(Math.random() * FISH_COLORS.length) | 0]!;
+	const c = FISH_COLORS[(Math.random() * FISH_COLORS.length) | 0];
 	return c.clone();
 }
 

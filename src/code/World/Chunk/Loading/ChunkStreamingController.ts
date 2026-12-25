@@ -326,10 +326,9 @@ let frameCacheActive = false;
  * not a distance decision and digging back down should still hit the cache.
  */
 function noteChunkEvicted(chunk: Chunk, buried: boolean): void {
-	const key = packCoords(chunk.chunkX, chunk.chunkY, chunk.chunkZ);
-
+	// chunk.id is already the packed key; packing again allocates a BigInt.
 	setChunkResidency(
-		key,
+		chunk.id,
 		buried ? ChunkResidency.Persisted : residencyForLod(chunk.lodLevel),
 	);
 }
@@ -3063,6 +3062,13 @@ export class ChunkStreamingController {
 	 * somehow bypasses the hook still self-heals within one sweep interval.
 	 */
 	public onChunkDisposed(chunk: Chunk): void {
+		// The object goes back to the pool and gets a new numericId, so a request
+		// still mapped under the old one could never be removed later.
+		const queued = this.loadQueueRequestMap.get(chunk.numericId);
+		if (queued !== undefined) {
+			queued.cancelled = true;
+			this.loadQueueRequestMap.delete(chunk.numericId);
+		}
 		this.loadedRefreshQueueSet.delete(chunk.numericId);
 		this._loadRequestsInFlight.delete(chunk.numericId);
 		this._inFlightRequests.delete(chunk.numericId);
