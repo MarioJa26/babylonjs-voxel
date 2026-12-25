@@ -75,15 +75,10 @@ type PlayerVehicleMotorOptions = {
 	playerStats: PlayerStats;
 };
 
-// PERF: Module-level scratch vectors for one-off helpers that don't need
-// instance lifetime. Avoids per-call `{ x: 0, y: 0, z: 0 }` in hot paths.
 const _scratchA: Vec3 = vec3(0, 0, 0);
 const _scratchB: Vec3 = vec3(0, 0, 0);
 const _scratchC: Vec3 = vec3(0, 0, 0);
 
-// PERF: scratch for the per-voxel player collision sampler.
-// createVoxelColliderBlockSampler destructures the sampler's result
-// immediately, so nothing retains it and a shared scratch is safe here.
 const _playerVoxelScratch: ResolvedBlock = {
 	blockId: 0,
 	blockState: 0,
@@ -91,8 +86,6 @@ const _playerVoxelScratch: ResolvedBlock = {
 	unloaded: false,
 };
 
-// PERF: scratch pair for #isClimbableWall. These two MUST be separate objects —
-// the method compares the cell above the contact against the cell below it.
 const _climbAbove: { blockId: number; blockState: number } = {
 	blockId: 0,
 	blockState: 0,
@@ -102,8 +95,6 @@ const _climbBelow: { blockId: number; blockState: number } = {
 	blockState: 0,
 };
 
-// PERF: Inline quaternion rotation to avoid `applyRotationQuaternion`
-// allocating a new Vector3 on every call. Uses the standard Hamilton product.
 function _rotateVec3ByQuat(
 	vx: number,
 	vy: number,
@@ -132,16 +123,11 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	public mount: Mount | null = null;
 	public isMounted = false;
 
-	/**
-	 * Fired by step-up movement after an audible step sound so the
-	 * footstep stride cadence restarts (wired by PlayerLoopController).
-	 */
 	public onAudibleStep: (() => void) | null = null;
 
 	#displayCapsule!: Mesh;
 	#displayMat: ShaderMaterial | null = null;
 	#displayLightX = Number.NaN;
-	// Walk-swing state for the display rig.
 	#displayWalkPhase = 0;
 	#displayWalkAmp = 0;
 	#displayLightY = Number.NaN;
@@ -150,9 +136,7 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	#characterController!: SimpleCharacterController;
 	#characterOrientation = Quaternion.Identity();
 	#characterGravity: Vec3 = vec3(0, -18, 0);
-	// PERF: Cache gravity magnitude — avoids repeated sqrt in jump/fly paths.
 	#characterGravityLen = 18;
-	// PERF: Pre-computed gravity up vector — avoids 12 divisions per physics step.
 	readonly #upX = -this.#characterGravity.x / this.#characterGravityLen;
 	#previousSneaking = false;
 	readonly #tmpHalfExtents: Vec3 = vec3(0, 0, 0);
@@ -160,9 +144,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	readonly #upZ = -this.#characterGravity.z / this.#characterGravityLen;
 	#movementLocked = false;
 	#lockedPosition: Vec3 | null = null;
-	// Set when a saved position was restored from local storage (or the
-	// server's SpawnPosition) — tells the loading gate not to teleport the
-	// player over it.
 	#savedPositionRestored = false;
 	readonly #zeroVelocity: Vec3 = vec3(0, 0, 0);
 
@@ -174,26 +155,20 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	#lastBoatSupportMs = 0;
 	private readonly boatSupportGraceMs = 150;
 
-	// Scratch vectors — one set for the whole class, labelled by owner method.
-	#tmp0: Vec3 = vec3(0, 0, 0); // flushToWorld, applyBoatMotion world point
-	#tmp1: Vec3 = vec3(0, 0, 0); // applyBoatMotion candidate
-	#tmp2: Vec3 = vec3(0, 0, 0); // updateSupportBoat probe / attemptStepUp fwd
-	#tmp3: Vec3 = vec3(0, 0, 0); // updateSupportBoat local / attemptStepUp ground
-	#tmp4: Vec3 = vec3(0, 0, 0); // sweep candidate / checkGrounded
-	#tmp5: Vec3 = vec3(0, 0, 0); // toBoatLocal/toWorld start
-	#tmp6: Vec3 = vec3(0, 0, 0); // toBoatLocal/toWorld end
-	#tmp7: Vec3 = vec3(0, 0, 0); // toBoatLocal/toWorld localStart
-	#tmp8: Vec3 = vec3(0, 0, 0); // toBoatLocal/toWorld localEnd
-	// PERF: Extra scratch replaces `{ x: 0, y: 0, z: 0 }` calls in integrateVoxelMovementStep
-	readonly #tmpDesiredH: Vec3 = vec3(0, 0, 0); // desired horizontal
-	readonly #tmpCurH: Vec3 = vec3(0, 0, 0); // current horizontal
-	readonly #tmpNextH: Vec3 = vec3(0, 0, 0); // accelerate result
-	// PERF: Replaces per-frame allocations in calculateFlyingVelocity /
-	// accelerate.
+	#boatWorldPoint: Vec3 = vec3(0, 0, 0);
+	#boatMotionCandidate: Vec3 = vec3(0, 0, 0);
+	#supportProbe: Vec3 = vec3(0, 0, 0);
+	#supportProbeLocal: Vec3 = vec3(0, 0, 0);
+	#sweepCandidate: Vec3 = vec3(0, 0, 0);
+	#transformEndIn: Vec3 = vec3(0, 0, 0);
+	#transformStartOut: Vec3 = vec3(0, 0, 0);
+	#transformEndOut: Vec3 = vec3(0, 0, 0);
+	readonly #tmpDesiredH: Vec3 = vec3(0, 0, 0);
+	readonly #tmpCurH: Vec3 = vec3(0, 0, 0);
+	readonly #tmpNextH: Vec3 = vec3(0, 0, 0);
 	readonly #tmpDv: Vec3 = vec3(0, 0, 0);
 	readonly #tmpV: Vec3 = vec3(0, 0, 0);
-	readonly #tmpProbe: Vec3 = vec3(0, 0, 0); // #checkGrounded / #checkWallContact
-	// Belt carry displacement for this substep (see BeltCarry).
+	readonly #tmpProbe: Vec3 = vec3(0, 0, 0);
 	readonly #beltCarry = { x: 0, z: 0 };
 
 	readonly boatVoxelCollider: VoxelAabbCollider;
@@ -202,21 +177,13 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	private voxelVelocity: Vec3 = vec3(0, 0, 0);
 	private voxelIsGrounded = false;
 	private prevJumpHeld = false;
-	// Last AIRBORNE `isJumpHeld` rising edge (performance.now ms). A short
-	// grace window lets a press slightly before wall contact still latch.
-	// Grounded presses are ignored on purpose: a single ground jump steered
-	// into a wall must NOT latch — only a second press while airborne latches.
 	private lastJumpPressMs = Number.NEGATIVE_INFINITY;
 	#isClimbing = false;
-	/** Y where the current fall started; NaN when grounded, swimming, flying or climbing. */
 	#fallStartY = Number.NaN;
 	private lastStepUpTime = 0;
 	private now = 0;
-	// Cached per-frame environment queries (reused across substeps).
 	private frameIsInLiquid = false;
-	// Scratch outputs of #checkWallContactInto (avoids per-substep object alloc).
 	#wallContact = false;
-	// Scratch for the inflated AABB used by #tryBoatHullContact.
 	readonly #tmpHullProbe: Vec3 = vec3(0, 0, 0);
 
 	private readonly deceleration = 0.85;
@@ -242,31 +209,18 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	private readonly stepUpHeight = 1.01;
 	private readonly stepUpCooldown = 0.01;
 
-	private readonly noStaminaSlideSpeed = 0.15; // slow slide while climbing
-	// How long after an airborne jump-press edge wall contact still latches
-	// (ms). Lets a press slightly before contact still grip.
+	private readonly noStaminaSlideSpeed = 0.15;
 	private readonly climbLatchWindowMs = 200;
-	// Controlled descent speed while climbing + sneaking (faster than the
-	// out-of-stamina slow slide). Tunable.
 	private readonly climbDownSneakSpeed = 5.0;
-	// Max distance of solid ground below the feet that still suppresses climbing
-	// (so you don't stick to / slow-slide a 1-tall step or the base of a wall).
 	private readonly climbGroundMaxDist = 1.0;
-	// Footprint used to detect *floor* (narrow so walls beside the player are
-	// not mistaken for ground). This is the actual bug fix.
-	private readonly footProbeHalfWidth: number; // colliderHalfWidth * 0.7
+	private readonly footProbeHalfWidth: number;
 	private readonly footProbeHalfHeight = 0.04;
-	// Half-height of the side slab used to detect wall contact.
-	private readonly wallProbeHalfHeight: number; // colliderHalfHeight * 0.6
+	private readonly wallProbeHalfHeight: number;
 
-	// PERF: Pre-computed constants derived from other parameters.
-	// Avoids repeated arithmetic in the physics hot path.
-	private readonly colliderHalfWidthProbe: number; // colliderHalfWidth * 0.75
+	private readonly colliderHalfWidthProbe: number;
 
-	private readonly stepUpCooldownMs: number; // stepUpCooldown * 1000
-	private readonly jumpImpulse: number; // gravity.length * jumpHeight
-	// PERF: Foot-probe offsets baked once — never rebuilt per frame.
-	// updateSupportBoat and checkGrounded both iterate these.
+	private readonly stepUpCooldownMs: number;
+	private readonly jumpImpulse: number;
 	private readonly _groundProbeOffsets: ReadonlyArray<
 		readonly [number, number]
 	>;
@@ -278,15 +232,12 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		this.#controls = options.controls;
 		this.#playerStats = options.playerStats;
 
-		// PERF: Pre-compute all derived constants once at construction time.
 		this.colliderHalfWidthProbe = this.colliderHalfWidth * 0.75;
 		this.stepUpCooldownMs = this.stepUpCooldown * 1000;
 		this.jumpImpulse = this.#characterGravityLen * this.jumpHeight;
 		this.footProbeHalfWidth = this.colliderHalfWidth * 0.7;
 		this.wallProbeHalfHeight = this.colliderHalfHeight * 0.6;
 
-		// PERF: Pre-build probe offset arrays so inner loops don't allocate
-		// temporary tuples or recompute `r` every frame.
 		const r = this.colliderHalfWidthProbe;
 		this._groundProbeOffsets = [
 			[0, 0],
@@ -304,15 +255,9 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			},
 			createVoxelColliderBlockSampler(
 				(x, y, z) => {
-					// PERF: single chunk resolution per voxel (was two: a loaded
-					// check via getChunk + a block/state read). resolveBlockAtWorldCoordsInto
-					// resolves once and reports unloaded so we can treat it as solid.
 					resolveBlockAtWorldCoordsInto(x, y, z, _playerVoxelScratch);
 					const r = _playerVoxelScratch;
 					if (r.unloaded) {
-						// Chunk under this probe is not loaded: treat it as solid
-						// terrain so the player collides with / rests on it instead
-						// of falling through into the void while chunks stream in.
 						return UNLOADED_SOLID_RESOLVE;
 					}
 					if (!isCollidableBlock(r.blockId)) return null;
@@ -379,7 +324,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		return this.voxelPosition;
 	}
 
-	/** True when the body is standing on voxel ground (updated by physics). */
 	public get isGrounded(): boolean {
 		return this.voxelIsGrounded;
 	}
@@ -435,8 +379,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		this.#controls.reset();
 	}
 
-	// Engine perf: cold path only (respawn/teleport). Single place for the
-	// fall/climb/jump reset + visual sync sequence.
 	private resetTo(x: number, y: number, z: number): void {
 		this.voxelPosition.x = x;
 		this.voxelPosition.y = y;
@@ -454,9 +396,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	}
 
 	public respawn(): void {
-		// Until the world spawn is prepared the player has not been teleported
-		// to it yet; snapping to the default (0,0,0) would park the player
-		// inside terrain at the origin and trigger a pre-teleport chunk load.
 		if (!isSpawnPrepared()) return;
 		const spawn = getSpawnPosition();
 		this.resetTo(spawn.x, spawn.y, spawn.z);
@@ -470,7 +409,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		return !!this.#collisionBoat?.boatChunk;
 	}
 
-	/** Rotate world XZ vector into boat-local XZ. Y unchanged. */
 	#toBoatLocal(world: Vec3, _yaw: number, out: Vec3): void {
 		const boat = this.#collisionBoat;
 
@@ -479,18 +417,23 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			return;
 		}
 
-		// Do not assign scratch references to voxelPosition.
 		const start = this.voxelPosition;
 
 		setVec3(
-			this.#tmp6,
+			this.#transformEndIn,
 			start.x + world.x,
 			start.y + world.y,
 			start.z + world.z,
 		);
 
-		const localStart = boat.worldToBoatChunkLocalPoint(start, this.#tmp7);
-		const localEnd = boat.worldToBoatChunkLocalPoint(this.#tmp6, this.#tmp8);
+		const localStart = boat.worldToBoatChunkLocalPoint(
+			start,
+			this.#transformStartOut,
+		);
+		const localEnd = boat.worldToBoatChunkLocalPoint(
+			this.#transformEndIn,
+			this.#transformEndOut,
+		);
 
 		if (!localStart || !localEnd) {
 			copyVec3(out, world);
@@ -502,7 +445,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		out.z = localEnd.z - localStart.z;
 	}
 
-	/** Rotate boat-local XZ vector into world XZ. Y unchanged. */
 	#toWorld(local: Vec3, _yaw: number, out: Vec3): void {
 		const boat = this.#collisionBoat;
 
@@ -511,18 +453,23 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			return;
 		}
 
-		// Do not assign scratch references to #boatLocalPos.
 		const start = this.#boatLocalPos;
 
 		setVec3(
-			this.#tmp6,
+			this.#transformEndIn,
 			start.x + local.x,
 			start.y + local.y,
 			start.z + local.z,
 		);
 
-		const worldStart = boat.boatChunkLocalPointToWorld(start, this.#tmp7);
-		const worldEnd = boat.boatChunkLocalPointToWorld(this.#tmp6, this.#tmp8);
+		const worldStart = boat.boatChunkLocalPointToWorld(
+			start,
+			this.#transformStartOut,
+		);
+		const worldEnd = boat.boatChunkLocalPointToWorld(
+			this.#transformEndIn,
+			this.#transformEndOut,
+		);
 
 		if (!worldStart || !worldEnd) {
 			copyVec3(out, local);
@@ -554,7 +501,7 @@ export class PlayerVehicleMotor implements IPlayerBody {
 
 		const world = boat.boatChunkLocalPointToWorld(
 			this.#boatLocalPos,
-			this.#tmp0,
+			this.#boatWorldPoint,
 		);
 
 		if (!world) {
@@ -562,15 +509,9 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			return;
 		}
 
-		// Important: copy into the stable position object.
-		// Do not replace voxelPosition with #tmp0, because #tmp0 is reused elsewhere.
 		copyVec3(this.voxelPosition, world);
 	}
 
-	/**
-	 * Check if placing a block at the given world coordinates would overlap with the player.
-	 * Uses the voxel collider's collision logic for accurate detection.
-	 */
 	public wouldBlockOverlapPlayer(
 		blockX: number,
 		blockY: number,
@@ -587,7 +528,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		slice: number,
 		flipY: boolean,
 	): boolean {
-		// Use the character controller's current position (most up-to-date)
 		const pos = this.#characterController.getPosition();
 		return this.voxelCollider.wouldOverlapBlock(
 			pos,
@@ -605,7 +545,7 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		if (!this.#supportBoat) return;
 		const w = this.#supportBoat.boatChunkLocalPointToWorld(
 			this.#boatSupportLocal,
-			this.#tmp0,
+			this.#boatWorldPoint,
 		);
 		if (!w) {
 			this.#supportBoat = null;
@@ -617,37 +557,36 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		const dz = w.z - this.voxelPosition.z;
 		if (dx * dx + dy * dy + dz * dz < 1e-10) return;
 
-		// PERF: write into the #tmp1 scratch instead of replacing the object
-		// reference with a fresh `{ x, y, z }` literal every frame.
 		setVec3(
-			this.#tmp1,
+			this.#boatMotionCandidate,
 			this.voxelPosition.x + dx,
 			this.voxelPosition.y + dy,
 			this.voxelPosition.z + dz,
 		);
-		if (!this.voxelCollider.overlaps(this.#tmp1)) {
-			copyVec3(this.voxelPosition, this.#tmp1);
+		if (!this.voxelCollider.overlaps(this.#boatMotionCandidate)) {
+			copyVec3(this.voxelPosition, this.#boatMotionCandidate);
 		}
 	}
 
 	#tryBoatSupport(boat: CustomBoat, chunk: BoatChunk, footY: number): boolean {
 		for (const [sx, sz] of this._groundProbeOffsets) {
 			setVec3(
-				this.#tmp2,
+				this.#supportProbe,
 				this.voxelPosition.x + sx,
 				footY,
 				this.voxelPosition.z + sz,
 			);
 
-			const local = boat.worldToBoatChunkLocalPoint(this.#tmp2, this.#tmp3);
+			const local = boat.worldToBoatChunkLocalPoint(
+				this.#supportProbe,
+				this.#supportProbeLocal,
+			);
 			if (!local) continue;
 
 			const bx = Math.floor(local.x);
 			const by = Math.floor(local.y);
 			const bz = Math.floor(local.z);
 
-			// chunk.getBlockLocal() appears to return a packed block value.
-			// Match the boat collider sampler and mask the block id before testing.
 			const blockHereId = chunk.getBlockLocal(bx, by, bz) & 0x3ff;
 			const blockBelowId = chunk.getBlockLocal(bx, by - 1, bz) & 0x3ff;
 
@@ -669,11 +608,9 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	#tryBoatHullContact(boat: CustomBoat): boolean {
 		const local = boat.worldToBoatChunkLocalPoint(
 			this.voxelPosition,
-			this.#tmp6,
+			this.#transformEndIn,
 		);
 		if (!local) return false;
-		// Temporarily point the boat collider at this boat so overlapsBox() tests
-		// its blocks, then restore the previous collision boat.
 		const prev = this.#collisionBoat;
 		this.#collisionBoat = boat;
 		setVec3(
@@ -702,17 +639,12 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		const boats = CustomBoat.getActiveBoats();
 		const collisionBoat = this.#collisionBoat;
 
-		// Side-hull contact: while airborne and not in water, grab onto a boat we
-		// are touching so movement and the grounded/wall checks run in boat space.
-		// Without this the player clips through tilted hulls (the world collider
-		// has no boat geometry) and the ground check evaluates in world space.
 		if (!this.voxelIsGrounded && !this.frameIsInLiquid) {
 			for (const boat of boats) {
 				if (this.#tryBoatHullContact(boat)) return;
 			}
 		}
 
-		// Check collision boat first (avoids allocation of reordered array).
 		if (collisionBoat) {
 			const chunk = collisionBoat.boatChunk;
 			if (chunk && this.#tryBoatSupport(collisionBoat, chunk, footY)) return;
@@ -724,7 +656,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			if (this.#tryBoatSupport(boat, chunk, footY)) return;
 		}
 
-		// OBB check: collision boat first, then others.
 		if (collisionBoat) {
 			if (this.#isInsideBoatObb(collisionBoat)) {
 				this.#supportBoat = collisionBoat;
@@ -785,14 +716,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		}
 	}
 
-	/**
-	 * Desired velocity for this frame.
-	 * PERF: Writes into `out` instead of returning a new Vector3.
-	 */
-	/**
-	 * Jump impulse including the attribute layer (jump-height mods).
-	 * The base impulse is cached; the multiply is cheap enough for the hot path.
-	 */
 	#currentJumpImpulse(): number {
 		return (
 			this.jumpImpulse *
@@ -802,12 +725,10 @@ export class PlayerVehicleMotor implements IPlayerBody {
 
 	#getDesiredVelocity(speed: number, boatYaw: number | null, out: Vec3): void {
 		scaleVec3ToRef(this.inputDirection, speed, out);
-		// PERF: Inline quaternion rotation avoids Vector3 alloc from applyRotationQuaternion.
 		const q = this.#characterOrientation;
 		_rotateVec3ByQuat(out.x, out.y, out.z, q.x, q.y, q.z, q.w, out);
 
 		if (boatYaw !== null) {
-			// Rotate world direction into boat-local space in-place via scratch.
 			this.#toBoatLocal(out, boatYaw, _scratchA);
 			copyVec3(out, _scratchA);
 		}
@@ -829,35 +750,27 @@ export class PlayerVehicleMotor implements IPlayerBody {
 					? stepSize * Math.sign(remaining)
 					: remaining;
 
-			// PERF: #tmp4 is already a scratch — just write into it directly.
-			copyVec3(this.#tmp4, pos);
-			if (axis === Axis.X) this.#tmp4.x += step;
-			else if (axis === Axis.Y) this.#tmp4.y += step;
-			else this.#tmp4.z += step;
+			copyVec3(this.#sweepCandidate, pos);
+			if (axis === Axis.X) this.#sweepCandidate.x += step;
+			else if (axis === Axis.Y) this.#sweepCandidate.y += step;
+			else this.#sweepCandidate.z += step;
 
-			if (collider.overlaps(this.#tmp4)) {
+			if (collider.overlaps(this.#sweepCandidate)) {
 				if (axis === Axis.X) vel.x = 0;
 				else if (axis === Axis.Y) vel.y = 0;
 				else vel.z = 0;
 				return;
 			}
-			copyVec3(pos, this.#tmp4);
+			copyVec3(pos, this.#sweepCandidate);
 			remaining -= step;
 		}
 	}
 
-	// PERF: bound once per motor. The onStep callback used to be a fresh
-	// closure per axis attempt — up to 2 per physics substep while grounded
-	// and moving. #stepUpVel carries the active velocity object (boat-local or
-	// world) into the single reusable callback.
 	#stepUpVel: Vec3 | null = null;
 	readonly #onStepUp = (_steppedPos: Vec3): void => {
 		if (this.#stepUpVel !== null) this.#stepUpVel.y = 0;
 		this.lastStepUpTime = this.now;
 
-		// Audible step onto the ledge, using the stepped-onto material.
-		// Skipped while riding or flying — boats and flight run through the
-		// same axis mover but shouldn't make walking sounds.
 		if (this.isMounted || this.isFlying) return;
 
 		const blockX = Math.floor(_steppedPos.x);
@@ -918,10 +831,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	}
 
 	#checkGrounded(pos: Vec3, collider: VoxelAabbCollider): boolean {
-		// Probe a thin slab *just below the feet* using the interior footprint
-		// (narrower than the body). This detects a real floor without mistaking a
-		// wall the player is pressed against for ground — which previously let the
-		// player re-jump off a wall every frame.
 		const footY = pos.y - this.colliderHalfHeight;
 		const p = this.#tmpProbe;
 		setVec3(p, pos.x, footY - this.footProbeHalfHeight, pos.z);
@@ -934,13 +843,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		return collider.overlapsBox(p, extents);
 	}
 
-	/**
-	 * Detect a solid wall in contact with the player's body on either the X or Z
-	 * sides, writing the result into `#wallContact` (no per-call object
-	 * allocation). Only the body-height side slabs are probed, so floors/ceilings
-	 * are ignored. The caller is responsible for resetting `#wallContact` to
-	 * false before calling when a fresh result is needed.
-	 */
 	#checkWallContactInto(pos: Vec3, collider: VoxelAabbCollider): void {
 		this.#wallContact = false;
 		const cy = pos.y;
@@ -950,7 +852,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		const p = this.#tmpProbe;
 		const extents = setVec3(this.#tmpV, hx, hy, hz);
 
-		// +X / -X
 		setVec3(p, pos.x + this.colliderHalfWidth + 0.04, cy, pos.z);
 		const v1 = collider.firstSolidVoxelScratch(p, extents);
 		if (v1 && this.#isClimbableWall(v1)) {
@@ -963,7 +864,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			this.#wallContact = true;
 			return;
 		}
-		// +Z / -Z
 		setVec3(p, pos.x, cy, pos.z + this.colliderHalfWidth + 0.04);
 		const v3 = collider.firstSolidVoxelScratch(p, extents);
 		if (v3 && this.#isClimbableWall(v3)) {
@@ -977,28 +877,16 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		}
 	}
 
-	/**
-	 * Decide whether the block at the exact contacted voxel `v` is a climbable
-	 * wall. A lone 1-tall block resting on a surface (air above, solid below) is
-	 * just a step — not climbable. A wall with a block above it, or a
-	 * free-floating block with no solid block directly beneath it, is climbable.
-	 */
 	#isClimbableWall(v: { x: number; y: number; z: number }): boolean {
 		let aboveCollidable: boolean;
 		let belowCollidable: boolean;
 		if (this.isOnBoat()) {
-			// `v` came from the boat collider, so it is in boat-LOCAL space — query
-			// the boat chunk's local blocks, not world coordinates.
 			const chunk = this.#collisionBoat!.boatChunk!;
 			const above = chunk.getBlockLocal(v.x, v.y + 1, v.z) & 0x3ff;
 			const below = chunk.getBlockLocal(v.x, v.y - 1, v.z) & 0x3ff;
 			aboveCollidable = isCollidableBlock(above);
 			belowCollidable = isCollidableBlock(below);
 		} else {
-			// Two DISTINCT cells. These used to share one scratch result, so
-			// aboveCollidable and belowCollidable were always identical and the
-			// `above || !below` return below was unconditionally true — every
-			// contacted block counted as a climbable wall.
 			getBlockAndStateByWorldCoordsInto(v.x, v.y + 1, v.z, _climbAbove);
 			aboveCollidable = isCollidableBlock(_climbAbove.blockId);
 			getBlockAndStateByWorldCoordsInto(v.x, v.y - 1, v.z, _climbBelow);
@@ -1007,12 +895,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		return aboveCollidable || !belowCollidable;
 	}
 
-	/**
-	 * True if there is a solid block within `dist` blocks directly below the
-	 * player's feet. Used to suppress climbing entirely when the player is
-	 * effectively next to a step / the base of a wall (ground within 1 block
-	 * under the feet) — so you drop the last stretch freely instead of sticking.
-	 */
 	#hasGroundBelowFeet(
 		pos: Vec3,
 		collider: VoxelAabbCollider,
@@ -1030,12 +912,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	}
 
 	#isInsideBoatObb(boat: CustomBoat): boolean {
-		// Lite port: the classic code read `boat.boatMesh.getBoundingInfo()
-		// .boundingBox` + `getWorldMatrix()` (unavailable in Lite). The boat
-		// already exposes `worldToBoatChunkLocalPoint` which transforms a world
-		// point into boat-local space (yaw + position) — the same space its
-		// `collisionHalfExtents` describe. So we test the player against the
-		// boat's AABB directly without any mesh world-matrix lookup.
 		const local = boat.worldToBoatChunkLocalPoint(
 			this.voxelPosition,
 			_scratchC,
@@ -1073,43 +949,22 @@ export class PlayerVehicleMotor implements IPlayerBody {
 
 		const isInLiquid = this.frameIsInLiquid;
 
-		// Jump-press edge, hoisted above the climbing state so entry can be
-		// gated on it. Runs on every substep (including water) so a stale
-		// held state can't leak a false edge when leaving water. Only
-		// AIRBORNE presses arm the latch — a grounded press (the initial
-		// ground jump) is ignored so a single jump can't latch.
 		const jumpPressed = this.isJumpHeld && !this.prevJumpHeld;
 		this.prevJumpHeld = this.isJumpHeld;
 		if (jumpPressed && !this.voxelIsGrounded && !isInLiquid)
 			this.lastJumpPressMs = this.now;
 
-		// Wall contact is only meaningful for climbing, which can't start while
-		// grounded (and is already tracked once climbing). Skip the 4 side probes
-		// on normal ground movement.
 		this.#wallContact = false;
 		if (!isInLiquid && (!this.voxelIsGrounded || this.isClimbing)) {
 			this.#checkWallContactInto(activePos, activeCol);
 		}
 
-		// Suppress climbing entirely when solid ground is within 1 block under the
-		// feet (a step / the base of a wall) — both ascent and descent. Driven by
-		// the player's own support, not the wall block, so descent releases and
-		// you drop the last stretch freely.
 		const nearGroundBelow =
 			!isInLiquid &&
 			!this.voxelIsGrounded &&
 			(this.isClimbing || this.#wallContact) &&
 			this.#hasGroundBelowFeet(activePos, activeCol, this.climbGroundMaxDist);
 
-		// Climbing state: strict double-jump press-to-latch. Entered while
-		// airborne in wall contact only from a recent AIRBORNE jump press.
-		// A single ground jump into a wall does NOT latch. Exited when the
-		// player leaves the wall, lands, or is within 1 block of the ground.
-		// Drives the slow-slide grip and wall-jumps; horizontal movement stays
-		// free.
-		// NOTE: quick double-tap Space in non-Survival toggles fly in
-		// WalkingControls (which clears wantJump), so that press never reaches
-		// this latch — quick = fly, slower second press = climb.
 		let latchedThisStep = false;
 		if (this.isClimbing) {
 			if (!this.#wallContact || this.voxelIsGrounded || nearGroundBelow)
@@ -1121,12 +976,9 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			this.now - this.lastJumpPressMs <= this.climbLatchWindowMs
 		) {
 			this.#isClimbing = true;
-			// Consume this press for the latch so it doesn't also wall-hop
-			// below; the NEXT distinct press hops.
 			latchedThisStep = jumpPressed;
 		}
 
-		// Attribute layer (mods) scales the base speeds; 1x when unmodified.
 		const speed = this.#playerStats.attributes.apply(
 			"moveSpeed",
 			isInLiquid
@@ -1136,10 +988,8 @@ export class PlayerVehicleMotor implements IPlayerBody {
 					: this.inAirSpeed,
 		);
 
-		// PERF: cache the controls getter once per physics substep
 		const input = this.inputDirection;
 
-		// PERF: #getDesiredVelocity now writes into a pre-allocated scratch.
 		const desired = this.#tmpDesiredH;
 		this.#getDesiredVelocity(speed, activeBoatYaw, desired);
 
@@ -1156,10 +1006,9 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			scaleVec3InPlace(desired, this.sneakMultiplier);
 		}
 
-		// PERF: Use pre-allocated scratch vectors; avoid `{ x: 0, y: 0, z: 0 }` here.
 		const curH = this.#tmpCurH;
 		setVec3(curH, activeVel.x, 0, activeVel.z);
-		const tgtH = desired; // desired is already XZ-only for horizontal
+		const tgtH = desired;
 		tgtH.y = 0;
 
 		const accel = isInLiquid
@@ -1168,7 +1017,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 				? this.accelRateGround
 				: this.accelRateGround * 0.5;
 
-		// PERF: accelerateInto writes result into #tmpNextH.
 		const nextH = this.accelerateInto(
 			curH,
 			tgtH,
@@ -1195,17 +1043,10 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			activeVel.z *= this.swimHorizontalDrag;
 			this.wantJump = 0;
 		} else {
-			// Wall-jump: a fresh jump press while already climbing launches
-			// straight up (like a normal jump). Costs stamina in every
-			// gamemode. Gated on the press edge so holding Space doesn't spam
-			// hops. `jumpPressed` is hoisted above (also feeds climb latching);
-			// a press that latched this substep is consumed and doesn't hop.
 			if (this.wantJump > 0 && this.voxelIsGrounded) {
 				this.wantJump--;
 				const canJump = this.#playerStats.consumeStamina(this.jumpStaminaCost);
-				//Jump with 0 stamina in Creative
 				if (this.#playerStats.gamemode === Gamemodes.Creative || canJump) {
-					// PERF: cached base impulse; the attribute multiply is one op.
 					activeVel.y = Math.max(this.#currentJumpImpulse(), activeVel.y);
 					this.voxelIsGrounded = false;
 				}
@@ -1217,9 +1058,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			}
 			activeVel.y += this.#characterGravity.y * deltaTime;
 
-			// Grip: while climbing and descending, slide slowly instead of
-			// free-falling (so you don't plummet when out of stamina). Sneaking
-			// uses a faster, still-controlled descent cap.
 			if (this.isClimbing) {
 				const downCap = this.#controls.isSneaking
 					? this.climbDownSneakSpeed
@@ -1255,12 +1093,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			activeVel.z * deltaTime,
 		);
 
-		// Belt carry: a belt under the feet drifts the player along it
-		// (players only - mobs are unaffected). A position offset, not a
-		// velocity: walking (4 m/s) beats both belt speeds, so the player can
-		// stand still, walk with the belt, or walk against it. Swept per axis
-		// so a belt can't shove the player into a wall, and boats, mounts,
-		// flying, swimming and climbing never ride.
 		if (
 			!nowOnBoat &&
 			!isInLiquid &&
@@ -1299,11 +1131,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 
 		this.voxelIsGrounded = this.#checkGrounded(activePos, activeCol);
 
-		// â”€â”€ Fall damage (singleplayer + multiplayer) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-		// Mirrors NeutralMob/AquaticMob fall tracking (MobConfig thresholds).
-		// Water, flying, climbing and boats all break the fall. Creative still
-		// tracks the fall so landing dust emits, but takes no damage.
-		// Mounted movement is handled by the mount itself.
 		{
 			const isCreative = this.#playerStats.gamemode === Gamemodes.Creative;
 			const shouldResetFall =
@@ -1324,8 +1151,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 							activePos.z,
 							fallDistance,
 						);
-						// Thud on the ground material (first solid block
-						// below the feet, like the footstep lookup).
 						const landX = Math.floor(activePos.x);
 						const landZ = Math.floor(activePos.z);
 						const feetBlockY = Math.floor(
@@ -1361,12 +1186,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 				this.voxelPosition,
 				this.#boatSupportLocal,
 			);
-			// Walking on deck integrates into #boatLocalVel (boat space), so
-			// mirror it into world-space `velocity` — the walk anim reads
-			// that and would otherwise stay stale/frozen on boats. This is
-			// the per-substep equivalent of the exit conversion in
-			// #syncBoatMode, and only reflects walking relative to the deck
-			// (standing still on a moving boat correctly stays standing).
 			if (this.#collisionBoat) {
 				this.#toWorld(
 					this.#boatLocalVel,
@@ -1421,9 +1240,7 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	}
 
 	public update(deltaTimeMs: number): void {
-		// PlayerLoopController passes the frame delta in MILLISECONDS; the motor
-		// integrates physics in SECONDS, so convert once at the boundary.
-		const deltaTime = deltaTimeMs / 1000;
+		const deltaTimeSeconds = deltaTimeMs / 1000;
 		if (this.isJumpHeld) this.wantJump = Math.max(this.wantJump, 1);
 
 		if (this.#movementLocked) {
@@ -1450,7 +1267,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			const deltaY = newHalfHeight - this.colliderHalfHeight;
 			let canChange = true;
 
-			// When uncrouching, check for headroom before expanding
 			if (!isSneaking && deltaY > 0) {
 				setVec3(
 					this.#tmpProbe,
@@ -1491,10 +1307,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		if (mount) {
 			mount.update();
 			copyVec3(this.voxelPosition, this.#characterController.getPosition());
-			// Driving a boat always shows the standing pose: the rider is
-			// carried by the vehicle, so locomotion velocity stays zero here
-			// by design. (Walking on a boat deck goes through boat-space
-			// physics instead — see integrateVoxelMovementStep.)
 			setVec3(this.voxelVelocity, 0, 0, 0);
 			this.#fallStartY = Number.NaN;
 			this.#isClimbing = false;
@@ -1502,10 +1314,9 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			this.prevJumpHeld = this.isJumpHeld;
 		} else {
 			if (this.isFlying) {
-				const dv = this.calculateFlyingVelocity(deltaTime);
+				const dv = this.calculateFlyingVelocity(deltaTimeSeconds);
 				this.setVelocityInternal(dv);
-				// PERF: scaleVec3ToRef avoids allocating the intermediate sum.
-				scaleVec3ToRef(dv, deltaTime, _scratchB);
+				scaleVec3ToRef(dv, deltaTimeSeconds, _scratchB);
 				addVec3InPlace(this.voxelPosition, _scratchB);
 				this.#characterController.setPosition(this.voxelPosition);
 				this.#characterController.setVelocity(this.#zeroVelocity);
@@ -1516,7 +1327,7 @@ export class PlayerVehicleMotor implements IPlayerBody {
 				this.prevJumpHeld = this.isJumpHeld;
 				return;
 			}
-			this.integrateMovement(deltaTime);
+			this.integrateMovement(deltaTimeSeconds);
 		}
 
 		this.voxelCollider.syncDebugMesh(this.voxelPosition);
@@ -1582,8 +1393,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			typeof view.pitch === "number" &&
 			Number.isFinite(view.pitch)
 		) {
-			// View angles use the network convention (degrees, negative pitch =
-			// looking down); the camera stores radians with the opposite sign.
 			this.#camera.cameraYaw = (view.yaw * Math.PI) / 180;
 			this.#camera.cameraPitch = (-view.pitch * Math.PI) / 180;
 		}
@@ -1591,15 +1400,10 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		return true;
 	}
 
-	/** True once a previously saved position has been restored this session. */
 	public hasRestoredSavedPosition(): boolean {
 		return this.#savedPositionRestored;
 	}
 
-	/**
-	 * Current position plus the camera view angles (degrees, network
-	 * convention: negative pitch means looking down).
-	 */
 	public getSavedViewState(): {
 		x: number;
 		y: number;
@@ -1643,7 +1447,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		return body;
 	}
 
-	/** Re-tint the display rig when it crosses into a different voxel. */
 	#syncDisplayLight(x: number, y: number, z: number): void {
 		const mat = this.#displayMat;
 		if (!mat) return;
@@ -1675,7 +1478,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 
 	private integrateVoxelMovement(deltaTime: number): void {
 		this.now = performance.now();
-		// Cache environment queries once per frame; substeps reuse them.
 		this.frameIsInLiquid = this.isInLiquid();
 		if (deltaTime <= 1 / 60) {
 			this.integrateVoxelMovementStep(deltaTime);
@@ -1686,17 +1488,13 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		for (let i = 0; i < sub; i++) this.integrateVoxelMovementStep(dt);
 	}
 
-	// â”€â”€ Physics helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
 	private calculateFlyingVelocity(deltaTime: number): Vec3 {
-		// PERF: Use #tmpDv scratch instead of allocating a new dv vector.
 		const dv = this.#tmpDv;
 		scaleVec3ToRef(this.inputDirection, this.onGroundSpeed * 112.5, dv);
 		const q = this.#characterOrientation;
 		_rotateVec3ByQuat(dv.x, dv.y, dv.z, q.x, q.y, q.z, q.w, dv);
 
 		if (this.wantJump > 0) {
-			// up = -gravity normalised; multiply inline to avoid getUpVector alloc.
 			const spd = this.onGroundSpeed * 112.5;
 			dv.x += this.#upX * spd;
 			dv.y += this.#upY * spd;
@@ -1712,7 +1510,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 
 		const cur = this.velocity;
 		if (lengthSqVec3(dv) < 0.01) {
-			// PERF: scaleVec3ToRef into existing scratch avoids clone + scaleInPlace.
 			return scaleVec3ToRef(cur, this.deceleration, this.#tmpV);
 		}
 		return this.accelerateInto(
@@ -1731,7 +1528,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		dt: number,
 		out: Vec3,
 	): Vec3 {
-		// PERF: Inline subtract + length check; no allocation.
 		const dx = tgt.x - cur.x;
 		const dy = tgt.y - cur.y;
 		const dz = tgt.z - cur.z;
@@ -1774,17 +1570,12 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		copyVec3(this.voxelVelocity, v);
 	}
 
-	/**
-	 * Radial knockback from explosions. Adds to the body velocity (m/s);
-	 * the normal physics integration picks it up next frame.
-	 */
 	public addExplosionImpulse(x: number, y: number, z: number): void {
 		this.voxelVelocity.x += x;
 		this.voxelVelocity.y += y;
 		this.voxelVelocity.z += z;
 	}
 
-	/** Current world-space velocity of the player body (m/s). */
 	public get velocity(): Vec3 {
 		return this.voxelVelocity;
 	}
