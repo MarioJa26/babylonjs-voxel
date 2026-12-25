@@ -42,6 +42,7 @@ import {
 	isSpawnPrepared,
 } from "@/code/World/Core/SpawnPoint";
 import { isLiquidBlockId } from "@/code/World/Liquid/LiquidRegistry";
+import { beltDisplacementAtWorld } from "@/code/World/Machines/BeltCarry";
 import { getShapeForBlockId } from "@/code/World/Shape/BlockShapes";
 import {
 	computeFenceNeighborMask,
@@ -192,8 +193,9 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	readonly #tmpDv: Vec3 = vec3(0, 0, 0);
 	readonly #tmpV: Vec3 = vec3(0, 0, 0);
 	readonly #tmpProbe: Vec3 = vec3(0, 0, 0); // #checkGrounded / #checkWallContact
+	// Belt carry displacement for this substep (see BeltCarry).
+	readonly #beltCarry = { x: 0, z: 0 };
 
-	// â”€â”€ Terrain state â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 	readonly boatVoxelCollider: VoxelAabbCollider;
 	private readonly voxelCollider: VoxelAabbCollider;
 	private voxelPosition: Vec3 = vec3(0, 165, 0);
@@ -217,7 +219,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	// Scratch for the inflated AABB used by #tryBoatHullContact.
 	readonly #tmpHullProbe: Vec3 = vec3(0, 0, 0);
 
-	// â”€â”€ Parameters â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 	private readonly deceleration = 0.85;
 	private readonly inAirSpeed = 4.0;
 	private readonly onGroundSpeed = 4.0;
@@ -241,13 +242,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	private readonly stepUpHeight = 1.01;
 	private readonly stepUpCooldown = 0.01;
 
-	// â”€â”€ Wall jump / climbing â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-	// Jump-gated grip (strict double-jump press-to-latch). Touching a wall
-	// mid-air is NOT sticky on its own, and a single ground jump steered into
-	// a wall does NOT latch either. Only a fresh Space press while airborne
-	// and in wall contact latches. Once latched, grip slow-slides and a
-	// further distinct Space press wall-hops. Gravity arcs between hops; at
-	// zero stamina you can't hop and instead slide down slowly.
 	private readonly noStaminaSlideSpeed = 0.15; // slow slide while climbing
 	// How long after an airborne jump-press edge wall contact still latches
 	// (ms). Lets a press slightly before contact still grip.
@@ -369,8 +363,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		this.initializeCharacter();
 	}
 
-	// â”€â”€ Public accessors â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
 	public get characterController(): SimpleCharacterController {
 		return this.#characterController;
 	}
@@ -473,8 +465,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 	public teleportTo(x: number, y: number, z: number): void {
 		this.resetTo(x, y, z);
 	}
-
-	// â”€â”€ Boat mode helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	private isOnBoat(): boolean {
 		return !!this.#collisionBoat?.boatChunk;
@@ -610,8 +600,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			flipY,
 		);
 	}
-
-	// â”€â”€ Support boat â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	#applyBoatMotion(): void {
 		if (!this.#supportBoat) return;
@@ -797,8 +785,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		}
 	}
 
-	// â”€â”€ Input â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
 	/**
 	 * Desired velocity for this frame.
 	 * PERF: Writes into `out` instead of returning a new Vector3.
@@ -826,8 +812,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			copyVec3(out, _scratchA);
 		}
 	}
-
-	// â”€â”€ Sweep â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	#sweepAxis(
 		pos: Vec3,
@@ -1072,8 +1056,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		);
 	}
 
-	// â”€â”€ Main physics step â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-
 	private integrateVoxelMovementStep(deltaTime: number): void {
 		this.#flushToWorld();
 		this.#applyBoatMotion();
@@ -1273,6 +1255,48 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			activeVel.z * deltaTime,
 		);
 
+		// Belt carry: a belt under the feet drifts the player along it
+		// (players only - mobs are unaffected). A position offset, not a
+		// velocity: walking (4 m/s) beats both belt speeds, so the player can
+		// stand still, walk with the belt, or walk against it. Swept per axis
+		// so a belt can't shove the player into a wall, and boats, mounts,
+		// flying, swimming and climbing never ride.
+		if (
+			!nowOnBoat &&
+			!isInLiquid &&
+			!this.isFlying &&
+			this.mount === null &&
+			!this.isClimbing &&
+			this.voxelIsGrounded &&
+			beltDisplacementAtWorld(
+				activePos.x,
+				activePos.y - this.colliderHalfHeight,
+				activePos.z,
+				deltaTime,
+				(x, y, z) => getBlockByWorldCoords(x, y, z),
+				this.#beltCarry,
+			)
+		) {
+			if (this.#beltCarry.x !== 0) {
+				this.#sweepAxis(
+					activePos,
+					activeVel,
+					activeCol,
+					Axis.X,
+					this.#beltCarry.x,
+				);
+			}
+			if (this.#beltCarry.z !== 0) {
+				this.#sweepAxis(
+					activePos,
+					activeVel,
+					activeCol,
+					Axis.Z,
+					this.#beltCarry.z,
+				);
+			}
+		}
+
 		this.voxelIsGrounded = this.#checkGrounded(activePos, activeCol);
 
 		// â”€â”€ Fall damage (singleplayer + multiplayer) â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -1355,8 +1379,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 		this.#characterController.setPosition(this.voxelPosition);
 		this.#characterController.setVelocity(this.#zeroVelocity);
 	}
-
-	// â”€â”€ Public update â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	public updateCameraAndVisuals(deltaMs?: number): void {
 		Quaternion.FromEulerAnglesToRef(
@@ -1594,8 +1616,6 @@ export class PlayerVehicleMotor implements IPlayerBody {
 			pitch: (-this.#camera.cameraPitch * 180) / Math.PI,
 		};
 	}
-
-	// â”€â”€ Integration â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 	private initializeCharacter(): void {
 		this.#displayCapsule = this.createCharacterMesh();
