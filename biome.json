@@ -19,9 +19,34 @@
 			"suspicious": {
 				"noConstEnum": "off",
 				"noDoubleEquals": "warn"
+			},
+
+			"style": {
+				"noRestrictedImports": {
+					"level": "error",
+					"options": {
+						"paths": {
+							"@/code/Lib/WasmNoiseNode": "Node-only; the browser graph must use WasmNoise.ts.",
+							"@/code/World/Storage/BlobCompressionNode": "Node-only; the browser graph must use BlobCompression.ts.",
+							"@/code/World/Storage/LevelDbChunkStoreNode": "Node-only; the browser graph must use an in-browser store."
+						}
+					}
+				}
 			}
 		}
 	},
+	"overrides": [
+		{
+			"includes": ["src/code/Network/Integrated/**"],
+			"linter": {
+				"rules": {
+					"style": {
+						"noRestrictedImports": "off"
+					}
+				}
+			}
+		}
+	],
 	"javascript": {
 		"formatter": {
 			"quoteStyle": "double"

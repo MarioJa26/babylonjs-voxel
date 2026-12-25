@@ -10,14 +10,18 @@
 
 /**
  * Length of one chunk edge in voxels.
- *
- * CHUNK_SIZE must remain a positive power of two because several optimized
- * indexing paths use CHUNK_SHIFT and CHUNK_MASK.
  */
 export const CHUNK_SIZE = 32;
 
 /** log2(CHUNK_SIZE). */
 export const CHUNK_SHIFT = 5;
+
+if (CHUNK_SIZE <= 0 || (CHUNK_SIZE & (CHUNK_SIZE - 1)) !== 0) {
+	throw new Error(`CHUNK_SIZE must be a positive power of two, got ${CHUNK_SIZE}`);
+}
+if (CHUNK_SHIFT !== Math.log2(CHUNK_SIZE)) {
+	throw new Error("CHUNK_SHIFT must equal log2(CHUNK_SIZE)");
+}
 
 /** Bit mask for local coordinates when inputs are safely representable as i32. */
 export const CHUNK_MASK = CHUNK_SIZE - 1;

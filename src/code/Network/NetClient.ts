@@ -68,6 +68,12 @@ import {
  */
 const NO_STATE_SEQUENCE = 0xffff;
 
+if (!isSequenceNewer(0, NO_STATE_SEQUENCE)) {
+	throw new Error(
+		"NO_STATE_SEQUENCE must compare as older than the first server batch (sequence 0)",
+	);
+}
+
 export interface RemotePlayer {
 	sessionId: string;
 	index: number;

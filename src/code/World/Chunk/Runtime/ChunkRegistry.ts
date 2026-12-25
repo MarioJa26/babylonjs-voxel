@@ -5,20 +5,20 @@ import { packCoords } from "../DataStructures/ChunkCoords";
 export const chunkInstances = new Map<bigint, Chunk>();
 export const chunkByNumericKey = new Map<number, Chunk>();
 
-// 256 sets x 4 ways = 1,024 cache entries.
-//
-// Each lookup examines only the four entries assigned to its coordinate hash.
-// Replacement is round-robin independently within each set.
-//
-// These values must remain powers of two because masking is used instead of
-// remainder operations.
 const FAST_SET_COUNT = 256;
 const FAST_WAYS = 4;
 const FAST_SLOTS = FAST_SET_COUNT * FAST_WAYS;
-
 const FAST_SET_MASK = FAST_SET_COUNT - 1;
 const FAST_WAY_MASK = FAST_WAYS - 1;
 const FAST_SET_SHIFT = 2;
+
+if (
+	(FAST_SET_COUNT & FAST_SET_MASK) !== 0 ||
+	(FAST_WAYS & FAST_WAY_MASK) !== 0 ||
+	FAST_SET_COUNT !== 1 << FAST_SET_SHIFT
+) {
+	throw new Error("fast cache sizing must use powers of two");
+}
 
 // Numeric-key coordinate limits.
 const NUMERIC_XZ_MIN = -1048576;
