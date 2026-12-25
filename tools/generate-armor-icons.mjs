@@ -1,20 +1,3 @@
-// generate-armor-icons.mjs
-//
-// Generates armour item icons: the four leather pieces and the four chain
-// under-layers. Same conventions as generate-tool-icons.mjs so the art sits
-// consistently in the inventory grid — authored on a 25x25 grid, scaled up by
-// SCALE (4) with nearest-neighbour, and written as 8-bit RGBA PNG.
-//
-// Unlike the tool icons these are not composited from atlas tiles. Armour has
-// no block tile to sample, so each piece is drawn from a shape template plus a
-// material palette: 'M' is the material body, 'H' a lit edge, 'S' a shaded
-// edge, 'L' a lining or strap in a darker tone of the same material.
-//
-// Usage:
-//   node tools/generate-armor-icons.mjs
-//
-// Editing a TEMPLATE changes the silhouette. Editing a PALETTE recolors the
-// piece. Both are meant to be tweaked freely; nothing else reads these files.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -26,11 +9,8 @@ const ROOT = path.resolve(__dirname, "..");
 const OUT_DIR = path.join(ROOT, "public/texture/items");
 
 const GRID = 25;
-const SCALE = Number(process.env.SIZE ?? 4); // output = GRID * SCALE px
+const SCALE = Number(process.env.SIZE ?? 4);
 
-// ---------------------------------------------------------------------------
-// PNG writer (minimal, zlib deflate)
-// ---------------------------------------------------------------------------
 const CRC_TABLE = (() => {
 	const t = new Uint32Array(256);
 	for (let n = 0; n < 256; n++) {
@@ -54,7 +34,7 @@ function writePng(filepath, width, height, rgba) {
 	const raw = Buffer.alloc((stride + 1) * height);
 	let wp = 0;
 	for (let y = 0; y < height; y++) {
-		raw[wp++] = 0; // filter: none
+		raw[wp++] = 0;
 		rgba.copy(raw, wp, y * stride, y * stride + stride);
 		wp += stride;
 	}
@@ -72,8 +52,8 @@ function writePng(filepath, width, height, rgba) {
 	const ihdr = Buffer.alloc(13);
 	ihdr.writeUInt32BE(width, 0);
 	ihdr.writeUInt32BE(height, 4);
-	ihdr[8] = 8; // bit depth
-	ihdr[9] = 6; // color type RGBA
+	ihdr[8] = 8;
+	ihdr[9] = 6;
 
 	const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 	fs.writeFileSync(
@@ -87,9 +67,6 @@ function writePng(filepath, width, height, rgba) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// Material palettes. `base` drives the body, `lining` the straps.
-// ---------------------------------------------------------------------------
 const PALETTES = {
 	leather: { base: [139, 90, 43], lining: [92, 58, 26] },
 	bronze: { base: [177, 115, 60], lining: [122, 78, 39] },
@@ -109,13 +86,6 @@ function shadow(rgb) {
 	return [clamp255(rgb[0] * 0.66), clamp255(rgb[1] * 0.66), clamp255(rgb[2] * 0.66)];
 }
 
-/**
- * Deterministic per-pixel brightness jitter.
- *
- * The existing tool icons are sampled from the atlas and carry that noise
- * naturally. Flat fills would read as cleaner but more synthetic next to them,
- * so the same subtle grain is added here.
- */
 function jitter(x, y, seed) {
 	const h = Math.imul(x * 374761393 + y * 668265263 + seed * 2246822519, 1);
 	return (((h >>> 13) & 15) - 7) * 1.4;
@@ -130,13 +100,7 @@ function shade(rgb, x, y, seed) {
 	];
 }
 
-// ---------------------------------------------------------------------------
-// Shape templates (25x25, row-major, row 0 is the top).
-//
-// 'M' body, 'H' lit edge, 'S' shaded edge, 'L' lining/strap, '.' transparent.
-// ---------------------------------------------------------------------------
 const TEMPLATES = {
-	// Head: a rounded cap with a brim and a stitched band.
 	cap: [
 		".........................",
 		".........................",
@@ -165,7 +129,6 @@ const TEMPLATES = {
 		".........................",
 	],
 
-	// Chest: shoulders, short sleeves, a laced neckline and a belt.
 	tunic: [
 		".........................",
 		".........................",
@@ -194,7 +157,6 @@ const TEMPLATES = {
 		".........................",
 	],
 
-	// Legs: a waistband across the top, then two legs tapering to the ankle.
 	trousers: [
 		".........................",
 		".........................",
@@ -223,7 +185,6 @@ const TEMPLATES = {
 		".........................",
 	],
 
-	// Feet: a pair of boots, shaft above, foot below, dark soles.
 	boots: [
 		".........................",
 		".........................",
@@ -252,8 +213,6 @@ const TEMPLATES = {
 		".........................",
 	],
 
-	// Chain: a mail swatch. The weave is applied procedurally rather than
-	// baked into the template, so one template covers every metal.
 	chain: [
 		".........................",
 		".........................",
@@ -283,12 +242,6 @@ const TEMPLATES = {
 	],
 };
 
-// ---------------------------------------------------------------------------
-// Output map: template -> per-material file paths.
-//
-// The four outer pieces are leather only for now, matching the item table. The
-// chain is generated per material because every metal tier gets its own.
-// ---------------------------------------------------------------------------
 function outputs() {
 	const out = [];
 	for (const piece of ["cap", "tunic", "trousers", "boots"]) {
@@ -335,8 +288,6 @@ function render(template, paletteName, weave) {
 			else if (ch === "L") rgb = liningDark;
 			else if (ch === "l") rgb = lining;
 			else {
-				// 'M': the body. Mail weaves light/dark on a diagonal so it reads
-				// as interlocked rings at inventory size.
 				rgb = weave ? ((x + y) % 2 === 0 ? lit : dark) : base;
 			}
 

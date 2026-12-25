@@ -1,9 +1,3 @@
-/**
- * Generates public/texture/player/skin.png — a 64x64 Minecraft-layout skin
- * (classic base layer) painted procedurally so no external asset is needed.
- *
- * Run: node scripts/generate-player-skin.mjs
- */
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -24,7 +18,6 @@ function setPx(x, y, [r, g, b], jitter = 0) {
 	px[i + 3] = 255;
 }
 
-// Deterministic per-pixel noise so surfaces don't look flat.
 const noise = (x, y) =>
 	(((((x * 73856093) ^ (y * 19349663)) % 13) + 13) % 13) - 6;
 
@@ -36,7 +29,6 @@ function fill(x, y, w, h, color) {
 	}
 }
 
-// ── Palette ─────────────────────────────────────────────────────────────────
 
 const SKIN = [198, 138, 94];
 const SKIN_DARK = [172, 116, 78];
@@ -44,45 +36,40 @@ const HAIR = [58, 42, 28];
 const EYE_WHITE = [238, 238, 238];
 const EYE_IRIS = [74, 63, 160];
 const MOUTH = [120, 74, 48];
-const SHIRT = [26, 163, 148]; // matches the game's player accent
+const SHIRT = [26, 163, 148];
 const SHIRT_DARK = [20, 126, 114];
 const PANTS = [61, 60, 110];
 const SHOES = [84, 86, 92];
 
-// ── Head (8x8 faces) ────────────────────────────────────────────────────────
 
-fill(8, 0, 8, 8, HAIR); // top
-fill(16, 0, 8, 8, SKIN_DARK); // bottom
+fill(8, 0, 8, 8, HAIR);
+fill(16, 0, 8, 8, SKIN_DARK);
 
 for (const rx of [0, 16]) {
-	// right / left sides: hair cap over skin
 	fill(rx, 8, 8, 4, HAIR);
 	fill(rx, 12, 8, 4, SKIN);
 }
 
-// back of head: hair down the neck
 fill(24, 8, 8, 5, HAIR);
 fill(24, 13, 8, 3, SKIN);
 
-// front face (rect at 8,8; local fx/fy)
 fill(8, 8, 8, 8, SKIN);
-for (let i = 0; i < 8; i++) setPx(8 + i, 8, HAIR); // hairline row
-for (let i = 0; i < 8; i++) setPx(8 + i, 9, HAIR); // fringe row
-setPx(8, 10, HAIR); // sideburns
+for (let i = 0; i < 8; i++) setPx(8 + i, 8, HAIR);
+for (let i = 0; i < 8; i++) setPx(8 + i, 9, HAIR);
+setPx(8, 10, HAIR);
 setPx(15, 10, HAIR);
 setPx(9, 12, EYE_WHITE);
 setPx(10, 12, EYE_IRIS);
 setPx(13, 12, EYE_IRIS);
 setPx(14, 12, EYE_WHITE);
-setPx(11, 13, SKIN_DARK); // nose shade
+setPx(11, 13, SKIN_DARK);
 setPx(12, 13, SKIN_DARK);
 setPx(11, 14, MOUTH);
 setPx(12, 14, MOUTH);
 
-// ── Body (8 wide x 12 tall x 4 deep) ────────────────────────────────────────
 
-fill(20, 16, 8, 4, SHIRT); // top
-fill(28, 16, 8, 4, SHIRT_DARK); // bottom
+fill(20, 16, 8, 4, SHIRT);
+fill(28, 16, 8, 4, SHIRT_DARK);
 for (const [bx, bw] of [
 	[16, 4],
 	[20, 8],
@@ -91,29 +78,26 @@ for (const [bx, bw] of [
 ]) {
 	fill(bx, 20, bw, 12, SHIRT);
 	for (let j = 0; j < 12; j += 4) {
-		// subtle horizontal weave stripes
 		for (let i = 0; i < bw; i++) setPx(bx + i, 20 + j, SHIRT_DARK, 2);
 	}
 }
-fill(20, 30, 8, 2, SHIRT_DARK); // hem
+fill(20, 30, 8, 2, SHIRT_DARK);
 
-// ── Limb template (4x12 sides, 4x4 caps) ────────────────────────────────────
 
 function paintLimb(ox, oy, upper, lower) {
-	fill(ox + 4, oy, 4, 4, upper); // top cap
-	fill(ox + 8, oy, 4, 4, lower); // bottom cap
+	fill(ox + 4, oy, 4, 4, upper);
+	fill(ox + 8, oy, 4, 4, lower);
 	for (const sx of [ox, ox + 4, ox + 8, ox + 12]) {
-		fill(sx, oy + 4, 4, 8, upper); // rows 0-8 of the side faces
-		fill(sx, oy + 12, 4, 4, lower); // rows 9-12 (hands / shoes)
+		fill(sx, oy + 4, 4, 8, upper);
+		fill(sx, oy + 12, 4, 4, lower);
 	}
 }
 
-paintLimb(0, 16, PANTS, SHOES); // right leg
-paintLimb(16, 48, PANTS, SHOES); // left leg
-paintLimb(40, 16, SHIRT, SKIN); // right arm (skin hand)
-paintLimb(32, 48, SHIRT, SKIN); // left arm
+paintLimb(0, 16, PANTS, SHOES);
+paintLimb(16, 48, PANTS, SHOES);
+paintLimb(40, 16, SHIRT, SKIN);
+paintLimb(32, 48, SHIRT, SKIN);
 
-// ── PNG encoding ────────────────────────────────────────────────────────────
 
 let crcTable;
 function crc32(buf) {
@@ -147,13 +131,12 @@ function chunk(type, data) {
 const ihdr = Buffer.alloc(13);
 ihdr.writeUInt32BE(SIZE, 0);
 ihdr.writeUInt32BE(SIZE, 4);
-ihdr[8] = 8; // bit depth
-ihdr[9] = 6; // color type RGBA
-// compression / filter / interlace remain 0
+ihdr[8] = 8;
+ihdr[9] = 6;
 
 const raw = Buffer.alloc(SIZE * (1 + SIZE * 4));
 for (let y = 0; y < SIZE; y++) {
-	raw[y * (1 + SIZE * 4)] = 0; // filter: none
+	raw[y * (1 + SIZE * 4)] = 0;
 	Buffer.from(px.buffer, y * SIZE * 4, SIZE * 4).copy(
 		raw,
 		y * (1 + SIZE * 4) + 1,

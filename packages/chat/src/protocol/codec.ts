@@ -1,18 +1,8 @@
-/**
- * Standalone binary codec for chat messages.
- *
- * Wire format:
- * - Integers are little-endian.
- * - Strings use a uint16 UTF-8 byte-length prefix.
- * - Chat frame: tag, sessionId, name, message.
- */
 
 import type { ChatMessageData } from "./messages";
 
-/** The 1-byte chat message tag written ahead of every chat payload. */
 export const CHAT_MESSAGE_TAG = 0x18;
 
-/** Maximum UTF-8 payload representable by the uint16 length prefix. */
 const MAX_STRING_BYTES = 0xffff;
 const STRING_PREFIX_BYTES = 2;
 
@@ -62,9 +52,6 @@ function writeEncodedString(
 	return offset + required;
 }
 
-/**
- * Write a uint16-length-prefixed UTF-8 string into `out` at `offset`.
- */
 export function writeString(
 	out: Uint8Array,
 	offset: number,
@@ -73,9 +60,6 @@ export function writeString(
 	return writeEncodedString(out, offset, encodeString(str));
 }
 
-/**
- * Write the chat payload strings into `out`, starting at `offset`.
- */
 export function writeChatStrings(
 	out: Uint8Array,
 	offset: number,
@@ -86,9 +70,6 @@ export function writeChatStrings(
 	return writeString(out, nextOffset, data.message);
 }
 
-/**
- * Read a uint16-length-prefixed UTF-8 string from `buf` at `offset`.
- */
 export function readString(
 	buf: Uint8Array,
 	offset: number,
@@ -124,9 +105,6 @@ export function readString(
 	};
 }
 
-/**
- * Read sessionId, name and message into a caller-owned target.
- */
 export function readChatStringsInto(
 	buf: Uint8Array,
 	offset: number,
@@ -143,9 +121,6 @@ export function readChatStringsInto(
 	return message.offset;
 }
 
-/**
- * Encoder for complete chat frames.
- */
 export class ChatEncoder {
 	private buffer: Uint8Array;
 	private offset = 0;
@@ -188,12 +163,7 @@ export class ChatEncoder {
 		this.buffer = next;
 	}
 
-	/** Write a complete chat frame. */
 	writeChatMessage(data: ChatMessageData): void {
-		/*
-		 * Encode once so we can reserve the exact required capacity. This avoids
-		 * reserving the theoretical maximum of roughly 192 KiB for every call.
-		 */
 		const sessionId = encodeString(data.sessionId);
 		const name = encodeString(data.name);
 		const message = encodeString(data.message);
@@ -213,7 +183,6 @@ export class ChatEncoder {
 		this.offset = writeEncodedString(this.buffer, this.offset, message);
 	}
 
-	/** Return the written bytes as an owned copy. */
 	getBytes(): Uint8Array {
 		return this.buffer.slice(0, this.offset);
 	}
@@ -223,9 +192,6 @@ export class ChatEncoder {
 	}
 }
 
-/**
- * Decoder for complete chat frames.
- */
 export class ChatDecoder {
 	private offset: number;
 
@@ -244,12 +210,10 @@ export class ChatDecoder {
 		this.offset = startOffset;
 	}
 
-	/** Current read cursor. */
 	get position(): number {
 		return this.offset;
 	}
 
-	/** Read and verify a chat frame into `target`. */
 	readChatMessageInto(target: ChatMessageData): ChatMessageData {
 		if (this.offset >= this.buffer.byteLength) {
 			throw new RangeError(`Chat packet underflow at ${this.offset}`);
@@ -270,7 +234,6 @@ export class ChatDecoder {
 	}
 }
 
-/** Encode one complete chat frame into an owned buffer. */
 export function encodeChatMessage(data: ChatMessageData): Uint8Array {
 	const encoder = new ChatEncoder();
 	encoder.writeChatMessage(data);

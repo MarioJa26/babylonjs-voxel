@@ -1,24 +1,3 @@
-// generate-ore-and-material-icons.mjs
-//
-// Generates two things:
-//
-//   1. Item icons for the Phase 3c materials that have no art yet — cow hide,
-//      leather, tin ingot, bronze ingot, iron wire.
-//
-//   2. The TinOre diffuse tile, built the way the existing ores are: plain
-//      cobble as the background, then a faint vein composited on top.
-//
-// Conventions match generate-armor-icons.mjs and generate-tool-icons.mjs:
-// authored on a 25x25 grid, scaled up by SCALE with nearest-neighbour, written
-// as 8-bit RGBA PNG.
-//
-// The ore tile is also injected into diffuse_atlas.png at the slot for
-// BlockType.TinOre, because that is where the mesher actually reads from — the
-// standalone PNG is the source of truth, the atlas entry is what ships.
-//
-// Usage:
-//   node tools/generate-ore-and-material-icons.mjs
-//   ATLAS=0 node tools/generate-ore-and-material-icons.mjs   # icons only
 
 import fs from "node:fs";
 import path from "node:path";
@@ -32,20 +11,11 @@ const ORE_DIR = path.join(ROOT, "public/texture/ore/tin_ore_1k");
 const ATLAS_PATH = path.join(ROOT, "public/texture/diffuse_atlas.png");
 
 const GRID = 25;
-const SCALE = Number(process.env.SIZE ?? 4); // item icons: GRID * SCALE px
+const SCALE = Number(process.env.SIZE ?? 4);
 
-/** BlockType.TinOre. Keep in sync with src/code/World/Texture/BlockType.ts. */
 const TIN_ORE_BLOCK_ID = 111;
 const ATLAS_COLS = 16;
 
-/**
- * Vein coverage for the tin ore, 0-9 per cell.
- *
- * Sampled off ruby_ore_diff_1k.png by diffing it against the plain cobble tile
- * (block id 1) it was painted on, so tin gets the same vein shape as the ores
- * already in the game rather than a new one. Re-derived by re-running the
- * diff if the ore art changes.
- */
 const TIN_VEIN_MASK = [
 	"0000000000000000000000000",
 	"0000000000000000000000000",
@@ -74,26 +44,12 @@ const TIN_VEIN_MASK = [
 	"0000000000000000000000000",
 ];
 
-/**
- * Tin. Pale and slightly warm — tin is nearly colourless in daylight, which is
- * exactly why bronze reads as an achievement over it.
- */
 const TIN_LIGHT = [226, 230, 236];
 const TIN_MID = [186, 191, 200];
 const TIN_DARK = [132, 138, 148];
 
-/**
- * How strongly the vein reads.
- *
- * Lower than the gem ores on purpose: tin is a common ore and a trace metal, so
- * it should be recognisable without shouting. Raise this toward 1.0 to match
- * the gems.
- */
 const TIN_VEIN_OPACITY = 0.55;
 
-// ---------------------------------------------------------------------------
-// PNG read / write
-// ---------------------------------------------------------------------------
 const CRC_TABLE = (() => {
 	const t = new Uint32Array(256);
 	for (let n = 0; n < 256; n++) {
@@ -186,7 +142,7 @@ function writePng(filepath, width, height, rgba) {
 	const raw = Buffer.alloc((stride + 1) * height);
 	let wp = 0;
 	for (let y = 0; y < height; y++) {
-		raw[wp++] = 0; // filter: none
+		raw[wp++] = 0;
 		rgba.copy(raw, wp, y * stride, y * stride + stride);
 		wp += stride;
 	}
@@ -224,19 +180,13 @@ function clamp255(v) {
 	return v < 0 ? 0 : v > 255 ? 255 : Math.round(v);
 }
 
-/** Deterministic per-pixel grain, matching the armour generator. */
 function jitter(x, y, seed) {
 	const h = Math.imul(x * 374761393 + y * 668265263 + seed * 2246822519, 1);
 	return (((h >>> 13) & 15) - 7) * 1.4;
 }
 
-// ---------------------------------------------------------------------------
-// Item icons
-// ---------------------------------------------------------------------------
 
-/** 'M' body, 'H' lit edge, 'S' shaded edge, 'L' lining/strap, '.' empty. */
 const MATERIAL_TEMPLATES = {
-	// A raw hide, roughly triangular with a neck notch and a tail.
 	hide: [
 		".........................",
 		"..........MMM............",
@@ -265,7 +215,6 @@ const MATERIAL_TEMPLATES = {
 		".........................",
 	],
 
-	// A folded, cured sheet with a visible fold line.
 	leather: [
 		".........................",
 		".........................",
@@ -294,7 +243,6 @@ const MATERIAL_TEMPLATES = {
 		".........................",
 	],
 
-	// Ingots: a trapezoid bar, wide at the base, with a lit top face.
 	ingot: [
 		".........................",
 		".........................",
@@ -323,7 +271,6 @@ const MATERIAL_TEMPLATES = {
 		".........................",
 	],
 
-	// Wire: a spool with the coil wrapped around it.
 	wire: [
 		".........................",
 		".........................",
@@ -353,13 +300,6 @@ const MATERIAL_TEMPLATES = {
 	],
 };
 
-/**
- * Centre-pad rows to GRID.
- *
- * The shapes below are symmetric, so centring is the intended alignment, and
- * doing it here rather than by hand removes the off-by-one that hand-counted
- * 25-char rows invite. Row widths above are deliberately allowed to drift.
- */
 function padTemplate(rows) {
 	return rows.map((row) => {
 		if (row.length > GRID) {
@@ -446,18 +386,7 @@ function writeIcons() {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Tin ore tile: cobble background + faint vein
-// ---------------------------------------------------------------------------
 
-/**
- * Build the TinOre diffuse tile.
- *
- * `base` is the plain cobble tile read from the atlas slot for block id 1,
- * which is what the other ores were painted on — reusing it verbatim keeps the
- * stone grain identical to the surrounding cobble instead of introducing a
- * second, slightly different rock texture.
- */
 function buildTinOreTile(cobbleTile) {
 	const out = Buffer.alloc(GRID * GRID * 4);
 
@@ -470,25 +399,19 @@ function buildTinOreTile(cobbleTile) {
 			let g = cobbleTile[s + 1];
 			let b = cobbleTile[s + 2];
 
-			const coverage = TIN_VEIN_MASK[y].charCodeAt(x) - 48; // '0'..'9'
+			const coverage = TIN_VEIN_MASK[y].charCodeAt(x) - 48;
 			if (coverage > 0) {
-				// Colour by depth so the vein has internal form rather than reading
-				// as a flat blob: high coverage is the lit core, low is the fringe.
 				let ore;
 				if (coverage >= 7) ore = TIN_LIGHT;
 				else if (coverage >= 4) ore = TIN_MID;
 				else ore = TIN_DARK;
 
-				// Square the digit so the fringe stays genuinely faint and the
-				// coverage ramp is not linear.
 				const k = (coverage / 9) ** 2 * TIN_VEIN_OPACITY;
 				r = clamp255(r + (ore[0] - r) * k);
 				g = clamp255(g + (ore[1] - g) * k);
 				b = clamp255(b + (ore[2] - b) * k);
 			}
 
-			// The cobble tile is 25x25 of pre-shaded art; carry its grain through
-			// so the injected tile matches its neighbours in the atlas.
 			const j = jitter(x, y, 111);
 			out[d] = clamp255(r + j);
 			out[d + 1] = clamp255(g + j);
@@ -503,7 +426,6 @@ function buildTinOreTile(cobbleTile) {
 function writeTinOre() {
 	const atlas = readPng(ATLAS_PATH);
 
-	// Block id 1 -> atlas index 0 -> col 0, row 0.
 	const baseCol = 0;
 	const baseRow = 0;
 	const cobbleTile = Buffer.alloc(GRID * GRID * 4);
@@ -520,7 +442,6 @@ function writeTinOre() {
 
 	const tile = buildTinOreTile(cobbleTile);
 
-	// Standalone source of truth, at the same 25x25 as the other ore tiles.
 	const orePath = path.join(ORE_DIR, "tin_ore_diff_1k.png");
 	writePng(orePath, GRID, GRID, tile);
 	console.log(`wrote ${path.relative(ROOT, orePath)} (${GRID}x${GRID})`);
@@ -530,7 +451,6 @@ function writeTinOre() {
 		return;
 	}
 
-	// Inject into the atlas slot the mesher reads. atlasIndex = blockId - 1.
 	const idx = TIN_ORE_BLOCK_ID - 1;
 	const col = idx % ATLAS_COLS;
 	const row = Math.floor(idx / ATLAS_COLS);

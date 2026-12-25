@@ -1,7 +1,3 @@
-// Builds the AssemblyScript SIMD noise kernels to src/code/wasm/kernels.wasm.
-//
-// Run with: node scripts/build-wasm.mjs
-// Requires: npm i -D assemblyscript (asc is invoked from node_modules)
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
@@ -40,8 +36,6 @@ try {
 const size = existsSync(out) ? (await import("node:fs")).statSync(out).size : 0;
 console.log(`ok: kernels.wasm (${size} bytes), tables: ${existsSync(tablesFile) ? "present" : "MISSING"}`);
 
-// Mirror to public/wasm so the browser can fetch /wasm/kernels.wasm
-// (dev server + `vite build` both serve public/ verbatim at the site root).
 await (async () => {
 	const { mkdirSync, copyFileSync } = await import("node:fs");
 	mkdirSync(join(root, "public/wasm"), { recursive: true });

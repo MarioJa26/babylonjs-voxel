@@ -1,9 +1,3 @@
-// Generates the home-screen / PWA icons (public/icons/*.png).
-// Plain Node, no dependencies: rasterizes a blocky diamond on the menu's
-// dark background and encodes it as PNG by hand (zlib only).
-//
-// These are placeholders - drop real artwork over the generated files and
-// keep the same sizes (180 for iOS, 192/512 for the web manifest).
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,12 +6,11 @@ import { deflateSync } from "node:zlib";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const outDir = join(root, "public", "icons");
 
-// Matches the main-menu backdrop (#070b0f..#121a22) and HUD accent.
 const BACKGROUND = [11, 16, 21];
 const SHADES = [
-	[45, 212, 191], // top face - bright
-	[26, 163, 148], // left face - mid
-	[14, 100, 92], // right face - dark
+	[45, 212, 191],
+	[26, 163, 148],
+	[14, 100, 92],
 ];
 
 const SIZES = [
@@ -60,15 +53,15 @@ function encodePng(size, rgba) {
 	const stride = size * 4;
 	const raw = Buffer.alloc((stride + 1) * size);
 	for (let y = 0; y < size; y++) {
-		raw[y * (stride + 1)] = 0; // filter: none
+		raw[y * (stride + 1)] = 0;
 		rgba.copy(raw, y * (stride + 1) + 1, y * stride, (y + 1) * stride);
 	}
 
 	const ihdr = Buffer.alloc(13);
 	ihdr.writeUInt32BE(size, 0);
 	ihdr.writeUInt32BE(size, 4);
-	ihdr[8] = 8; // bit depth
-	ihdr[9] = 6; // colour type: RGBA
+	ihdr[8] = 8;
+	ihdr[9] = 6;
 
 	return Buffer.concat([
 		Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

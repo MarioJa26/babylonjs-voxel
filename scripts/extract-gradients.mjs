@@ -1,11 +1,3 @@
-// Extracts the FastNoiseLite gradient tables from the vendored TS source and
-// emits them as an AssemblyScript source file (src/wasm/gradient_tables.ts).
-//
-// Run with: node scripts/extract-gradients.mjs
-//
-// The tables must stay byte-identical to the JS implementation, otherwise the
-// wasm noise output diverges from the JS noise. Re-run whenever the vendored
-// FastNoiseLite.ts is updated.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

@@ -1,20 +1,3 @@
-/**
- * Standalone self-test for the ChunkLifecycle owner.
- *
- * Covers three layers:
- *   1. The pure transition tables (residency + mesh) — exhaustively, so any
- *      future edit that opens or closes a transition is caught here.
- *   2. The owner API driven through a mock host — the full load/unload and
- *      mesh-currency lifecycles, including idempotency and the abandon paths.
- *   3. The residency invariant checker — it must flag the orphan shape
- *      (`isTerrainScheduled && !isLoaded && !queued && !inFlight && !generating`)
- *      that the whole design exists to make unreachable.
- *
- * Zero game dependencies: ChunkLifecycle is intentionally import-free and
- * operates on a structural view + injectable host, so this test needs no
- * Chunk, worker pool, or scheduler. Run via `npm run selftest:lifecycle`
- * (or `npx tsx scripts/chunk-lifecycle-selftest.ts`).
- */
 import {
 	ChunkLifecycle,
 	type ChunkLifecycleHost,
@@ -44,10 +27,6 @@ function check(name: string, cond: boolean, detail = ""): void {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Mock host — models the load queue / in-flight / generation / unload sets as
-// sets of views, exactly the bookkeeping the real host will wrap.
-// ---------------------------------------------------------------------------
 class MockHost implements ChunkLifecycleHost {
 	queued = new Set<ChunkLifecycleView>();
 	inFlight = new Set<ChunkLifecycleView>();
@@ -72,8 +51,6 @@ class MockHost implements ChunkLifecycleHost {
 	}
 
 	enqueueLoad(v: ChunkLifecycleView): void {
-		// Model the controller's enqueue: mark queued + scheduled. The owner's
-		// requestLoad delegates the isTerrainScheduled write to the host.
 		this.queued.add(v);
 		v.isTerrainScheduled = true;
 	}
@@ -114,12 +91,8 @@ function makeView(): ChunkLifecycleView {
 	};
 }
 
-// ---------------------------------------------------------------------------
-// 1. Pure residency transition table — exhaustive.
-// ---------------------------------------------------------------------------
 {
 	const R = ResidencyState;
-	// from -> transition -> expected target (only the LEGAL pairs are listed).
 	const legal: Array<[ResidencyState, string, ResidencyState]> = [
 		[R.Absent, "requestLoad", R.Scheduled],
 		[R.Scheduled, "dispatchLoad", R.Loading],
@@ -177,9 +150,6 @@ function makeView(): ChunkLifecycleView {
 	check("residency table: every unlisted pair is illegal (null)", illegalOk);
 }
 
-// ---------------------------------------------------------------------------
-// 2. Pure mesh transition table — exhaustive.
-// ---------------------------------------------------------------------------
 {
 	const M = MeshState;
 	const legal: Array<[MeshState, string, MeshState]> = [
@@ -187,13 +157,13 @@ function makeView(): ChunkLifecycleView {
 		[M.Dirty, "markDirty", M.Dirty],
 		[M.Dirty, "queueRemesh", M.Queued],
 		[M.Clean, "queueRemesh", M.Queued],
-		[M.Queued, "markDirty", M.Queued], // coalesce
+		[M.Queued, "markDirty", M.Queued],
 		[M.Queued, "beginRemesh", M.Building],
 		[M.Building, "markDirty", M.Superseded],
-		[M.Superseded, "markDirty", M.Superseded], // stays superseded
+		[M.Superseded, "markDirty", M.Superseded],
 		[M.Building, "completeRemesh", M.Clean],
 		[M.Queued, "completeRemesh", M.Clean],
-		[M.Superseded, "completeRemesh", M.Superseded], // apply, preserve rerun
+		[M.Superseded, "completeRemesh", M.Superseded],
 		[M.Superseded, "rerunAfterInflight", M.Queued],
 	];
 	const legalMap = new Map<string, MeshState>();
@@ -225,9 +195,6 @@ function makeView(): ChunkLifecycleView {
 	check("mesh table: every unlisted pair is illegal (null)", illegalOk);
 }
 
-// ---------------------------------------------------------------------------
-// 3. Owner: happy-path load lifecycle through the mock host.
-// ---------------------------------------------------------------------------
 setChunkLifecycleStrict(false);
 {
 	const host = new MockHost();
@@ -250,7 +217,6 @@ setChunkLifecycleStrict(false);
 		v.isTerrainScheduled === true,
 	);
 
-	// Idempotent: a second requestLoad must not double-act.
 	ChunkLifecycle.requestLoad(v);
 	check(
 		"owner: requestLoad idempotent (still Scheduled)",
@@ -267,7 +233,7 @@ setChunkLifecycleStrict(false);
 		host.isLoadInFlight(v) && !host.isQueuedForLoad(v),
 	);
 
-	v.hasVoxelData = true; // data layer populated voxels before completeLoad
+	v.hasVoxelData = true;
 	ChunkLifecycle.completeLoad(v);
 	check(
 		"owner: completeLoad(voxel) → Loaded",
@@ -284,16 +250,12 @@ setChunkLifecycleStrict(false);
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 4. Owner: far-LOD load (no voxel data) → LodOnly.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 	const v = makeView();
 	ChunkLifecycle.requestLoad(v);
 	ChunkLifecycle.dispatchLoad(v);
-	// hasVoxelData stays false → far-LOD shell
 	ChunkLifecycle.completeLoad(v);
 	check(
 		"owner: completeLoad(farLod) → LodOnly",
@@ -302,11 +264,7 @@ setChunkLifecycleStrict(false);
 	check("owner: LodOnly is isLoaded", v.isLoaded === true);
 }
 
-// ---------------------------------------------------------------------------
-// 5. Owner: abandon paths — the heart of the orphan fix.
-// ---------------------------------------------------------------------------
 {
-	// requeue: Loading → Scheduled, back on the load queue, never orphaned.
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 	const v = makeView();
@@ -327,7 +285,6 @@ setChunkLifecycleStrict(false);
 	);
 }
 {
-	// terminal: Loading → Absent, flag cleared, nothing left dangling.
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 	const v = makeView();
@@ -344,9 +301,6 @@ setChunkLifecycleStrict(false);
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 6. Owner: unload from each resident state, then complete.
-// ---------------------------------------------------------------------------
 for (const withVoxel of [true, false]) {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
@@ -379,20 +333,16 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 7. Owner: unload wins over a pending load (no resurrection).
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 	const v = makeView();
-	ChunkLifecycle.requestLoad(v); // Scheduled
-	ChunkLifecycle.requestUnload(v); // culled before it ever loaded
+	ChunkLifecycle.requestLoad(v);
+	ChunkLifecycle.requestUnload(v);
 	check(
 		"owner: unload of a Scheduled chunk → Unloading",
 		deriveResidencyState(v, host) === ResidencyState.Unloading,
 	);
-	// A late requestLoad must NOT resurrect a chunk mid-unload.
 	ChunkLifecycle.requestLoad(v);
 	check(
 		"owner: requestLoad during Unloading is a no-op (unload wins)",
@@ -400,9 +350,6 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 8. Owner: mesh-currency sub-machine, incl. supersede + rerun.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
@@ -422,7 +369,6 @@ for (const withVoxel of [true, false]) {
 		"mesh: queueRemesh → Queued",
 		deriveMeshState(v, host) === MeshState.Queued,
 	);
-	// Coalesce: a change while Queued stays Queued.
 	ChunkLifecycle.markDirty(v);
 	check(
 		"mesh: markDirty while Queued coalesces (stays Queued)",
@@ -434,7 +380,6 @@ for (const withVoxel of [true, false]) {
 		"mesh: beginRemesh → Building",
 		deriveMeshState(v, host) === MeshState.Building,
 	);
-	// A change while Building supersedes the in-flight result.
 	ChunkLifecycle.markDirty(v);
 	check(
 		"mesh: markDirty while Building → Superseded",
@@ -445,8 +390,6 @@ for (const withVoxel of [true, false]) {
 		v.rerunRemeshAfterInflight === true,
 	);
 	ChunkLifecycle.rerunAfterInflight(v);
-	// The stale in-flight build is abandoned; the rerun is queued, not yet
-	// re-dispatched — so the host no longer reports a current build in-flight.
 	host.remeshInFlight.delete(v);
 	check(
 		"mesh: rerunAfterInflight → Queued",
@@ -464,14 +407,10 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 9. Invariant checker flags the orphan shape.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 	const v = makeView();
-	// Simulate the exact bug: flag set, request lost, accounted for by nothing.
 	v.isTerrainScheduled = true;
 	const violation = findResidencyInvariantViolation(v, host);
 	check(
@@ -480,7 +419,6 @@ for (const withVoxel of [true, false]) {
 		String(violation),
 	);
 
-	// Healthy Scheduled chunk (in the load queue) is not flagged.
 	host.queued.add(v);
 	check(
 		"invariant: healthy Scheduled chunk is not flagged",
@@ -488,9 +426,6 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 10. Strict mode throws on an illegal transition.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
@@ -498,7 +433,6 @@ for (const withVoxel of [true, false]) {
 	setChunkLifecycleStrict(true);
 	let threw = false;
 	try {
-		// completeLoad from Absent is illegal.
 		ChunkLifecycle.completeLoad(v);
 	} catch {
 		threw = true;
@@ -506,7 +440,6 @@ for (const withVoxel of [true, false]) {
 	check("strict: illegal transition throws", threw);
 	setChunkLifecycleStrict(false);
 
-	// Non-strict: same illegal call logs and takes no action (stays Absent).
 	const before = deriveResidencyState(v, host);
 	ChunkLifecycle.completeLoad(v);
 	check(
@@ -516,17 +449,13 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 11. surveyResidencyInvariants — the Phase-2 watchdog helper.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
-	// One healthy Scheduled chunk (queued) + one orphan (flag set, no queue).
 	const healthy = makeView();
 	healthy.isTerrainScheduled = true;
 	host.queued.add(healthy);
 	const orphan = makeView();
-	orphan.isTerrainScheduled = true; // lost its request
+	orphan.isTerrainScheduled = true;
 
 	const result = surveyResidencyInvariants([healthy, orphan], host);
 	check(
@@ -539,7 +468,6 @@ for (const withVoxel of [true, false]) {
 		result.samples.length === 1 && result.samples[0].view === orphan,
 	);
 
-	// limit bounds the retained samples but not the true count.
 	const many: ChunkLifecycleView[] = [];
 	for (let i = 0; i < 10; i++) {
 		const v = makeView();
@@ -553,14 +481,10 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 12. requestLoad guard — exact replica of the controller's guard.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 
-	// Loaded chunk (has voxels): never re-requested, regardless of includeVoxelData.
 	const loaded = makeView();
 	loaded.isLoaded = true;
 	loaded.hasVoxelData = true;
@@ -575,7 +499,6 @@ for (const withVoxel of [true, false]) {
 			deriveResidencyState(loaded, host) === ResidencyState.Loaded,
 	);
 
-	// LodOnly chunk, includeVoxelData=false: not re-requested.
 	const lodOnlyNoVoxel = makeView();
 	lodOnlyNoVoxel.isLoaded = true;
 	lodOnlyNoVoxel.hasVoxelData = false;
@@ -589,7 +512,6 @@ for (const withVoxel of [true, false]) {
 		!host.isQueuedForLoad(lodOnlyNoVoxel),
 	);
 
-	// LodOnly chunk, includeVoxelData=true: re-requested to fetch voxels.
 	const lodOnlyWantVoxel = makeView();
 	lodOnlyWantVoxel.isLoaded = true;
 	lodOnlyWantVoxel.hasVoxelData = false;
@@ -604,7 +526,6 @@ for (const withVoxel of [true, false]) {
 			lodOnlyWantVoxel.isTerrainScheduled,
 	);
 
-	// Absent chunk: enqueued.
 	const absent = makeView();
 	ChunkLifecycle.requestLoad(absent, { desiredLod: 0, revision: 1 });
 	check(
@@ -614,9 +535,6 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 13. Mesh: a superseded chunk's in-flight result still applies, then re-runs.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
@@ -625,15 +543,14 @@ for (const withVoxel of [true, false]) {
 	ChunkLifecycle.markDirty(v);
 	ChunkLifecycle.queueRemesh(v);
 	ChunkLifecycle.beginRemesh(v);
-	host.remeshInFlight.add(v); // Building
-	ChunkLifecycle.markDirty(v); // superseded while building
+	host.remeshInFlight.add(v);
+	ChunkLifecycle.markDirty(v);
 	check(
 		"mesh: superseded latches rerun",
 		v.rerunRemeshAfterInflight === true &&
 			deriveMeshState(v, host) === MeshState.Superseded,
 	);
 
-	// The in-flight result lands: it still applies, but the rerun latch survives.
 	ChunkLifecycle.completeRemesh(v);
 	check(
 		"mesh: completeRemesh on Superseded applies (dirty/queued clear)",
@@ -645,7 +562,6 @@ for (const withVoxel of [true, false]) {
 			deriveMeshState(v, host) === MeshState.Superseded,
 	);
 
-	// The re-run is then driven by rerunAfterInflight.
 	host.remeshInFlight.delete(v);
 	ChunkLifecycle.rerunAfterInflight(v);
 	check(
@@ -656,26 +572,18 @@ for (const withVoxel of [true, false]) {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// 14. Owner commands are total where production hot paths overlap:
-// queueRemesh coalesces, begin/completeRemesh + completeUnload are idempotent.
-// Strict mode must stay silent for all of these (they are normal races, not
-// caller errors).
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 	setChunkLifecycleStrict(true);
 	let quiet = true;
 	try {
-		// Queued repeat.
 		const q = makeView();
 		ChunkLifecycle.markDirty(q);
 		ChunkLifecycle.queueRemesh(q);
 		ChunkLifecycle.queueRemesh(q);
 		quiet &&= deriveMeshState(q, host) === MeshState.Queued;
 
-		// Building repeat (cross-LOD schedule while a build runs).
 		const b = makeView();
 		ChunkLifecycle.markDirty(b);
 		ChunkLifecycle.queueRemesh(b);
@@ -686,12 +594,10 @@ for (const withVoxel of [true, false]) {
 		ChunkLifecycle.beginRemesh(b);
 		quiet &&= deriveMeshState(b, host) === MeshState.Building;
 
-		// Superseded repeat (heal-flush overlap).
 		ChunkLifecycle.markDirty(b);
 		ChunkLifecycle.queueRemesh(b);
 		quiet &&= deriveMeshState(b, host) === MeshState.Superseded;
 
-		// Double-apply.
 		const c = makeView();
 		ChunkLifecycle.markDirty(c);
 		ChunkLifecycle.queueRemesh(c);
@@ -699,7 +605,6 @@ for (const withVoxel of [true, false]) {
 		ChunkLifecycle.completeRemesh(c);
 		quiet &&= deriveMeshState(c, host) === MeshState.Clean;
 
-		// Double-dispose.
 		const u = makeView();
 		ChunkLifecycle.requestLoad(u);
 		ChunkLifecycle.dispatchLoad(u);
@@ -714,19 +619,15 @@ for (const withVoxel of [true, false]) {
 	setChunkLifecycleStrict(false);
 }
 
-// ---------------------------------------------------------------------------
-// 15. notifyResidencyLoadComplete — the data-layer completion hook.
-// ---------------------------------------------------------------------------
 {
 	const host = new MockHost();
 	setChunkLifecycleHost(host);
 	check("notify: host is wired", hasChunkLifecycleHost());
 
-	// Loading → completes through the owner.
 	const v = makeView();
 	ChunkLifecycle.requestLoad(v);
 	ChunkLifecycle.dispatchLoad(v);
-	v.hasVoxelData = true; // data layer installed voxels first
+	v.hasVoxelData = true;
 	check(
 		"notify: Loading completes (true)",
 		notifyResidencyLoadComplete(v) === true,
@@ -736,21 +637,17 @@ for (const withVoxel of [true, false]) {
 		deriveResidencyState(v, host) === ResidencyState.Loaded,
 	);
 
-	// Already Loaded → idempotent true (clears any stray in-flight).
 	check(
 		"notify: Loaded is idempotent (true)",
 		notifyResidencyLoadComplete(v) === true,
 	);
 
-	// Absent (stale worker result for a culled chunk) → false: the caller
-	// applies the legacy direct writes so the data install is not dropped.
 	const stale = makeView();
 	check(
 		"notify: Absent is not completable (false)",
 		notifyResidencyLoadComplete(stale) === false,
 	);
 
-	// No host (unit tests) → false.
 	setChunkLifecycleHost(null);
 	check(
 		"notify: no host (false)",
@@ -760,7 +657,6 @@ for (const withVoxel of [true, false]) {
 	setChunkLifecycleHost(host);
 }
 
-// ---------------------------------------------------------------------------
 console.log(failures === 0 ? "\nALL PASS" : `\n${failures} FAILURE(S)`);
 if (failures > 0) {
 	throw new Error(`${failures} chunk-lifecycle self-test failure(s)`);

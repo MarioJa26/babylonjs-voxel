@@ -1,6 +1,3 @@
-// inject-grass006-atlas.mjs
-// One-off: stitches Grass006 diffuse tile into diffuse_atlas.png at the slot
-// for BlockType.Grass006 = 91 (atlasIndex = 90 -> col 14, row 5).
 import fs from "node:fs";
 import zlib from "node:zlib";
 import path from "node:path";
@@ -11,7 +8,6 @@ const ROOT = path.resolve(__dirname, "..");
 const ATLAS = path.join(ROOT, "public/texture/diffuse_atlas.png");
 const SRC = path.join(ROOT, "dev-assets/texture/dirt/Grass006_1K/Grass006_diff_1K.png");
 
-// --- minimal PNG decode/encode (RGBA, filter 0) ---
 function readPng(filepath) {
 	const buf = fs.readFileSync(filepath);
 	if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error("Not a PNG: " + filepath);
@@ -33,7 +29,7 @@ function readPng(filepath) {
 	const channels = 4, stride = width * channels;
 	const pixels = Buffer.alloc(width * height * channels);
 	const channelsIn = colorType === 6 ? 4 : colorType === 2 ? 3 : colorType === 0 ? 1 : colorType === 3 ? 1 : 4;
-	const bpp = channelsIn; // bytes per pixel in raw (filter operates per byte)
+	const bpp = channelsIn;
 	let rp = 0;
 	const outStride = width * bpp;
 	const tmp = Buffer.alloc(height * outStride);
@@ -61,7 +57,6 @@ function readPng(filepath) {
 			tmp[y * outStride + x] = val & 0xff;
 		}
 	}
-	// Expand to RGBA
 	for (let y = 0; y < height; y++) {
 		for (let x = 0; x < width; x++) {
 			const sin = y * outStride + x * bpp;
@@ -107,18 +102,15 @@ function writePng(filepath, width, height, rgba) {
 	fs.writeFileSync(filepath, Buffer.concat([sig, chunk("IHDR", ihdr), chunk("IDAT", idat), chunk("IEND", Buffer.alloc(0))]));
 }
 
-// --- do the work ---
 const atlas = readPng(ATLAS);
 const src = readPng(SRC);
 const TILE = 25;
 
-// tile 90 -> col 14, row 5 (atlasIndex = blockId - 1 = 90; 16 cols)
 const blockId = 91;
 const atlasIndex = blockId - 1;
 const col = atlasIndex % 16;
 const row = Math.floor(atlasIndex / 16);
 
-// scale source (any size) down/up to TILE x TILE via nearest-neighbor
 function blit(srcImg, dstImg, dstX, dstY, size) {
 	const sw = srcImg.width, sh = srcImg.height;
 	const sStride = sw * srcImg.channels;

@@ -1,21 +1,3 @@
-// generate-tool-icons.mjs
-//
-// Generates Minecraft-style placeholder item icons by compositing two block
-// tiles sampled from the diffuse texture atlas.
-//
-//   - the HILT block id   (the "handle" of the tool)
-//   - the HEAD block id   (the "blade", "pick", "axe head", "shovel head"...)
-//
-// Each tool is drawn on a 25x25 grid, which is then scaled up to a PNG.
-//
-// Usage:
-//   node scripts/generate-tool-icons.mjs
-//
-// Or override block ids / output via env vars, e.g.:
-//   HILT_BLOCK=35 HEAD_BLOCK=1 SIZE=4 node scripts/generate-tool-icons.mjs
-//
-// The tool shape templates below describe which 25x25 cells use the HILT
-// (h) vs the HEAD (H). Edit them to tweak each tool silhouette.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -28,24 +10,16 @@ const ATLAS_PATH = path.join(ROOT, "public/texture/diffuse_atlas.png");
 const TEMPLATE_DIR = path.join(ROOT, "public/texture/items/template");
 const OUT_DIR = path.join(ROOT, "public/texture/items");
 
-// ---------------------------------------------------------------------------
-// Atlas geometry (must match TextureDefinitions / BlockTextures.ts mapping)
-// ---------------------------------------------------------------------------
-const ATLAS_SIZE = 400; // px, square
-const ATLAS_COLS = 16; // tiles per row
-const TILE = ATLAS_SIZE / ATLAS_COLS; // px per tile (25)
+const ATLAS_SIZE = 400;
+const ATLAS_COLS = 16;
+const TILE = ATLAS_SIZE / ATLAS_COLS;
 
-// Block id -> atlas tile (col,row). Mirrors BlockTextures.getAtlasTileForBlockId:
-// atlasIndex = blockId - 1, col = index % 16, row = floor(index / 16).
 function blockIdToTile(blockId) {
 	const idx = blockId - 1;
 	if (idx < 0) throw new Error(`Invalid block id: ${blockId}`);
 	return { col: idx % ATLAS_COLS, row: Math.floor(idx / ATLAS_COLS) };
 }
 
-// ---------------------------------------------------------------------------
-// PNG helpers (minimal encoder using zlib deflate)
-// ---------------------------------------------------------------------------
 function readPng(filepath) {
 	const buf = fs.readFileSync(filepath);
 	if (buf.readUInt32BE(0) !== 0x89504e47) throw new Error("Not a PNG");
@@ -68,7 +42,6 @@ function readPng(filepath) {
 		pos += 12 + len;
 	}
 	const raw = zlib.inflateSync(Buffer.concat(idat));
-	// Assume 8-bit RGBA, filter byte per row.
 	const channels = 4;
 	const stride = width * channels;
 	const pixels = Buffer.alloc(width * height * channels);
@@ -117,7 +90,7 @@ function writePng(filepath, width, height, rgba) {
 	const raw = Buffer.alloc((stride + 1) * height);
 	let wp = 0;
 	for (let y = 0; y < height; y++) {
-		raw[wp++] = 0; // filter: none
+		raw[wp++] = 0;
 		rgba.copy(raw, wp, y * stride, y * stride + stride);
 		wp += stride;
 	}
@@ -135,8 +108,8 @@ function writePng(filepath, width, height, rgba) {
 	const ihdr = Buffer.alloc(13);
 	ihdr.writeUInt32BE(width, 0);
 	ihdr.writeUInt32BE(height, 4);
-	ihdr[8] = 8; // bit depth
-	ihdr[9] = 6; // color type RGBA
+	ihdr[8] = 8;
+	ihdr[9] = 6;
 	ihdr[10] = 0;
 	ihdr[11] = 0;
 	ihdr[12] = 0;
@@ -167,9 +140,6 @@ function crc32(buf) {
 	return (c ^ 0xffffffff) >>> 0;
 }
 
-// ---------------------------------------------------------------------------
-// Tile sampling from the atlas (returns a TILE x TILE RGBA buffer)
-// ---------------------------------------------------------------------------
 function sampleTile(atlas, blockId) {
 	const { col, row } = blockIdToTile(blockId);
 	const out = Buffer.alloc(TILE * TILE * 4);
@@ -189,10 +159,6 @@ function sampleTile(atlas, blockId) {
 	return out;
 }
 
-// ---------------------------------------------------------------------------
-// Tool shape templates (25x25). 'h' = hilt block, 'H' = head block, '.' = empty.
-// Coordinates are row-major; row 0 is the top of the icon.
-// ---------------------------------------------------------------------------
 const TEMPLATES = {
 	pickaxe: [
 		".........................",
@@ -331,17 +297,10 @@ const TEMPLATES = {
 	],
 };
 
-// Default block ids. Wooden tools: wood-planks hilt (id 35) + respective head.
-// Stone tools: wood-planks hilt (id 35) + stone head (id 1). Override via env.
 const HILT_BLOCK = Number(process.env.HILT_BLOCK ?? 35);
 const HEAD_BLOCK = Number(process.env.HEAD_BLOCK ?? 1);
-const SCALE = Number(process.env.SIZE ?? 4); // output = GRID * SCALE px
+const SCALE = Number(process.env.SIZE ?? 4);
 
-// Material sets: each generates its own subfolder. Edit the head block ids to
-// recolor the tool heads (e.g. iron head = 21, gold = ..., diamond = ...).
-// Materials using a template PNG load the head from that file instead of sampling
-// the atlas. The template is a 25x25 image whose pixels are used directly for the
-// tool-head cells ('H' in the grid below).
 const MATERIALS = {
 	wood: { hilt: HILT_BLOCK, head: Number(process.env.WOOD_HEAD ?? 35) },
 	stone: { hilt: HILT_BLOCK, head: Number(process.env.STONE_HEAD ?? 1) },
@@ -370,7 +329,6 @@ function main() {
 		fs.mkdirSync(matDir, { recursive: true });
 		const hiltTile = sampleTile(atlas, hilt);
 
-		// Head can come from an atlas block id or a template PNG.
 		let headTile;
 		let headLabel;
 		if (template) {
@@ -388,7 +346,6 @@ function main() {
 		}
 
 		for (const [tool, tpl] of Object.entries(TEMPLATES)) {
-			// Build 25x25 icon.
 			const icon = Buffer.alloc(GRID * GRID * 4);
 			for (let y = 0; y < GRID; y++) {
 				const row = tpl[y] ?? "";
@@ -396,14 +353,12 @@ function main() {
 					const ch = row[x] ?? ".";
 					const dst = (y * GRID + x) * 4;
 					if (ch === "H") {
-						// Head: use the template/atlas pixels directly at this position
 						const s = (y * GRID + x) * 4;
 						icon[dst] = headTile[s];
 						icon[dst + 1] = headTile[s + 1];
 						icon[dst + 2] = headTile[s + 2];
 						icon[dst + 3] = 255;
 					} else if (ch === "h") {
-						// Hilt: sample from the hilt tile
 						const sx = x % TILE;
 						const sy = y % TILE;
 						const s = (sy * TILE + sx) * 4;
@@ -412,12 +367,11 @@ function main() {
 						icon[dst + 2] = hiltTile[s + 2];
 						icon[dst + 3] = 255;
 					} else {
-						icon[dst + 3] = 0; // transparent
+						icon[dst + 3] = 0;
 					}
 				}
 			}
 
-			// Scale up nearest-neighbor.
 			for (let y = 0; y < outSize; y++) {
 				const sy = Math.floor(y / SCALE);
 				for (let x = 0; x < outSize; x++) {

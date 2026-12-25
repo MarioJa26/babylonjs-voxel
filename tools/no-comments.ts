@@ -18,8 +18,6 @@ function isDirectiveComment(c: Comment): boolean {
 	return DIRECTIVE_RE.test(c.text);
 }
 
-// Short single-word block comments like `/* wgsl */` label template literals
-// for IDE syntax highlighting; they are code annotations, not prose.
 function isLabelComment(c: Comment): boolean {
 	if (c.kind !== "block") return false;
 	const inner = c.text.slice(2, -2).trim();
@@ -43,23 +41,15 @@ const KEYWORDS_BEFORE_REGEX = new Set([
 	"await",
 ]);
 
-// Phrases that mark comments as history/narration (R5: delete) or as
-// unenforced invariants (R1-R4: convert). --check reports them so they are
-// findable without grepping.
 const RED_FLAG_RE =
 	/\bTODO\b|\bFIXME\b|\bHACK\b|\bXXX\b|\bmust never\b|\bmakes sure\b|\bpreviously\b|\bformerly\b|\bused to\b|\binstead of\b|\bwere previously\b|\bretained for\b|\bno longer\b|\boriginally\b/i;
 
 function regexAllowed(prevSig: string): boolean {
 	if (prevSig === "") return true;
 	if (KEYWORDS_BEFORE_REGEX.has(prevSig)) return true;
-	// prevSig is a single character: expression-ending chars imply division.
 	return !/[A-Za-z0-9_$)\]`'"]/.test(prevSig);
 }
 
-// Scans JS/TS source for comments, tracking string/template/regex state so
-// comment-like sequences inside literals are never misreported.
-// `ctx` is set when scanning the JS expression inside a `${...}`; the scan
-// returns at the matching `}` (depth 0).
 function scanAt(
 	src: string,
 	i: number,
@@ -108,7 +98,7 @@ function scanAt(
 					i++;
 					break;
 				}
-				if (src[i] === "\n") break; // unterminated; resync
+				if (src[i] === "\n") break;
 				i++;
 			}
 			prevSig = q;
@@ -132,7 +122,7 @@ function scanAt(
 					i += 2;
 					const depth = { depth: 0 };
 					i = scanAt(src, i, onComment, depth);
-					i++; // skip the closing `}`
+					i++;
 					prevSig = "}";
 					continue;
 				}
@@ -152,7 +142,7 @@ function scanAt(
 						i += 2;
 						continue;
 					}
-					if (t === "\n") break; // not a regex; resync
+					if (t === "\n") break;
 					if (inClass) {
 						if (t === "]") inClass = false;
 						i++;
@@ -167,7 +157,7 @@ function scanAt(
 					if (t === "/") break;
 				}
 				while (i < n && /[a-z]/.test(src[i])) i++;
-				prevSig = ")"; // value position: division follows
+				prevSig = ")";
 				continue;
 			}
 			i++;
@@ -215,15 +205,11 @@ function stripComments(src: string): { code: string; removed: number } {
 			const e = Math.min(c.end, le);
 			if (e <= s) continue;
 			hit = true;
-			// Swallow one space before the comment so trailing comments don't
-			// leave dangling whitespace.
 			let cut = s;
 			if (cut > ls && src[cut - 1] === " ") cut--;
 			if (cut > p) res += src.slice(p, cut);
 			const prevCh = cut > ls ? src[cut - 1] : "";
 			const nextCh = e < le ? src[e] : "";
-			// Re-insert a separator only if the neighbors would otherwise
-			// fuse into a single token (both identifier-ish).
 			if (/[A-Za-z0-9_$]/.test(prevCh) && /[A-Za-z0-9_$]/.test(nextCh)) {
 				res += " ";
 			}
@@ -231,10 +217,8 @@ function stripComments(src: string): { code: string; removed: number } {
 		}
 		res += src.slice(p, le);
 		if (!hit || res.trim() !== "") out += res + "\n";
-		lineStart = le + 1; // +1 for the \n
+		lineStart = le + 1;
 	}
-	// A file of only comments splits into lines that all get dropped; keep
-	// the trailing-newline shape in that case.
 	if (out === "" && src.trim() !== "") out = "\n";
 	if (out.endsWith("\n\n")) out = out.slice(0, -1);
 	return { code: out, removed: del.length };
@@ -386,8 +370,6 @@ function selftest(): number {
 	return failed === 0 ? 0 : 1;
 }
 
-// Counts the same comments --check reports (non-directive, non-label), so the
-// baseline and the final zero-gate agree.
 function countFileComments(file: string): number {
 	return checkSource(readFileSync(file, "utf8")).length;
 }
@@ -487,9 +469,6 @@ function main(): number {
 	}
 
 	if (args[0] === "--strip") {
-		// Bulk R5 deletion: remove every non-directive comment under the given
-		// roots, in place. Safe for typechecking (comments are never
-		// load-bearing). Re-run --emit-baseline afterwards.
 		const targets = args.slice(1);
 		const roots = targets.length > 0 ? targets : ["src"];
 		let totalRemoved = 0;

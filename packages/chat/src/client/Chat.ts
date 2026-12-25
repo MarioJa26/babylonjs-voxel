@@ -1,6 +1,3 @@
-/**
- * Chat — a reusable, transport-agnostic chat widget.
- */
 
 import "./chat.css";
 import type { ChatDisplayMessage } from "../protocol/messages";
@@ -27,22 +24,10 @@ export interface ChatOptions {
 	systemFadeMs?: number;
 	placeholder?: string;
 	maxLength?: number;
-	/**
-	 * When true, each displayed line is prefixed with a timestamp. Off by
-	 * default so the widget stays quiet for hosts that don't want them. When a
-	 * host enables this, lines are stamped with `Date.now()` at the moment they
-	 * are added (received) unless a message carries its own explicit timestamp.
-	 */
 	showTimestamps?: boolean;
-	/**
-	 * Formats a timestamp (epoch ms) into the text shown before a line. The
-	 * widget wraps the result in `[ ... ]` automatically. Defaults to a 24-hour
-	 * `HH:MM:SS` clock; override for locales / 12-hour formats.
-	 */
 	timestampFormat?: (timestamp: number) => string;
 }
 
-/** Default timestamp text: 24-hour `HH:MM:SS`. */
 export function formatChatTimestamp(timestamp: number): string {
 	const d = new Date(timestamp);
 	const pad = (n: number): string => String(n).padStart(2, "0");
@@ -93,10 +78,6 @@ export class Chat {
 	readonly #history = new ChatHistory();
 	readonly #completionNames = new Set<string>();
 
-	/*
-	 * Each rendered element owns at most one fade-delay timer and one removal
-	 * timer. WeakMaps do not retain detached elements.
-	 */
 	readonly #fadeTimers = new WeakMap<HTMLElement, number>();
 	readonly #removeTimers = new WeakMap<HTMLElement, number>();
 
@@ -133,7 +114,6 @@ export class Chat {
 		this.#options.root.appendChild(this.root);
 	}
 
-	// ── Commands ────────────────────────────────────────────────────────────
 
 	registerCommand(
 		name: string,
@@ -176,17 +156,7 @@ export class Chat {
 		return this.#registry.dispatch(raw, this.#emitSystem);
 	}
 
-	// ── Messages ────────────────────────────────────────────────────────────
 
-	/**
-	 * Append a message.
-	 *
-	 * @param timestamp optional epoch-ms time to stamp the line with. When
-	 *   omitted, the widget stamps it with `Date.now()` at add time (only used
-	 *   when `showTimestamps` is enabled). Stamping happens here — not at render
-	 *   time — so a line keeps the time it was received even if its history is
-	 *   re-rendered when the chat is opened.
-	 */
 	addMessage(
 		text: string,
 		type: ChatDisplayMessage["type"] = "player",
@@ -211,10 +181,6 @@ export class Chat {
 
 		const element = this.#renderMessage(message);
 
-		/*
-		 * Messages remain visible while the input is open. Closing the chat
-		 * starts a fresh fade period for all currently displayed messages.
-		 */
 		if (!this.#isOpen) {
 			this.#scheduleFade(element, type);
 		}
@@ -230,7 +196,6 @@ export class Chat {
 		this.addMessage(text, "command");
 	}
 
-	// ── Open / close ────────────────────────────────────────────────────────
 
 	get isOpen(): boolean {
 		return this.#isOpen;
@@ -245,10 +210,6 @@ export class Chat {
 		this.#options.onOpen();
 		this.#options.onToggle(true);
 
-		/*
-		 * Clear timers before rebuilding. Otherwise detached elements remain
-		 * referenced until their old timeout callbacks execute.
-		 */
 		this.#clearRenderedMessages();
 		this.#renderHistory();
 
@@ -266,10 +227,6 @@ export class Chat {
 
 		this.input.classList.add(HIDDEN_CLASS);
 
-		/*
-		 * Blur after changing state. The blur handler calls close(), but the
-		 * state guard makes that call a no-op.
-		 */
 		this.input.blur();
 
 		this.#options.onClose();
@@ -296,7 +253,6 @@ export class Chat {
 		}
 	}
 
-	// ── Teardown ────────────────────────────────────────────────────────────
 
 	dispose(): void {
 		if (this.#disposed) return;
@@ -309,17 +265,12 @@ export class Chat {
 		this.input.removeEventListener("input", this.#onInput);
 		this.input.removeEventListener("blur", this.#onBlur);
 
-		/*
-		 * Cancel timers before removing the tree. This prevents callbacks from
-		 * retaining and mutating detached DOM elements.
-		 */
 		this.#clearRenderedMessages();
 		this.root.remove();
 		this.#buffer.length = 0;
 		this.#completionNames.clear();
 	}
 
-	// ── Event handlers ──────────────────────────────────────────────────────
 
 	readonly #emitSystem = (text: string): void => {
 		this.addSystem(text);
@@ -374,7 +325,6 @@ export class Chat {
 		}
 	};
 
-	// ── Completion ──────────────────────────────────────────────────────────
 
 	#tabComplete(event: KeyboardEvent): void {
 		const value = this.input.value;
@@ -443,7 +393,6 @@ export class Chat {
 		return matches;
 	}
 
-	// ── Submission ──────────────────────────────────────────────────────────
 
 	#submit(): void {
 		const text = this.input.value.trim();
@@ -458,8 +407,8 @@ export class Chat {
 		this.#completionRun = null;
 
 		const isCommand =
-			text.charCodeAt(0) === 33 || // !
-			text.charCodeAt(0) === 47; // /
+			text.charCodeAt(0) === 33 ||
+			text.charCodeAt(0) === 47;
 
 		if (this.#options.handleCommands && isCommand) {
 			const raw = text.slice(1).trim();
@@ -479,14 +428,7 @@ export class Chat {
 		this.close();
 	}
 
-	// ── Rendering ───────────────────────────────────────────────────────────
 
-	/**
-	 * Build the DOM content for a single line: an optional `[HH:MM:SS]`
-	 * timestamp prefix (when enabled and present), an optional bold `name:`
-	 * prefix (when enabled and present), then the text. Shared by both the
-	 * live-render and history-render paths.
-	 */
 	#buildMessageContent(message: ChatDisplayMessage): Node[] {
 		const nodes: Node[] = [];
 
@@ -521,10 +463,6 @@ export class Chat {
 	#renderHistory(): void {
 		const start = Math.max(0, this.#buffer.length - this.#options.maxVisible);
 
-		/*
-		 * Build off-DOM and append once to reduce style recalculation and
-		 * layout work when opening a chat with many buffered messages.
-		 */
 		const fragment = document.createDocumentFragment();
 
 		for (let index = start; index < this.#buffer.length; index++) {
@@ -567,7 +505,6 @@ export class Chat {
 		this.input.setSelectionRange(end, end);
 	}
 
-	// ── Fade lifecycle ──────────────────────────────────────────────────────
 
 	#scheduleFade(
 		element: HTMLElement,
