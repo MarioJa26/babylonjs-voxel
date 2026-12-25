@@ -70,8 +70,6 @@ import {
 
 export type WorkerMessageData = WorkerResponseData;
 
-// Reused across processMeshQueueLoop to avoid a fresh object literal per mesh
-// result. Callers must pass the live opaque/water/cutout views immediately.
 const _meshApplyScratch: {
 	opaque: MeshData | null;
 	water: MeshData | null;
@@ -107,15 +105,10 @@ export type ChunkWorkerPoolDebugStats = {
 	lastMeshDrainMs: number;
 	lastMeshProcessed: number;
 	totalMeshProcessed: number;
-	// Mesh ingestion outcome counters (P0 instrumentation): applied results
-	// vs. dropped ones. The dropped fractions are what buffer recycling
-	// recovers; a high applied-per-chunk multiplier during load indicates
-	// redundant remesh volume.
 	meshAppliedTotal: number;
 	meshCachedForOtherLodTotal: number;
 	meshStaleDroppedTotal: number;
 	meshUnknownChunkDroppedTotal: number;
-	/** Remesh heap entries dropped, by reason (see validateDequeuedChunkTask). */
 	remeshDropNotLoaded: number;
 	remeshDropNoVoxels: number;
 	remeshDropEmpty: number;
@@ -123,8 +116,6 @@ export type ChunkWorkerPoolDebugStats = {
 	remeshDropNotQueued: number;
 	remeshDropSameLodInflight: number;
 	remeshDispatched: number;
-	// Overflow discards whose owner was re-queued for a fresh build instead of
-	// silently missing its update (backpressure drop policy).
 	meshOverflowRequeuedTotal: number;
 	meshRecycledBuffersTotal: number;
 	meshRecycledBytesTotal: number;
@@ -141,22 +132,11 @@ export type ChunkWorkerPoolDebugStats = {
 	lastDispatchWorkerIndices: number[];
 };
 
-// byteLength > 0 guards against the shared EMPTY_U8 sentinel buffer —
-// transferring it would detach a module global. The instanceof check
-// excludes SharedArrayBuffer-backed views (never produced by the mesh
-// worker, but the static type allows them).
 function pushRecyclableBuffer(scratch: ArrayBuffer[], arr: Uint8Array): void {
 	const buf = arr.buffer;
 	if (buf instanceof ArrayBuffer && buf.byteLength > 0) scratch.push(buf);
 }
 
-// PERF: single monomorphic shape for every dispatch context. The old union
-// was instantiated as four different literal shapes ({taskType,chunk,...},
-// {taskType}, {taskType,distantTask}, ...) — several live V8 hidden classes
-// for one logical type, plus one fresh object allocation per worker dispatch.
-// Contexts are now allocated once per worker and mutated in place; all fields
-// are always assigned on every dispatch so no stale values can leak between
-// task types (readers all gate on taskType first anyway).
 type WorkerTaskContextShape = {
 	taskType: TaskType;
 	chunk: Chunk | null;
@@ -176,20 +156,12 @@ export class ChunkWorkerPool {
 
 	private static readonly MAX_MESH_QUEUE = 512;
 
-	// T2-11: worker 0's terrainWorker is the dedicated light worker — the
-	// only worker whose terrainWorker runs Light* tasks (initLightShared is
-	// called on it in the constructor and the HMR replacement path).  Terrain
-	// generation is excluded from this worker so light registration, reconcile
-	// and propagation never queue behind generation jobs.
 	private static readonly LIGHT_WORKER_INDEX = 0;
 
 	private workers: ChunkWorker[] = [];
 	private workerTaskContext: WorkerTaskContext[] = [];
-	/** Persistent per-worker context objects reused across dispatches —
-	 *  never nulled; workerTaskContext points at the active one or null. */
 	private persistentTaskCtx: WorkerTaskContextShape[] = [];
 
-	// Remote server-side terrain generation (see Network/chunk/RemoteGenerationPump).
 	private remote = new RemoteGenerationPump({
 		registerChunk: (chunk) => {
 			this.broadcastLightRegister(chunk);
@@ -199,7 +171,6 @@ export class ChunkWorkerPool {
 		schedulePump: () => this.scheduleProcessQueuePump(),
 	});
 
-	/** True when chunk voxel data comes from the server (multiplayer mode). */
 	public isRemoteGenerationEnabled(): boolean {
 		return this.remote.isRemoteGenerationEnabled();
 	}
@@ -214,8 +185,6 @@ export class ChunkWorkerPool {
 
 	private workerRestartAtMs: number[] = [];
 
-	// --- Remesh queue: staging buffer + binary min-heap (see
-	// Runtime/RemeshStaging and DataStructures/RemeshHeap) ---
 	private remeshStaging = new RemeshStaging();
 	private remeshHeap = new RemeshHeap();
 
@@ -226,9 +195,6 @@ export class ChunkWorkerPool {
 	private deferredLight = new DeferredLightStore();
 	private deferredLightingPumpScheduled = false;
 
-	// Debug: deferred-light seed length received at generation time, keyed by
-	// chunk id.  Only populated while the in-game LightDebugTool is installed
-	// (tracking costs a Map insert/delete per generated chunk otherwise).
 	private debugLightSeedTracking = false;
 	private debugLightSeedLengths = new Map<bigint, number>();
 
@@ -258,29 +224,14 @@ export class ChunkWorkerPool {
 		},
 	};
 
-	// T2-8: light-only remesh queue. Populated by tryScheduleRelightOnly from
-	// the light-dirty pump; dispatched with lower priority than block remeshes.
 	private relights = new KeyedTaskQueue<Chunk | null>();
 
-	// T2-8: in-flight remesh keys + block content versions each mesh was
-	// built from (see Runtime/RemeshFlightTracker). Light-dirty chunks with
-	// unchanged blocks take the RelightMesh path instead of a full remesh.
 	private remeshFlight = new RemeshFlightTracker();
 
-	// ---------------------------------------------------------------------------
-	// Idle-worker tracking (see Runtime/IdleWorkerTracker). All mutations go
-	// through the tracker to keep the set/array/position invariants in one
-	// place; thin _mark/_remove/_consume/_compact/_swap wrappers below
-	// preserve existing call sites in Step 2.
-	// ---------------------------------------------------------------------------
 	private idleWorkers = new IdleWorkerTracker();
 
-	// Mesh results + originating worker indices (parallel arrays over one
-	// consume index) — recycled buffers go back to the sender's voxel worker.
 	private meshResults = new MeshResultQueue();
-	// Scratch for recycle-message buffer collection (reused, never retained).
 	private readonly _recycleScratch: ArrayBuffer[] = [];
-	// Since-last-summary accumulators for the burst ingestion log.
 	private _summaryApplied = 0;
 	private _summaryDropped = 0;
 	private remeshFlushScheduled = false;
@@ -288,21 +239,8 @@ export class ChunkWorkerPool {
 	private meshDrainScheduled = false;
 	private insideMeshDrain = false;
 
-	// PERF: Centralized work-coalescing scheduler. Instead of scheduling
-	// independent setTimeout callbacks per subsystem (mesh, lighting, remesh),
-	// flag pending work here and drain everything in a single macrotask.
-	// The mesh drain and the merged-group flush SHARE this one budget so a
-	// chunk storm can never burn ~10ms of main thread in a single tick
-	// (5ms drain + 5ms flush previously).
 	private static readonly MESH_DRAIN_BUDGET_MS = 5.5;
-	// PERF: Ingestion alone used to be allowed to consume the whole shared
-	// budget during bursts, squeezing the merged-group flush to its 0.5ms
-	// floor — group memcpys + GPU uploads then spilled across many frames
-	// exactly when the CPU was busiest. Cap ingestion below the total so the
-	// flush always keeps a guaranteed slice.
 	private static readonly MESH_INGEST_BUDGET_MS = 3.5;
-	// Floor applied when the GPU queue is saturated. Never zero, so at least
-	// one result keeps flowing per drain and the pipeline cannot deadlock.
 	private static readonly MESH_FLUSH_MIN_BUDGET_MS = 2.0;
 	private static readonly WORK_PROCESS_QUEUE = 1 << 0;
 	private static readonly WORK_MESH = 1 << 1;
@@ -318,23 +256,11 @@ export class ChunkWorkerPool {
 		this.scheduleRemesh(chunk, priority),
 	);
 
-	// ---------------------------------------------------------------------------
-	// LevelDB chunk storage (replaces OPFS)
-	// ---------------------------------------------------------------------------
-
-	// ---------------------------------------------------------------------------
-	// Static scratch buffers — avoids per-call allocation on hot paths
-	// ---------------------------------------------------------------------------
 	private static readonly _flushPendingScratch: Array<[Chunk, boolean]> = [];
 
-	// Pre-bound methods — avoids per-call .bind(this) allocation
 	private readonly _boundScheduleRemesh = this.scheduleRemesh.bind(this);
 	private readonly _boundScheduleHealRemesh =
 		this.scheduleDeferredNeighborHeal.bind(this);
-
-	// ---------------------------------------------------------------------------
-	// Light-worker integration state
-	// ---------------------------------------------------------------------------
 
 	private nextLightSeqCounter = 1;
 	private lightDirty = new LightDirtyPump();
@@ -395,10 +321,6 @@ export class ChunkWorkerPool {
 		lastDispatchWorkerIndices: [],
 	};
 
-	// -------------------------------------------------------------------------
-	// Helpers
-	// -------------------------------------------------------------------------
-
 	private getDispatchBudgetPerTick(): number {
 		const configured = SETTING_PARAMS.CHUNK_WORKER_DISPATCH_BUDGET_PER_TICK | 0;
 		if (configured <= 0) return Number.POSITIVE_INFINITY;
@@ -412,10 +334,6 @@ export class ChunkWorkerPool {
 			this.lodPrecomputes.hasPending ||
 			this.relights.hasPending ||
 			this.distantTerrain.hasPending ||
-			// Far tiles were missing here, so a far-tile result landing as the
-			// only pending work never re-entered the immediate result-driven pump
-			// and had to wait for the next central tick — adding a full tick of
-			// latency to every far-tile refill.
 			this.farTiles.hasPending
 		);
 	}
@@ -495,25 +413,13 @@ export class ChunkWorkerPool {
 		this.workerTaskContext[workerIndex] = null;
 	}
 
-	// -------------------------------------------------------------------------
-	// Chunk / ID resolution
-	// -------------------------------------------------------------------------
-
 	private resolveChunkByMessageId(chunkId: bigint): Chunk | undefined {
 		return Chunk.chunkInstances.get(chunkId);
 	}
 
-	// -------------------------------------------------------------------------
-	// In-flight key management
-	// -------------------------------------------------------------------------
-
 	private isSameLodRemeshInflight(chunk: Chunk): boolean {
 		return this.remeshFlight.isSameLodInflight(chunk);
 	}
-
-	// -------------------------------------------------------------------------
-	// Public callback
-	// -------------------------------------------------------------------------
 
 	public onDistantTerrainGenerated:
 		| ((data: DistantTerrainGeneratedMessage) => void)
@@ -531,12 +437,6 @@ export class ChunkWorkerPool {
 		);
 	}
 
-	// -------------------------------------------------------------------------
-	// Idle-worker management — delegates to IdleWorkerTracker (see
-	// Runtime/IdleWorkerTracker for invariants). Kept as thin wrappers so
-	// existing call sites stay untouched in Step 2.
-	// -------------------------------------------------------------------------
-
 	private _markWorkerIdle(workerIndex: number): void {
 		this.idleWorkers.markIdle(workerIndex);
 	}
@@ -549,20 +449,6 @@ export class ChunkWorkerPool {
 		return this.idleWorkers.consumeNext();
 	}
 
-	/**
-	 * Deterministic column -> worker affinity for terrain generation tasks.
-	 *
-	 * Every slice of a (chunkX, chunkZ) column hashes to the same worker so
-	 * that worker's static column/flora prepass caches (SurfaceGenerator
-	 * columnCache / floraCache) are built once per column instead of once per
-	 * vertical slice per worker. Worker restarts keep the same index, so the
-	 * affinity remains stable after a respawn (the replacement worker's caches
-	 * simply go cold once).
-	 *
-	 * Worker 0 (LIGHT_WORKER_INDEX) is the dedicated light worker and is
-	 * skipped when more than one worker exists (see the T2-11 guard in
-	 * processQueue); with a single worker, terrain falls back to worker 0.
-	 */
 	private terrainWorkerForColumn(chunkX: number, chunkZ: number): number {
 		const n = this.workers.length;
 		if (n <= 1) return 0;
@@ -570,14 +456,9 @@ export class ChunkWorkerPool {
 		return 1 + (h % (n - 1));
 	}
 
-	/** Swap `preferred` to the front of the idle queue if idle. */
 	private _swapPreferredIdleWorkerToFront(preferred: number): boolean {
 		return this.idleWorkers.swapPreferredToFront(preferred);
 	}
-
-	// -------------------------------------------------------------------------
-	// Worker failure / restart
-	// -------------------------------------------------------------------------
 
 	private handleWorkerFailure(workerIndex: number, reason: unknown): void {
 		const context = this.workerTaskContext[workerIndex];
@@ -600,7 +481,6 @@ export class ChunkWorkerPool {
 			this.remeshFlight.clear(context.chunk, context.lod);
 		}
 
-		// Re-queue interrupted tasks.
 		if (context?.taskType === TaskType.Terrain && context.chunk) {
 			context.chunk.isTerrainScheduled = false;
 			this.scheduleTerrainGeneration(
@@ -616,8 +496,6 @@ export class ChunkWorkerPool {
 			context?.taskType === TaskType.Relight &&
 			context.chunk?.isLoaded
 		) {
-			// Relight's worker-side block grid was lost with the worker —
-			// re-queue as a full remesh so it is rebuilt.
 			this.scheduleRemesh(context.chunk, true);
 		} else if (context?.taskType === TaskType.LodPrecompute && context.chunk) {
 			const key = packInflightKey(context.chunk.numericId, context.lod);
@@ -631,38 +509,18 @@ export class ChunkWorkerPool {
 		) {
 			this.distantTerrain.pushBack(context.distantTask);
 		} else if (context?.taskType === TaskType.FarTile) {
-			// Far-tile results are derived data; the manager's request simply
-			// times out and re-requests. Nothing to restore here.
 		}
 
-		/*
-		 * A worker dying mid-task is the "cancelled worker task" anomaly. Every
-		 * branch above re-queues, so the chunk normally recovers on its own — but
-		 * those re-queues are best-effort: the task queue can be compacted or the
-		 * chunk disposed between the crash and the re-queue.
-		 *
-		 * Registering here costs one Set insert on a path that already tears down
-		 * and restarts a worker (i.e. once per crash, not per task) and makes the
-		 * chunk visible to the orphan sweep if the re-queue did not take. Without
-		 * it, a lost re-queue after a worker crash is unrecoverable, because the
-		 * sweep no longer walks the whole registry.
-		 *
-		 * Registered rather than relied upon: if the re-queue worked, the chunk
-		 * re-enters the load/generate path and the sweep prunes it as healthy.
-		 */
 		if (context?.chunk) {
 			Chunk.markOrphanCandidate?.(context.chunk);
 		}
 
-		// Remove from idle structures using the safe helper.
 		this._removeWorkerFromIdle(workerIndex);
 		this.distantTerrain.unmark(workerIndex);
 
 		try {
 			this.workers[workerIndex]?.terminate();
-		} catch {
-			// ignore
-		}
+		} catch {}
 
 		const now = performance.now();
 		const earliestRestart =
@@ -699,8 +557,6 @@ export class ChunkWorkerPool {
 			this.workerRestartAtMs[workerIndex] = performance.now();
 			this.clearWorkerTaskContext(workerIndex);
 
-			// Flush pending unregisters before re-registering, so a disposed
-			// chunk that got re-created is not dropped by the replacement.
 			this.flushPendingUnregisters();
 
 			if (this.lightHeaderBuffer && workerIndex === 0) {
@@ -727,8 +583,6 @@ export class ChunkWorkerPool {
 				}
 			}
 
-			// The replacement voxel worker's registration map is empty:
-			// re-register every loaded chunk directly.
 			for (const [, chunk] of Chunk.chunkInstances) {
 				if (chunk.isLoaded) {
 					const snap = chunk.getLightStorageSnapshot();
@@ -775,10 +629,6 @@ export class ChunkWorkerPool {
 			restart();
 		}
 	}
-
-	// -------------------------------------------------------------------------
-	// Light-task public API
-	// -------------------------------------------------------------------------
 
 	public nextLightSeq(): number {
 		return this.nextLightSeqCounter++;
@@ -841,14 +691,6 @@ export class ChunkWorkerPool {
 		this.debugStats.lightDispatches++;
 	}
 
-	/**
-	 * Called by Chunk.initializeSunlight() when a chunk is loaded without
-	 * a pre-computed light_array.  Enqueues into the deferred-light pump
-	 * so the BFS runs after the chunk has been registered with the light
-	 * worker.  If LightPropagateDeferred still arrives before the worker's
-	 * LightRegisterChunk is processed, the worker holds the seed and
-	 * replays it once the chunk registers (LightTaskHandlers).
-	 */
 	public enqueueDeferredLightFromSunlightInit(
 		chunk: Chunk,
 		seedQueue: Uint16Array,
@@ -867,7 +709,6 @@ export class ChunkWorkerPool {
 	}
 
 	private broadcastLightRegister(chunk: Chunk): void {
-		// Pass SABs directly — no OPFS worker-to-worker channel anymore.
 		this.flushPendingUnregisters();
 		const snap = chunk.getLightStorageSnapshot();
 		this.getLightWorker().postLightRegisterChunk({
@@ -897,10 +738,6 @@ export class ChunkWorkerPool {
 		});
 	}
 
-	// Pending unregister coalescing (see Runtime/LightRegistration):
-	// dispose bursts accumulate here and flush as a single batch message per
-	// worker. Ordering is preserved by flushing before ANY register/update
-	// broadcast plus a macrotask drain.
 	private unregisters = new UnregisterCoalescer({
 		postLightBatch: (ids) =>
 			this.getLightWorker().postLightUnregisterChunkBatch(ids),
@@ -924,10 +761,6 @@ export class ChunkWorkerPool {
 		this.unregisters.flush();
 	}
 
-	/**
-	 * Channel-path voxel registration: metadata only (SABs arrive via the
-	 * worker-to-worker channel). Mirrors broadcastLightRegister.
-	 */
 	private broadcastVoxelRegister(chunk: Chunk): void {
 		this.flushPendingUnregisters();
 		const snap = chunk.getLightStorageSnapshot();
@@ -948,7 +781,6 @@ export class ChunkWorkerPool {
 		}
 	}
 
-	/** Storage-layout transition (uniform<->palette<->u16): new SAB handles. */
 	private broadcastVoxelUpdateBuffers(chunk: Chunk): void {
 		this.flushPendingUnregisters();
 		const snap = chunk.getLightStorageSnapshot();
@@ -980,17 +812,6 @@ export class ChunkWorkerPool {
 			this._scheduleCentralWork(ChunkWorkerPool.WORK_LIGHT_REG);
 		}
 
-		/*
-		 * A chunk hydrated from local storage remeshes only itself
-		 * (Chunk.loadFromStorage), so its already-meshed face neighbours keep
-		 * border faces baked against this chunk being absent: holes where
-		 * this chunk is solid, and stale walls this chunk now hides.
-		 *
-		 * Server-delivered chunks are fanned out by RemoteGenerationPump and
-		 * generated chunks by the terrain path, which is why this is only
-		 * visible in single player. Heals are debounced so a join burst still
-		 * collapses into one rebuild per neighbour.
-		 */
 		if (fromStorage) {
 			for (let face = 0; face < 6; face++) {
 				const neighbor = chunk.getNeighborChunk(face);
@@ -1017,17 +838,10 @@ export class ChunkWorkerPool {
 		this.broadcastVoxelUnregister(chunk);
 		this.debugLightSeedLengths.delete(chunk.id);
 
-		// Drop any pending deferred-light work for this chunk so a future
-		// reload at the same coordinates (which reuses the same coordinate-
-		// based chunk id) can re-enqueue without being shadowed by the stale
-		// queuedIds entry.  Otherwise the deferred BFS is silently skipped and
-		// the chunk's lateral sky-light (cave) lighting never runs.
 		this.deferredLight.invalidate(chunk);
 	}
 
 	private invalidateNeighborMasks(chunk: Chunk): void {
-		// The chunk's own mask depends on its neighbors, and its neighbors'
-		// masks depend on it — delete all 27 entries defensively.
 		neighborMaskCache.delete(chunk);
 		for (let i = 0; i < NEIGHBOR_OFFSETS_26.length; i++) {
 			const { dx, dy, dz } = NEIGHBOR_OFFSETS_26[i];
@@ -1059,19 +873,7 @@ export class ChunkWorkerPool {
 		this.lightDirty.process(this.lightDirtyHost);
 	}
 
-	/**
-	 * T2-8: schedule a light-only remesh for a chunk whose block content is
-	 * unchanged since its current mesh was built. Returns false (caller falls
-	 * back to a full scheduleRemesh) when the chunk has no mesh baseline, when
-	 * a full remesh is already pending/in-flight, or when the chunk has no
-	 * light array.
-	 */
 	private tryScheduleRelightOnly(chunk: Chunk): boolean {
-		// A released chunk's light_array is Chunk.EMPTY_LIGHT_ARRAY — a
-		// zero-length Uint8Array, which is still truthy — so a bare null
-		// check never rejects it. hasVoxelData is the real precondition, and
-		// the length check keeps a genuinely empty array from reaching the
-		// worker (which would register a 0-byte light SAB).
 		if (!chunk.hasVoxelData) return false;
 		if (!chunk.light_array || chunk.light_array.length === 0) return false;
 
@@ -1102,33 +904,12 @@ export class ChunkWorkerPool {
 		this._scheduleCentralWork(ChunkWorkerPool.WORK_LIGHT_DIRTY);
 	}
 
-	// -------------------------------------------------------------------------
-	// Centralized work coalescing
-	//
-	// Instead of each subsystem scheduling its own setTimeout(â€¦, 0), flag the
-	// work here and drain everything in a single macrotask. This eliminates
-	// frame-time fragmentation where 4-5 independent callbacks each consumed
-	// 1-2ms in separate event-loop ticks.
-	//
-	// PERF NOTE: this macrotask runs BETWEEN animation frames, so none of the
-	// work below appears in any onBeforeRender profiler section — it still
-	// spends the frame budget, and it is where the chunk-mesh `writeBuffer`
-	// uploads happen (processMeshQueueLoop → flushDirtyMergedGroups →
-	// rebuildGroupData). Each branch is timed under a distinct off-frame
-	// section so the F5 report attributes the cost instead of it reading as
-	// unexplained dropped frames.
-	// -------------------------------------------------------------------------
-
 	private _centralChannel: MessageChannel | null = null;
 
 	private _scheduleCentralWork(flags: number): void {
 		this._pendingWorkFlags |= flags;
 		if (this._centralSchedulerScheduled) return;
 		this._centralSchedulerScheduled = true;
-		// MessageChannel instead of setTimeout(0): browsers clamp nested
-		// timers to ~4ms, which fragmented heavy streaming into hundreds of
-		// clamped timer callbacks. A posted message is a true macrotask
-		// with no clamp and fires before the next frame's timers.
 		let channel = this._centralChannel;
 		if (!channel) {
 			channel = new MessageChannel();
@@ -1149,8 +930,6 @@ export class ChunkWorkerPool {
 		}
 		if (flags & ChunkWorkerPool.WORK_MESH) {
 			this.meshDrainScheduled = false;
-			// Includes the merged-group rebuild and its GPU uploads — the
-			// single largest off-frame cost in this file.
 			frameProfiler.measureOffFrame("poolMeshDrain", () =>
 				this.processMeshQueueLoop(),
 			);
@@ -1197,15 +976,6 @@ export class ChunkWorkerPool {
 		});
 	}
 
-	// -------------------------------------------------------------------------
-	// Constructor
-	// -------------------------------------------------------------------------
-
-	/**
-	 * Give a freshly spawned terrain worker the world's generator seed
-	 * (explicit stored seed, or the world-name-derived default). Must run
-	 * before the first generation task the worker handles.
-	 */
 	private applyWorldSeed(worker: ChunkWorker): void {
 		const worldName = getWorldNameFromUrl();
 		if (worldName) {
@@ -1215,9 +985,6 @@ export class ChunkWorkerPool {
 
 	private constructor(poolSize: number) {
 		this.distantTerrain.setWorkerIndex(poolSize > 1 ? 1 : 0);
-		// Allocate the workspace-wide light header SAB and broadcast it to
-		// every worker.  Each worker wraps the buffer and keeps a local
-		// ChunkViewRegistry.
 		this.lightHeaderBuffer = Chunk.initLightHeader();
 		for (let i = 0; i < poolSize; i++) {
 			const holder: { worker?: ChunkWorker } = {};
@@ -1254,9 +1021,6 @@ export class ChunkWorkerPool {
 		Chunk.onLightChunkLayoutChanged = (chunk) =>
 			this.onLightChunkLayoutChanged(chunk);
 		Chunk.onLightChunkDisposed = (chunk) => this.onLightChunkDisposed(chunk);
-		// A chunk re-loaded at far LOD loses its voxel data without ever
-		// touching the light-worker path, so its neighbours' presence masks have
-		// to be dropped explicitly.
 		Chunk.onChunkPresenceChanged = (chunk) =>
 			this.invalidateNeighborMasks(chunk);
 		Chunk._lightPool = {
@@ -1273,15 +1037,10 @@ export class ChunkWorkerPool {
 
 		this.updateQueueDebugStats();
 
-		// Ensure dirty merged groups are rebuilt promptly even when no fresh
-		// worker mesh-result is pending (cache loads, unloads, LOD changes).
 		setRequestFlush(() => this.scheduleMeshFlush());
 
 		this.processMeshQueueLoop();
 
-		// Fire-and-forget: once block shapes finish loading, precompute the
-		// per-face closed-mask lookup table and send it to the light worker
-		// so it can correctly handle non-full blocks (slabs, stairs, etc.).
 		shapeInitPromise
 			.then(() => {
 				const lut = precomputeClosedFaceMasks();
@@ -1290,19 +1049,10 @@ export class ChunkWorkerPool {
 				this.closedFaceMaskBuffer = sab;
 				this.workers[0]?.postLightSetClosedFaceMask(sab);
 			})
-			.catch(() => {
-				/* shapes failed to load; worker keeps cube fallback */
-			});
+			.catch(() => {});
 	}
 
-	// -------------------------------------------------------------------------
-	// Mesh helpers (emptiness predicates live in Meshing/ChunkEmptiness)
-	// -------------------------------------------------------------------------
-
 	private clearChunkMeshIfPresent(chunk: Chunk): void {
-		// Mesh data itself is no longer retained on the chunk (see
-		// ChunkMesher.createMeshFromData); group membership + boat mesh
-		// refs are the presence signal.
 		if (
 			chunk.mesh ||
 			chunk.waterMesh ||
@@ -1312,10 +1062,6 @@ export class ChunkWorkerPool {
 			createMeshFromData(chunk, null, null, null, -1);
 		}
 	}
-
-	// -------------------------------------------------------------------------
-	// Deferred lighting
-	// -------------------------------------------------------------------------
 
 	private enqueueDeferredLightingRefinement(
 		chunk: Chunk,
@@ -1348,8 +1094,6 @@ export class ChunkWorkerPool {
 		let processed = 0;
 		let dropped = 0;
 		const budget = ChunkWorkerPool.DEFERRED_LIGHTING_BUDGET_MS;
-		// When terrain tasks are in-flight, reduce throughput to avoid
-		// starving terrain generation on the shared worker.
 		const maxChunks = terrainBusy
 			? Math.min(4, ChunkWorkerPool.DEFERRED_LIGHTING_MAX_CHUNKS_PER_FRAME)
 			: ChunkWorkerPool.DEFERRED_LIGHTING_MAX_CHUNKS_PER_FRAME;
@@ -1362,9 +1106,6 @@ export class ChunkWorkerPool {
 		) {
 			const entry = this.deferredLight.takeNext();
 			if (!entry) break;
-			// Slot may have been nulled by onLightChunkDisposed (the chunk was
-			// unloaded before the pump reached it); skip it without counting
-			// as a dropped chunk.
 			if (entry.chunk === null) continue;
 			const { chunk, seed: seedState } = entry;
 
@@ -1373,12 +1114,6 @@ export class ChunkWorkerPool {
 				continue;
 			}
 
-			// Forward the deferred-light BFS to a worker.  The light-worker
-			// will post a LightDirty reply when done; processLightDirtyQueue
-			// schedules the remesh, and queuePostRemeshSave persists the
-			// chunk after the mesh is rebuilt with the post-BFS light data.
-			// Do NOT save here — the worker hasn't finished propagating yet,
-			// so the save would capture only the initial top-down seeding.
 			this.postLightPropagateDeferred({
 				chunkId: chunk.id,
 				headerSlot: chunk.lightHeaderSlot,
@@ -1405,10 +1140,6 @@ export class ChunkWorkerPool {
 		}
 	}
 
-	// -------------------------------------------------------------------------
-	// Mesh result drain loop — runs every rAF
-	// -------------------------------------------------------------------------
-
 	private scheduleMeshFlush(): void {
 		if (this.meshDrainScheduled || this.insideMeshDrain) return;
 		this.meshDrainScheduled = true;
@@ -1421,28 +1152,6 @@ export class ChunkWorkerPool {
 			const start = performance.now();
 			let processed = 0;
 
-			/*
-			 * PERF: check the clock on EVERY result.
-			 *
-			 * This loop used to be guarded by
-			 *   `((iterCount++ & 15) !== 0 || now - start < MESH_INGEST_BUDGET_MS)`
-			 * which is true on 15 of every 16 iterations WITHOUT ever reading
-			 * the clock — the 3.5ms budget was only enforced once per 16
-			 * results. Each iteration calls createMeshFromData (vertex/index
-			 * buffer construction), so during a storm 16 results cost far more
-			 * than the whole shared budget, and the drain plus
-			 * flushDirtyMergedGroups below landed as one 25-64ms macrotask
-			 * against a 5.5ms target. That single overrun is what Chrome's
-			 * Frames track records as a dropped frame.
-			 *
-			 * `processed !== 0` keeps a minimum of one result per drain so the
-			 * pipeline can never stall on an empty-but-nonempty queue.
-			 *
-			 * The shared frame pool is consulted alongside the local ceiling.
-			 * This drain, flushDirtyMergedGroups below, the loaded-refresh sweep
-			 * and the queue slice all fire on the same frame, and each was
-			 * previously free to spend its full local budget.
-			 */
 			while (this.meshResults.hasPending) {
 				if (
 					processed !== 0 &&
@@ -1462,7 +1171,6 @@ export class ChunkWorkerPool {
 				const chunk = this.resolveChunkByMessageId(chunkId);
 
 				if (!chunk) {
-					// Dropped: buffers unreferenced — recycle them.
 					this.debugStats.meshUnknownChunkDroppedTotal++;
 					this._summaryDropped++;
 					this.recycleMeshBuffers(workerIdx, data);
@@ -1474,11 +1182,6 @@ export class ChunkWorkerPool {
 					this.debugStats.meshStaleDroppedTotal++;
 					this._summaryDropped++;
 					this.recycleMeshBuffers(workerIdx, data);
-					// Route through the owner: a superseded in-flight result still
-					// applies via completeRemesh-then-rerun, so the stale drop is
-					// markDirty (latches Superseded when Building) + a fresh queue.
-					// completeRemesh is deliberately NOT called here: the stale
-					// result was never applied, so there is nothing to mark clean.
 					ChunkLifecycle.markDirty(chunk);
 					this.scheduleRemesh(chunk, (chunk.lodLevel ?? 0) === 0, false);
 					processed++;
@@ -1501,35 +1204,12 @@ export class ChunkWorkerPool {
 
 				if (isCurrentLod) {
 					createMeshFromData(chunk, opaqueData, waterData, cutoutData, lod);
-					// Route through the owner: clears dirty + queued, preserves the
-					// rerun latch so a superseded chunk still re-runs after this
-					// (previously two manual flag writes with the same outcome).
 					ChunkLifecycle.completeRemesh(chunk);
 					this.queuePostRemeshSave(chunk);
 					this.debugStats.meshAppliedTotal++;
 					this._summaryApplied++;
 				} else {
-					/*
-					 * The current LOD changed while this build was in flight: the
-					 * result belongs to the OLD lod, so it was cached above but
-					 * must not be applied. The chunk stays dirty until a build
-					 * for the CURRENT lod lands.
-					 *
-					 * Do NOT clear `remeshQueued` and do NOT advance
-					 * `meshRevision` here. A build for the current lod is
-					 * normally already queued or in flight (the LOD change
-					 * requested it), and wiping the flag / bumping the revision
-					 * invalidates that build's result — the drain drops results
-					 * whose meshRevision no longer matches (the stale-drop
-					 * branch above) — so every LOD transition paid for TWO full
-					 * mesh builds instead of one, and the redundant work
-					 * saturated the remesh queue exactly when the player was
-					 * moving and LOD upgrades mattered most.
-					 */
 					if (!chunk.remeshQueued && !this.isSameLodRemeshInflight(chunk)) {
-						// Nothing is on its way for the current lod — queue one.
-						// bumpRevision=false: only the LOD changed, the content
-						// did not, so there is nothing to invalidate.
 						ChunkLifecycle.markDirty(chunk);
 						this.scheduleRemesh(chunk, (chunk.lodLevel ?? 0) === 0, false);
 					}
@@ -1539,33 +1219,16 @@ export class ChunkWorkerPool {
 				processed++;
 			}
 
-			// Reentrant marks during the drain are covered by the
-			// flushDirtyMergedGroups() below, so the guard must be clear
-			// before the end-of-drain re-schedule and the flush.
 			this.insideMeshDrain = false;
 
 			this.debugStats.lastMeshProcessed = processed;
 			this.debugStats.totalMeshProcessed += processed;
 			const drainMs = performance.now() - start;
 			this.debugStats.lastMeshDrainMs = drainMs;
-			// Book the ingest half against the shared frame pool. The flush below
-			// books its own cost, so the two are attributed separately but drawn
-			// from the same millisecond pool.
 			FRAME_WORK_BUDGET.record(FrameWorkKind.Meshing, drainMs);
 
 			this.meshResults.compactIfNeeded();
 
-			// Whatever is left of this drain's own 5.5 ms is offered to the upload
-			// flush, capped by what the frame-wide pool still has — otherwise a
-			// drain that ran long would hand the flush a fresh budget and the
-			// pair would overshoot the frame anyway.
-			//
-			// The `|| MIN` floor is deliberate: if ingest consumed the whole pool,
-			// the flush still gets MESH_FLUSH_MIN_BUDGET_MS rather than a zero
-			// budget. A zero budget makes flushDirtyMergedGroups process nothing and
-			// re-arm, which under sustained ingest starves GPU upload indefinitely
-			// and the merged groups pile up dirty. 2 ms is small enough not to
-			// matter and bounded enough to break the starvation.
 			flushDirtyMergedGroups(
 				Math.min(
 					Math.max(
@@ -1588,36 +1251,12 @@ export class ChunkWorkerPool {
 		}
 	}
 
-	// -------------------------------------------------------------------------
-	// Mesh result queue enqueue — shared by the terrain-worker and mesh-worker
-	// message handlers.
-	//
-	// Backpressure fix: when the queue is at MAX_MESH_QUEUE, we overwrite the
-	// oldest unread slot with the new result (see MeshResultQueue) but do
-	// NOT advance the consume index. The previous version incremented the
-	// read index after writing into it, which made the entry just written
-	// look "already consumed" to the drain loop (which starts reading from
-	// the consume index) — so under backpressure the *newest* mesh
-	// result was the one silently dropped, and since chunk.remeshQueued had
-	// already been cleared before dispatch, that chunk's mesh could go
-	// missing with no retry. Leaving the read index alone means the slot we
-	// just overwrote holds the newest result and is still unread, so the
-	// oldest entry is the one discarded instead.
-	// -------------------------------------------------------------------------
 	private enqueueMeshResult(data: FullMeshMessage, workerIndex: number): void {
 		const pending = this.meshResults.pendingCount;
 		if (
 			pending >= ChunkWorkerPool.MAX_MESH_QUEUE &&
 			this.meshResults.hasPending
 		) {
-			// Backpressure discard: the oldest unread result is being replaced —
-			// its buffers are unreferenced, so recycle them. Its owner must not
-			// silently miss the update, though: remeshQueued was already cleared
-			// at dispatch, so without intervention nothing would ever re-schedule
-			// it. Re-queue a fresh build for non-stale victims; stale ones were
-			// superseded by an edit whose own schedule call is still covering
-			// them.
-			// hasPending was checked above, so the oldest slot is occupied.
 			const dropped = this.meshResults.peekOldest()!.data;
 			this.recycleMeshBuffers(workerIndex, dropped);
 			const droppedChunk = this.resolveChunkByMessageId(dropped.chunkId);
@@ -1625,9 +1264,6 @@ export class ChunkWorkerPool {
 				droppedChunk?.isLoaded &&
 				dropped.meshRevision === droppedChunk.meshRevision
 			) {
-				// Route through the owner (markDirty owns the isDirty write;
-				// scheduleRemesh below owns the re-queue). bumpRevision=false is
-				// preserved: the victim's revision is current, so no supersede.
 				ChunkLifecycle.markDirty(droppedChunk);
 				this.scheduleRemesh(
 					droppedChunk,
@@ -1646,13 +1282,6 @@ export class ChunkWorkerPool {
 		}
 	}
 
-	/**
-	 * Transfer a dropped mesh result's output buffers back to the sending
-	 * worker's voxel worker for reuse. ONLY safe for results that were never
-	 * applied: applied results stay referenced by the chunk LOD caches and the
-	 * MergedMeshManager member data (opaqueData/waterData/cutoutData) until
-	 * those members are re-meshed or the group is destroyed.
-	 */
 	private recycleMeshBuffers(workerIndex: number, data: FullMeshMessage): void {
 		const scratch = this._recycleScratch;
 		scratch.length = 0;
@@ -1690,10 +1319,6 @@ export class ChunkWorkerPool {
 		this.remeshSaver.queue(chunk.id);
 	}
 
-	// -------------------------------------------------------------------------
-	// Pool size resolution
-	// -------------------------------------------------------------------------
-
 	private static resolvePoolSize(explicitPoolSize?: number): number {
 		const explicit =
 			typeof explicitPoolSize === "number" ? explicitPoolSize | 0 : NaN;
@@ -1702,30 +1327,6 @@ export class ChunkWorkerPool {
 		const configured = SETTING_PARAMS.CHUNK_WORKER_POOL_SIZE | 0;
 		if (Number.isFinite(configured) && configured > 0) return configured;
 
-		/*
-		 * Size from PHYSICAL cores, not hardwareConcurrency.
-		 *
-		 * hardwareConcurrency reports logical processors, which is 2x physical
-		 * cores on any SMT machine. Sizing from it over-allocates, and
-		 * over-allocating a CPU-bound pool is actively slower than sizing it
-		 * correctly: once a core saturates, a sibling thread on it contends for
-		 * the same execution resources instead of adding throughput.
-		 *
-		 * One physical core is reserved for the main thread (render, mesh
-		 * assembly, occlusion culling, game logic) — the most
-		 * latency-sensitive thread in the client.
-		 *
-		 * Each ChunkWorker costs ONE thread, not two: its terrain worker is
-		 * created lazily (see Worker/chunkWorker.ts) because in multiplayer the
-		 * server is authoritative and local terrain generation never dispatches,
-		 * so that thread would otherwise sit idle for the whole session. This
-		 * matters directly for multiplayer throughput — a chunk only becomes
-		 * visible once the CLIENT has meshed it, so mesh thread count, not
-		 * worker-pair count, is what governs how fast chunks appear.
-		 *
-		 * Set SETTING_PARAMS.CHUNK_WORKER_POOL_SIZE to override when co-locating
-		 * with a server; it is checked above and wins outright.
-		 */
 		const detected = Math.max(1, (navigator.hardwareConcurrency ?? 0) | 0);
 		const physical = estimatePhysicalCores(detected);
 		const workerBudget = Math.max(2, physical - 1);
@@ -1741,16 +1342,11 @@ export class ChunkWorkerPool {
 			const instance = new ChunkWorkerPool(resolvedPoolSize);
 			ChunkWorkerPool.instance = instance;
 			Chunk.onRequestRemesh = (chunk: Chunk, priority: boolean) => {
-				// Chunk.scheduleRemesh already advanced meshRevision.
 				instance.scheduleRemesh(chunk, priority, false);
 			};
 		}
 		return ChunkWorkerPool.instance;
 	}
-
-	// -------------------------------------------------------------------------
-	// Remesh scheduling
-	// -------------------------------------------------------------------------
 
 	public scheduleRemesh(
 		chunk: Chunk | undefined,
@@ -1758,16 +1354,9 @@ export class ChunkWorkerPool {
 		bumpRevision = true,
 	): void {
 		if (!chunk?.isLoaded) return;
-		// Same coalescing contract as Chunk.scheduleRemesh: a repeat request
-		// while a build is queued/in-flight must not advance meshRevision, or
-		// the drain discards the in-flight result and pays a duplicate rebuild.
 		if (bumpRevision && !chunk.remeshQueued) chunk.meshRevision++;
 		if (!chunk.hasVoxelData) {
 			if (this.tryApplyCachedLODMesh(chunk, true)) {
-				// Cached mesh stands in: the chunk is clean. Drop any queued
-				// state — a heap entry pushed before the voxel data was
-				// released would otherwise dispatch later as an illegal
-				// beginRemesh from Clean.
 				this.remeshStaging.delete(chunk);
 				this.remeshHeap.remove(chunk);
 				ChunkLifecycle.completeRemesh(chunk);
@@ -1789,29 +1378,17 @@ export class ChunkWorkerPool {
 			this.remeshStaging.delete(chunk);
 			this.remeshHeap.remove(chunk);
 			this.clearChunkMeshIfPresent(chunk);
-			// Nothing is queued anymore — release the flag so a later content
-			// change can enqueue a fresh build instead of hitting the
-			// remeshQueued early-return forever.
 			chunk.remeshQueued = false;
 			return;
 		}
 
 		if (inflight) {
-			// Route through the owner: markDirty owns the isDirty write and
-			// latches the rerun exactly when a build is in flight
-			// (Building → Superseded). The queued/in-flight build still
-			// applies when it lands; the latch re-runs it after.
 			ChunkLifecycle.markDirty(chunk);
 			return;
 		}
 
 		const lodPriority = (chunk.lodLevel ?? 0) === 0;
 		this.remeshStaging.add(chunk, priority || lodPriority);
-		// Route through the owner: queueRemesh owns the isDirty + remeshQueued
-		// writes (idempotent when already Queued, illegal-state-guarded
-		// otherwise), so the flags always describe the queued entry above.
-		// The revision bump above stays gated on !remeshQueued exactly as
-		// before: a repeat request must not advance meshRevision.
 		ChunkLifecycle.queueRemesh(chunk);
 		this.scheduleRemeshFlush();
 	}
@@ -1822,7 +1399,6 @@ export class ChunkWorkerPool {
 		this._scheduleCentralWork(ChunkWorkerPool.WORK_REMESH_FLUSH);
 	}
 
-	// Deferred neighbor-heal remeshes (see Runtime/NeighborHealDebouncer).
 	private scheduleDeferredNeighborHeal(chunk: Chunk, priority: boolean): void {
 		this.neighborHeals.schedule(chunk, priority);
 	}
@@ -1833,16 +1409,10 @@ export class ChunkWorkerPool {
 		const pending = ChunkWorkerPool._flushPendingScratch;
 		this.remeshStaging.drainInto(pending);
 
-		// No pre-sort needed: the heap maintains order on its own regardless
-		// of insertion order.
 		for (let i = 0; i < pending.length; i++) {
 			const [chunk, priority] = pending[i];
 			if (!chunk.isLoaded) continue;
 			if (isCompletelyEmptyChunk(chunk) || isUniformSolidMeshSkippable(chunk)) {
-				// Mirror scheduleRemesh's empty path: nothing is queued
-				// anymore, so release the flag (and drop any stale heap entry
-				// pushed before the chunk became empty) instead of leaving a
-				// Queued flag with no heap entry behind.
 				if (this.isSameLodRemeshInflight(chunk)) {
 					chunk.rerunRemeshAfterInflight = true;
 				}
@@ -1856,10 +1426,6 @@ export class ChunkWorkerPool {
 
 		this.processQueue();
 	}
-
-	// -------------------------------------------------------------------------
-	// Distant terrain
-	// -------------------------------------------------------------------------
 
 	public scheduleDistantTerrain(
 		centerChunkX: number,
@@ -1878,13 +1444,8 @@ export class ChunkWorkerPool {
 		this.processQueue();
 	}
 
-	// -------------------------------------------------------------------------
-	// Far tiles (LOD6+)
-	// -------------------------------------------------------------------------
-
 	private farTiles = new FarTileScheduler();
 
-	/** Callback fired on the main thread when a worker finishes a far tile. */
 	public onFarTileGenerated: ((data: FarTileGeneratedMessage) => void) | null =
 		null;
 
@@ -1907,10 +1468,6 @@ export class ChunkWorkerPool {
 		this.processQueue();
 		return requestId;
 	}
-
-	// -------------------------------------------------------------------------
-	// Cached LOD mesh
-	// -------------------------------------------------------------------------
 
 	private tryApplyCachedLODMesh(
 		chunk: Chunk,
@@ -1936,10 +1493,6 @@ export class ChunkWorkerPool {
 		return true;
 	}
 
-	// -------------------------------------------------------------------------
-	// Worker message handlers
-	// -------------------------------------------------------------------------
-
 	private makeTerrainMessageHandler(
 		workerIndex: number,
 		getWorker: () => ChunkWorker | undefined,
@@ -1947,9 +1500,6 @@ export class ChunkWorkerPool {
 		return (event: MessageEvent<WorkerMessageData>) => {
 			let failed = false;
 
-			// A worker message handler is a plain task, not an onBeforeRender
-			// callback, so its cost never shows up in a frame section. Time it
-			// as off-frame work.
 			const startedAt = performance.now();
 			try {
 				failed = this.handleTerrainMessageBody(workerIndex, event.data);
@@ -1977,16 +1527,10 @@ export class ChunkWorkerPool {
 		};
 	}
 
-	// Engine perf: cold worker-message path (mesh-rate, not per-voxel).
-	// Shared GenerateFullMesh ingest tail for terrain + mesh handlers:
-	// resolve once, clear in-flight key, record baseline, enqueue, rerun.
 	private ingestFullMeshResult(
 		meshData: FullMeshMessage,
 		workerIndex: number,
 	): void {
-		// PERF: resolve the chunk ONCE — the in-flight key clear, baseline
-		// record and rerun check all need the same object, and each
-		// BigInt-keyed map lookup hashes the full 3×21-bit id.
 		const resolvedChunk = this.resolveChunkByMessageId(meshData.chunkId);
 		if (resolvedChunk) {
 			this.remeshFlight.clear(resolvedChunk, meshData.lod);
@@ -1995,10 +1539,6 @@ export class ChunkWorkerPool {
 		this.enqueueMeshResult(meshData, workerIndex);
 
 		if (resolvedChunk?.rerunRemeshAfterInflight) {
-			// Route through the owner: rerunAfterInflight clears the latch and
-			// re-queues (Superseded → Queued); the pool call below refreshes
-			// the pending entry without advancing the revision (same as the
-			// legacy manual clear + scheduleRemesh(false)).
 			ChunkLifecycle.rerunAfterInflight(resolvedChunk);
 			this.scheduleRemesh(
 				resolvedChunk,
@@ -2164,7 +1704,6 @@ export class ChunkWorkerPool {
 			let failed = false;
 			const data = event.data as MeshWorkerResponse & { type?: string };
 
-			// Off-frame task — see makeTerrainMessageHandler.
 			const startedAt = performance.now();
 			try {
 				failed = this.handleMeshMessageBody(workerIndex, data);
@@ -2210,7 +1749,6 @@ export class ChunkWorkerPool {
 		}
 
 		if (type === WorkerTaskType.RelightMesh) {
-			// Relight cache miss in the worker: fall back to a full remesh.
 			const miss = data as unknown as RelightMeshMissMessage;
 			const missChunk = this.resolveChunkByMessageId(miss.chunkId);
 			if (missChunk) {
@@ -2236,39 +1774,14 @@ export class ChunkWorkerPool {
 		return failed;
 	}
 
-	// -------------------------------------------------------------------------
-	// Queue dequeue helpers
-	// -------------------------------------------------------------------------
-
 	private dequeueNextTerrainChunk(): Chunk | undefined {
 		return this.terrainTasks.takeFirst();
 	}
 
-	/**
-	 * Whether this chunk is already sitting in the local terrain-generation
-	 * queue awaiting a worker.
-	 *
-	 * Used by ChunkStreamingController's orphan sweep so it does not re-queue a
-	 * chunk that is already scheduled for generation (which would make the chunk
-	 * both a storage load and a terrain task).
-	 */
 	public isTerrainTaskQueued(chunk: Chunk): boolean {
 		return this.terrainTasks.has(chunk);
 	}
 
-	/**
-	 * Whether the chunk's load is accounted for anywhere in the generation
-	 * pipeline: the local terrain queue, an actively-executing terrain worker
-	 * task, or any leg of the multiplayer remote pipeline (queued, deferred,
-	 * parked for retry, or awaiting a server response).
-	 *
-	 * This is the `isGenerating` leg of the ChunkLifecycle host. It must cover
-	 * the whole worker-execution window — not just queue membership — because
-	 * the scheduler recycles the controller's in-flight marks while generation
-	 * is still running, and the owner derives `Loading` from this query when a
-	 * generation result completes. A chunk that answers true here is NOT an
-	 * orphan even though it sits in no load queue.
-	 */
 	public isChunkGenerating(chunk: Chunk): boolean {
 		if (this.terrainTasks.has(chunk)) return true;
 		for (let i = 0; i < this.workerTaskContext.length; i++) {
@@ -2280,33 +1793,14 @@ export class ChunkWorkerPool {
 		return this.isChunkInRemotePipeline(chunk);
 	}
 
-	/**
-	 * Whether the chunk has any outstanding multiplayer remote-generation
-	 * state. Split out so the ChunkLifecycle host and diagnostics can share
-	 * one definition of "accounted for by the remote pipeline".
-	 */
 	public isChunkInRemotePipeline(chunk: Chunk): boolean {
 		return this.remote.isChunkInRemotePipeline(chunk);
 	}
 
-	/**
-	 * Whether any remesh for this chunk (any LOD) is currently dispatched to a
-	 * worker. This is the `isRemeshInFlight` leg of the ChunkLifecycle host:
-	 * it lets the owner distinguish `Queued` (waiting) from `Building`
-	 * (dispatched) without trusting the `remeshQueued` flag alone.
-	 */
 	public isRemeshInFlightFor(chunk: Chunk): boolean {
 		return this.remeshFlight.isAnyLodInflight(chunk);
 	}
 
-	/**
-	 * Multiplayer request-pipeline state, for stall diagnosis.
-	 *
-	 * `pending` is the hard gate on this pump: once it reaches `pendingCap` the
-	 * pump backpressures shut and no further chunk can be requested until
-	 * entries settle. If pending sits at the cap, the client is connected and
-	 * silent but the world has stopped filling in.
-	 */
 	public getRemotePipelineStats(): {
 		enabled: boolean;
 		taskQueueLength: number;
@@ -2317,20 +1811,12 @@ export class ChunkWorkerPool {
 		return this.remote.getRemotePipelineStats();
 	}
 
-	// -------------------------------------------------------------------------
-	// -------------------------------------------------------------------------
-	// Terrain scheduling
-	// -------------------------------------------------------------------------
-
 	public scheduleTerrainGeneration(chunk: Chunk, deferLighting = true): void {
 		if (!chunk) return;
 		if (this.remote.isActive()) {
 			this.remote.enqueueRemoteGeneration(chunk, deferLighting);
 			return;
 		}
-		// Multiplayer: the server owns terrain. Until the connection (and thus
-		// the remote provider) is live, hold the request instead of generating
-		// it locally — local gen here is pure waste that gets discarded anyway.
 		if (this.remote.isExpectingProvider()) {
 			this.remote.deferChunkForRemote(chunk);
 			return;
@@ -2338,13 +1824,6 @@ export class ChunkWorkerPool {
 		this.queueLocalTerrainGeneration(chunk, deferLighting);
 	}
 
-	/**
-	 * Queue a chunk for LOCAL terrain generation even while remote mode is
-	 * active. Used as a fallback when the server confirms a chunk unchanged
-	 * at version 0 (untouched) and the client has no local copy — the
-	 * deterministic generator produces identical terrain to the server's
-	 * for untouched chunks (the seed is synced on join).
-	 */
 	private queueLocalTerrainGeneration(
 		chunk: Chunk,
 		deferLighting = true,
@@ -2365,7 +1844,6 @@ export class ChunkWorkerPool {
 			this.pumpRemoteGeneration();
 			return;
 		}
-		// Multiplayer: defer instead of generating locally (see scheduleTerrainGeneration).
 		if (this.remote.isExpectingProvider()) {
 			for (let i = 0; i < chunks.length; i++) {
 				this.remote.deferChunkForRemote(chunks[i]);
@@ -2380,12 +1858,10 @@ export class ChunkWorkerPool {
 		this.scheduleProcessQueuePump();
 	}
 
-	/** Enter multiplayer mode: defer chunk requests until the server connects. */
 	public enableRemoteMode(): void {
 		this.remote.enableRemoteMode();
 	}
 
-	/** Leave multiplayer mode (e.g. join failed): allow local generation again. */
 	public disableRemoteMode(): void {
 		this.remote.disableRemoteMode();
 	}
@@ -2424,30 +1900,15 @@ export class ChunkWorkerPool {
 		return true;
 	}
 
-	/**
-	 * Re-seed all workers and the local height sampler from a new seed.
-	 * Used when the server sends its authoritative seed on join so the
-	 * clip map matches server terrain.
-	 */
 	public setWorldSeed(seed: string): void {
 		for (const worker of this.workers) {
 			worker.setWorldSeed(seed);
 		}
 	}
 
-	/**
-	 * Enable server-side terrain generation (multiplayer mode).
-	 * Any chunks already loaded (generated locally or hydrated from the local
-	 * save before multiplayer mode was enabled) are re-enqueued so the server's
-	 * authoritative data replaces whatever terrain the client built locally.
-	 */
 	public setRemoteChunkProvider(provider: RemoteChunkProvider | null): void {
 		this.remote.setRemoteChunkProvider(provider);
 	}
-
-	// -------------------------------------------------------------------------
-	// Background LOD precompute scheduling
-	// -------------------------------------------------------------------------
 
 	public scheduleBackgroundLodPrecompute(
 		centerChunkX: number,
@@ -2461,10 +1922,6 @@ export class ChunkWorkerPool {
 			centerChunkZ,
 		);
 	}
-
-	// -------------------------------------------------------------------------
-	// Distant terrain shared init
-	// -------------------------------------------------------------------------
 
 	public initDistantTerrainShared(
 		positionsBuffer: SharedArrayBuffer,
@@ -2493,14 +1950,6 @@ export class ChunkWorkerPool {
 		}
 	}
 
-	// -------------------------------------------------------------------------
-	// Core dispatch loop
-	// -------------------------------------------------------------------------
-
-	// Engine perf: dispatch-rate helper (a few calls per tick, not per voxel).
-	// Stale-entry gates for dequeued Remesh/LodPrecompute/Relight tasks,
-	// verbatim from processQueue. Returns false when the entry must be
-	// skipped (caller `continue`s to the next queue entry).
 	private validateDequeuedChunkTask(
 		taskType: TaskType,
 		taskChunk: Chunk | undefined,
@@ -2518,15 +1967,6 @@ export class ChunkWorkerPool {
 				return false;
 			}
 
-			// No voxel data: meshing it would build a uniform-air mesh. This
-			// MUST be checked before isCompletelyEmptyChunk below, because that
-			// predicate is true for a released chunk (isUniform &&
-			// uniformBlockId === 0) and would route it into
-			// clearChunkMeshIfPresent — replacing a valid mesh with a hole.
-			// Delegate to scheduleRemesh's hasVoxelData branch so the flags
-			// heal through the single owner (cached mesh standing in, or
-			// Dirty + queues dropped) instead of leaving a Queued flag with
-			// no queue behind.
 			if (!chunk.hasVoxelData) {
 				this.debugStats.remeshDropNoVoxels++;
 				this.remeshStaging.delete(chunk);
@@ -2537,41 +1977,17 @@ export class ChunkWorkerPool {
 
 			if (isCompletelyEmptyChunk(chunk) || isUniformSolidMeshSkippable(chunk)) {
 				this.debugStats.remeshDropEmpty++;
-				// Delegate to scheduleRemesh's empty path: it owns the rerun
-				// latch, the heap removal, and the flag release.
 				this.remeshStaging.delete(chunk);
 				this.remeshHeap.deletePriority(chunk);
 				this.scheduleRemesh(chunk, (chunk.lodLevel ?? 0) === 0, false);
 				return false;
 			}
 
-			// Stale heap entry: the mesh flags were cleared after this entry
-			// was pushed (completed, cached, emptied, or pooled). Dispatching
-			// would log an illegal beginRemesh from Clean/Superseded and waste
-			// a worker build on a chunk whose mesh is already current.
 			if (chunk.rerunRemeshAfterInflight) {
 				this.debugStats.remeshDropLatch++;
-				// The in-flight result's ingest re-queues via
-				// rerunAfterInflight; the heap entry itself is stale.
 				this.remeshStaging.delete(chunk);
 				this.remeshHeap.deletePriority(chunk);
 
-				/*
-				 * STALLFIX. The ingest only re-queues when a worker result
-				 * actually arrives. If the in-flight build was LOST (worker
-				 * crash, or the chunk was recycled before the result came
-				 * back) that result will never arrive, so the latch stays set
-				 * forever — and with it set, this branch drops every future
-				 * queue entry for the chunk, `Chunk.scheduleRemesh` early-
-				 * returns on `remeshQueued`, and `ChunkLifecycle.queueRemesh`
-				 * coalesces on Superseded. The chunk could then never be
-				 * meshed again: it would keep rendering the mesh it had,
-				 * which for an LOD transition is the OLD, coarser LOD.
-				 *
-				 * When nothing is in flight for this chunk any more, the
-				 * latch is provably stale: clear it and re-stage the chunk
-				 * so it gets the build it is owed.
-				 */
 				if (!this.remeshFlight.isAnyLodInflight(chunk)) {
 					ChunkLifecycle.rerunAfterInflight(chunk);
 					this.remeshStaging.add(chunk, (chunk.lodLevel ?? 0) === 0);
@@ -2584,17 +2000,10 @@ export class ChunkWorkerPool {
 				this.remeshStaging.delete(chunk);
 				this.remeshHeap.deletePriority(chunk);
 				if (chunk.isDirty) {
-					// Dirty still needs a mesh — heal back through the owner
-					// instead of dispatching directly, so the flags and the
-					// pending entry stay consistent (bumpRevision=false: no
-					// new content change, just a flag/heap desync).
 					this.scheduleRemesh(chunk, (chunk.lodLevel ?? 0) === 0, false);
 				}
 				return false;
 			}
-			// Same-LOD build already in flight: duplicate dispatch while
-			// Building. The in-flight result (or its stale-drop re-queue)
-			// heals; a second concurrent build for the same LOD is pure waste.
 			if (this.isSameLodRemeshInflight(chunk)) {
 				this.debugStats.remeshDropSameLodInflight++;
 				this.remeshStaging.delete(chunk);
@@ -2622,13 +2031,6 @@ export class ChunkWorkerPool {
 				return false;
 			}
 
-			// A relight re-reads the chunk's light grid in the worker, so it
-			// requires voxel data exactly like a full remesh. This is the
-			// only dispatch arm that had no hasVoxelData gate, which is
-			// harmless today only because released chunks are never handed
-			// here. Rejecting here (rather than falling through to
-			// scheduleRemesh) keeps the voxel-less case from re-entering the
-			// queue via that call.
 			if (!taskChunk.hasVoxelData) {
 				return false;
 			}
@@ -2652,12 +2054,6 @@ export class ChunkWorkerPool {
 		return true;
 	}
 
-	// Engine perf: dispatch-rate helper (a few calls per tick, not per voxel).
-	// Shared body for the Remesh / LodPrecompute / Relight dispatch arms:
-	// context + in-flight key + post + record + stats, in the same order.
-	// `kind` selects the post method (0 = full remesh, 1 = LOD remesh,
-	// 2 = relight) with explicit branches — no per-dispatch closure alloc,
-	// no megamorphic call. Callers still bump `dispatchedThisTick`.
 	private dispatchRemeshLikeTask(
 		workerIndex: number,
 		taskType: TaskType,
@@ -2668,11 +2064,6 @@ export class ChunkWorkerPool {
 		const worker = this.workers[workerIndex];
 		this.setWorkerTaskContext(workerIndex, taskType, taskChunk, lod);
 		if (kind === 0) {
-			// Route through the owner: Queued → Building. No flag writes (the
-			// worker now owns the build); the host's isRemeshInFlight query
-			// distinguishes the states from here on. Must run BEFORE the
-			// in-flight key is added so the transition reads Queued, not
-			// Building (idempotent either way).
 			ChunkLifecycle.beginRemesh(taskChunk);
 			this.remeshStaging.delete(taskChunk);
 			this.remeshHeap.deletePriority(taskChunk);
@@ -2769,7 +2160,6 @@ export class ChunkWorkerPool {
 
 				taskType = TaskType.FarTile;
 			} else {
-				// Periodic compaction: drop consumed queue prefix.
 				this.farTiles.compactIfNeeded();
 				break;
 			}
@@ -2892,15 +2282,6 @@ export class ChunkWorkerPool {
 		}
 	}
 
-	// -------------------------------------------------------------------------
-	// Chunk disposal
-	//
-	// Called by Chunk.dispose() via the addChunkDisposeHook registered below.
-	// Releases every strong reference the pool holds to the disposed chunk
-	// so the chunk (and its voxel/light/palette SharedArrayBuffers) can be
-	// reclaimed by the GC. Persistent chunks (boat chunks) are intentionally
-	// skipped — they live as long as the boat does.
-	// -------------------------------------------------------------------------
 	public onChunkDisposed(chunk: Chunk): void {
 		if (chunk.isBoatChunk) return;
 
@@ -2919,8 +2300,6 @@ export class ChunkWorkerPool {
 		for (let lod = 0; lod < 16; lod++) {
 			const key = packInflightKey(chunk.numericId, lod);
 
-			// Tombstone before dropping the key: invalidateKey resolves the
-			// queued slot by key, so no full-queue scan is needed.
 			this.lodPrecomputes.invalidateKey(key, (item) => ({
 				chunk: null,
 				lod: item.lod,
@@ -2931,8 +2310,6 @@ export class ChunkWorkerPool {
 			this.relights.deleteKey(key);
 		}
 
-		// Drops every in-flight LOD for the chunk, so no per-context clear is
-		// needed afterwards (clearAll deletes the whole entry).
 		this.remeshFlight.clearAll(chunk);
 	}
 
@@ -2943,10 +2320,6 @@ export class ChunkWorkerPool {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Register a chunk-dispose hook so the pool can drop its strong references
-// to the chunk the moment Chunk.dispose() runs.
-// ---------------------------------------------------------------------------
 addChunkDisposeHook((chunk) => {
 	ChunkWorkerPool.getInstance().onChunkDisposed(chunk);
 });

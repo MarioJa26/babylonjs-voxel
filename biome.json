@@ -17,7 +17,8 @@
 		"rules": {
 			"preset": "recommended",
 			"suspicious": {
-				"noConstEnum": "off"
+				"noConstEnum": "off",
+				"noDoubleEquals": "warn"
 			}
 		}
 	},
