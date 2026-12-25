@@ -1,22 +1,3 @@
-/**
- * MobSimulation — server-authoritative lightweight animal simulation.
- *
- * Deliberately Babylon-free: runs on the fixed-rate room tick using only
- * synchronous block lookups (ServerWorldStorage.getCachedChunkBlocks), so
- * the server never blocks on LevelDB. Clients render these mobs as remote
- * interpolated meshes driven by MobSpawn / MobUpdateBatch / MobDespawn.
- *
- * Spawn rules mirror the client's singleplayer SpawnCoordinator/MobSetup:
- * grass below, air above, ring 24–96 blocks around a player, per-type caps.
- * Sky-light is not checked server-side (the air-above test approximates it).
- *
- * Mobs are chunk-column scoped: a column within MOB_ACTIVE_RADIUS_CHUNKS of a
- * player is "loaded". When a column leaves that radius its mobs are persisted
- * to LevelDB and removed from the active set (freeing their cap slot); when a
- * column re-enters it, the mobs are loaded back. Only loaded (active) mobs
- * count toward the per-type caps, so a world full of persisted mobs never
- * blocks new spawns near players.
- */
 
 import {
 	FALL_DAMAGE_PER_BLOCK,
@@ -45,41 +26,25 @@ import type { PersistedMob, ServerWorldStorage } from "./ServerWorldStorage.ts";
 export interface ServerMob {
 	readonly id: number;
 	readonly typeId: number;
-	/** Mob center position (same convention as the client's mesh position). */
 	x: number;
 	y: number;
 	z: number;
-	/** 0-255 byte mapping the full 360° circle (player yaw convention). */
 	yaw: number;
-	/** Current hit points; the mob dies (and despawns) at 0. */
 	hp: number;
-	/** Y position where the current fall started; NaN when not falling. */
 	fallStartY: number;
-	/** ms until the next random wander heading. */
 	headingTimer: number;
-	/** ms without forward progress — forces a new heading. */
 	stuckTimer: number;
-	/** Whether the mob was already fleeing on the previous tick. */
 	fleeing: boolean;
-	/** ms remaining in a damage-triggered panic; 0 = not panicking. */
 	fleeTimer: number;
 	path: ServerWaypoint[];
 	pathIndex: number;
 	pathTimer: number;
-	/**
-	 * Spawn-egg mobs are cap-exempt: they never occupy a cap slot, so the
-	 * mob cap (which limits natural spawning only) can never block them.
-	 */
 	egg: boolean;
-	/** Bird flight target (world coords); only meaningful when hasTarget. */
 	tx: number;
 	ty: number;
 	tz: number;
-	/** Whether the bird currently has a flight target. */
 	hasTarget: boolean;
-	/** True when the current target is a perch (rest on arrival). */
 	perchTarget: boolean;
-	/** ms of perch rest remaining (songbirds); 0 = not perched. */
 	perchTimer: number;
 }
 type PlayerPosition = Readonly<{
@@ -108,13 +73,10 @@ export enum ServerMobEventKind {
 export interface ServerMobEvent {
 	kind: ServerMobEventKind;
 	mob: ServerMob;
-	/** Fall distance used to scale the landing particle burst. */
 	fallDistance?: number;
-	/** Fall damage accepted by the server, used for the remote blood effect. */
 	damage?: number;
 }
 
-/** A mob death recorded for food-drop spawning (drained by the room). */
 export interface ServerMobDeath {
 	typeId: number;
 	x: number;
@@ -123,15 +85,11 @@ export interface ServerMobDeath {
 }
 
 const FLEE_SPEED = 5;
-const FLEE_DURATION_MS = 3000; // How long a mob flees after being damaged
+const FLEE_DURATION_MS = 3000;
 
-/** Hostile chase start radius (blocks) — mirrors the client's aggro. */
 const HOSTILE_AGGRO_RADIUS_SQ = 16 * 16;
-/** Hostile chase break radius (blocks) — hysteresis vs aggro. */
 const HOSTILE_DEAGGRO_RADIUS_SQ = 32 * 32;
-/** Daylight burn damage per second for sky-exposed hostiles. */
 const DAYLIGHT_BURN_DPS = 2;
-/** Blocks scanned above a hostile's head for the daylight open-sky test. */
 const SKY_EXPOSE_SCAN_HEIGHT = 10;
 
 const MOB_TYPE_IDS = Object.keys(MOB_STATS).map(Number);
@@ -140,55 +98,29 @@ const TOTAL_MOB_CAP = MOB_TYPE_IDS.reduce(
 	0,
 );
 
-/**
- * Spawn cap enforced per player's spawn region (not globally). A single shared
- * cap is saturated by the combined active mobs of every player, which halted
- * all spawning once a second player joined — mobs spawned fine with one player
- * but never with two. Each player's region may hold up to this many mobs.
- */
 const PER_PLAYER_MOB_CAP = TOTAL_MOB_CAP;
-/** Global safety ceiling (players × per-player cap) to bound total mob count. */
 const HARD_MOB_CAP = TOTAL_MOB_CAP * 4;
 
-/**
- * Block ids a mob may spawn on top of (the surface voxel directly below the
- * mob's feet). Add or remove entries freely to control where mobs appear.
- */
 export const SPAWNABLE_BLOCK_IDS: readonly number[] = [
-	BlockType.RockyTerrain02, // 14
-	BlockType.Grass001, // 15
-	BlockType.ConcreteMoss, // 51
+	BlockType.RockyTerrain02,
+	BlockType.Grass001,
+	BlockType.ConcreteMoss,
 ];
 const SPAWNABLE_BLOCK_ID_SET = new Set<number>(SPAWNABLE_BLOCK_IDS);
 const SPAWN_INTERVAL_MS = 1000;
 const SPAWN_RING_MIN = 32;
 const SPAWN_RING_MAX = 128;
 const SPAWN_ATTEMPTS = 6;
-// Chunk columns within this many chunks of a player are "loaded". Mobs in
-// unloaded columns are persisted and removed from the active set (freeing
-// their cap slot); they are loaded back when the column is loaded again.
 const MOB_ACTIVE_RADIUS_CHUNKS = 8;
 const WANDER_MIN_MS = 1000;
 const WANDER_MAX_MS = 4000;
 const STUCK_MS = 1500;
-const FALL_LIMIT = 24; // Blocks of free-fall before the mob is removed
-/**
- * Deepest voluntary step-down (blocks), mirroring the client's NeutralMob
- * cliff guard. Drops deeper than this would deal fall damage (see
- * FALL_DAMAGE_THRESHOLD), so canMoveTo refuses them — for wandering and
- * fleeing alike.
- */
+const FALL_LIMIT = 24;
 const MAX_SAFE_LEDGE_DROP = 3;
 const MAX_SPAWN_SCAN_Y = 1024;
 
-/*
- * Cave spawns scan a vertical window around the player instead of the full
- * surface column, so deep caves (below the -128 floor of the surface scan)
- * are reachable. Mirrors the client's SpawnCoordinator window.
- */
 const CAVE_SPAWN_ABOVE = 32;
 const CAVE_SPAWN_BELOW = 64;
-/** Player Y at or below which the world counts as "in a cave" (mirrors the client). */
 const CAVE_SPAWN_PLAYER_MAX_Y = -16;
 
 const COLUMN_SCAN_WATER = Number.POSITIVE_INFINITY;
@@ -205,11 +137,6 @@ const MS_TO_SECONDS = 0.001;
 const PATH_DX = new Int8Array([1, -1, 0, 0]);
 const PATH_DZ = new Int8Array([0, 0, 1, -1]);
 
-/**
- * Block sampler for one simulation tick. Caches the decompressed chunk
- * arrays it touches so a mob scanning a column doesn't re-fetch the same
- * chunk for every voxel, and so the storage decompress pool isn't thrashed.
- */
 const INV_CHUNK_SIZE = 1 / CHUNK_SIZE;
 
 class TickBlockSampler {
@@ -218,14 +145,6 @@ class TickBlockSampler {
 		Uint8Array | Uint16Array | null
 	>();
 
-	/*
-	 * Chunk key -> local voxel index -> raw block ID.
-	 *
-	 * Local indices occupy 15 bits:
-	 *   bits 0..4   = X
-	 *   bits 5..9   = Y
-	 *   bits 10..14 = Z
-	 */
 	private readonly pendingBlocksByChunk = new Map<
 		number,
 		Map<number, number>
@@ -233,10 +152,6 @@ class TickBlockSampler {
 
 	private pendingBlockCount = 0;
 
-	/*
-	 * Sampling is commonly spatially coherent. These fields avoid a Map
-	 * lookup when consecutive samples access the same chunk.
-	 */
 	private lastChunkKey: number | undefined;
 	private lastChunkBlocks: Uint8Array | Uint16Array | null = null;
 	private lastPendingEdits: Map<number, number> | undefined;
@@ -281,21 +196,12 @@ class TickBlockSampler {
 		const localIndex =
 			localX | (localY << CHUNK_SHIFT) | (localZ << (CHUNK_SHIFT * 2));
 
-		/*
-		 * Block IDs are numbers, so undefined unambiguously means that the
-		 * local index has not been edited yet. This avoids has() followed by
-		 * set(), which would perform two Map searches.
-		 */
 		if (edits.get(localIndex) === undefined) {
 			this.pendingBlockCount++;
 		}
 
 		edits.set(localIndex, blockId);
 
-		/*
-		 * Keep the one-entry pending-edit cache coherent if this is currently
-		 * the hot chunk.
-		 */
 		if (this.lastChunkKey === chunkKey) {
 			this.lastPendingEdits = edits;
 		}
@@ -368,8 +274,6 @@ class TickBlockSampler {
 	}
 }
 
-// Engine perf: cold spawn-path factory. Single object literal shape keeps
-// mob allocation monomorphic; same fields as before, no extra alloc.
 function makeMob(
 	id: number,
 	typeId: number,
@@ -407,10 +311,6 @@ function makeMob(
 	};
 }
 
-// Engine perf: 10Hz per-mob tick path. Shared nearest-player scan for
-// threat/panic/proximity queries — squared distances only (no sqrt),
-// strict inside-radius comparison, no allocation. Single element shape
-// (PlayerPosition) keeps property loads monomorphic.
 function nearestPlayerInRadius(
 	mob: ServerMob,
 	players: ReadonlyArray<PlayerPosition>,
@@ -446,61 +346,38 @@ export class ServerMobSimulation {
 	private nextId = 1;
 	private spawnAccum = 0;
 	private readonly sampler: TickBlockSampler;
-	// Reused across ticks — the room broadcasts from it synchronously.
 	private readonly eventScratch: ServerMobEvent[] = [];
-	// Spawn events completed by async chunk-mob loads since the last tick.
 	private readonly asyncEvents: ServerMobEvent[] = [];
-	// Chunk columns (cx,cz) considered loaded on the last lifecycle pass.
-	// Double-buffered so updateChunkMobLifecycle does not allocate a new Set every tick.
 	private loadedColumnsA = new Set<number>();
 	private loadedColumnsB = new Set<number>();
 	private lastLoadedColumns = this.loadedColumnsA;
 
-	// Columns whose persisted mobs are currently being read back.
 	private readonly pendingColumnLoads = new Set<number>();
 
 	private readonly typeCounts = new Map<number, number>();
-	// Cap accounting tracks only naturally spawned mobs; spawn-egg mobs
-	// (egg === true) never occupy cap slots.
 	private readonly naturalTypeCounts = new Map<number, number>();
 	private naturalTotal = 0;
-	// Per-mob depth targets for aquatic mobs (mobId -> target depth in blocks)
-	// Deprecated: replaced by random water-block wander targets (5×3×4 box).
 	private readonly depthTargets = new Map<number, number>();
-	// Random water-block wander targets for aquatic mobs (straight-path swimming)
 	private readonly aquaticTargets = new Map<
 		number,
 		{ x: number; y: number; z: number }
 	>();
 	private readonly aquaticIdleTime = new Map<number, number>();
 
-	// Crash resilience: a single bad mob must not abort the whole tick (which
-	// would silently stop ALL mob spawning in multiplayer — the only place this
-	// server sim runs). Errors are surfaced once per 5s for diagnosis.
 	private lastTickErrorLog = 0;
 	private lastSpawnCount = 0;
 
-	/**
-	 * Deaths since the last drain (every damageMob kill: player damage and
-	 * server-side fall damage alike). The room drains these each tick to
-	 * spawn food drops. Chunk-lifecycle evictions bypass damageMob, so
-	 * persisted-away mobs correctly drop nothing.
-	 */
 	private readonly recentDeaths: ServerMobDeath[] = [];
 
 	constructor(private readonly storage: ServerWorldStorage) {
 		this.sampler = new TickBlockSampler(storage);
-		// Populate on the first tick that has players instead of waiting out
-		// a full spawn interval.
 		this.spawnAccum = SPAWN_INTERVAL_MS;
 	}
 
-	/** Called by VoxelRoom when a player edits a block so the next tick sees it instantly. */
 	notifyBlockEdit(x: number, y: number, z: number, blockId: number): void {
 		this.sampler.setPendingBlock(x, y, z, blockId);
 	}
 
-	/** Clear the pending edit overlay after the edits have been flushed to storage. */
 	clearPendingEdits(): void {
 		this.sampler.clearPending();
 	}
@@ -509,14 +386,12 @@ export class ServerMobSimulation {
 		return this.mobs.size;
 	}
 
-	/** Fill a reusable array with the current mobs (join snapshot). */
 	snapshotInto(target: ServerMob[]): ServerMob[] {
 		target.length = 0;
 		for (const mob of this.mobs.values()) target.push(mob);
 		return target;
 	}
 
-	/** Look up an active mob by id (hit validation for MobDamage). */
 	findMob(mobId: number): ServerMob | undefined {
 		return this.mobs.get(mobId);
 	}
@@ -566,11 +441,6 @@ export class ServerMobSimulation {
 
 		return true;
 	}
-	/**
-	 * Advance the simulation by deltaMs and return the spawn/despawn events
-	 * that must be broadcast (positions are broadcast separately via
-	 * snapshotInto at the room's update cadence).
-	 */
 	tick(
 		deltaMs: number,
 		players: ReadonlyArray<{ x: number; y: number; z: number }>,
@@ -579,9 +449,6 @@ export class ServerMobSimulation {
 		const events = this.eventScratch;
 		events.length = 0;
 
-		// Drain events completed by async chunk-mob loads since the last tick.
-		// A load can only resolve between ticks (JS is single-threaded), so
-		// the room always broadcasts them on the following tick.
 		if (this.asyncEvents.length > 0) {
 			for (const event of this.asyncEvents) events.push(event);
 			this.asyncEvents.length = 0;
@@ -601,9 +468,6 @@ export class ServerMobSimulation {
 		}
 
 		if (players.length > 0) {
-			// Persist mobs whose column left the loaded radius and load back
-			// the mobs of columns that entered it, so far mobs free their cap
-			// slots but are never lost.
 			try {
 				this.updateChunkMobLifecycle(players, events);
 			} catch (err) {
@@ -626,7 +490,6 @@ export class ServerMobSimulation {
 		return events;
 	}
 
-	/** Diagnostics: counts of live mobs per type plus the last tick's spawn count. */
 	getDebugStats(): {
 		total: number;
 		byType: Record<number, number>;
@@ -648,12 +511,6 @@ export class ServerMobSimulation {
 		};
 	}
 
-	/**
-	 * Snapshot of every active server mob. Used to bring a newly-joined client
-	 * up to date — mob spawn/despawn events are only broadcast for changes that
-	 * happen after a client connects, so without this a late joiner sees none
-	 * of the mobs that already exist in the world.
-	 */
 	getActiveMobs(): ReadonlyArray<ServerMob> {
 		return Array.from(this.mobs.values());
 	}
@@ -679,37 +536,27 @@ export class ServerMobSimulation {
 	): boolean {
 		const stats = MOB_STATS[mob.typeId];
 
-		// Fire and lava are contact hazards for every mob family. Water has
-		// priority, so a mob entering water is extinguished immediately.
 		if (this.updateFireAndLavaHazard(mob, deltaMs, stats.feetHeight, stats.halfHeight)) {
 			return true;
 		}
 
-		// Aquatic mobs use water swimming AI instead of land pathfinding.
 		if (stats.aquatic) {
 			return this.updateAquaticMob(mob, deltaMs, players, events);
 		}
 
-		// Hostiles never flee and hunt players instead of wandering.
 		if (isHostileTypeId(mob.typeId)) {
 			return this.updateHostileMob(mob, deltaMs, players, events, isNight);
 		}
 
-		// Birds fly waypoint routes (or perch) instead of walking.
 		if (isBirdTypeId(mob.typeId)) {
 			return this.updateBirdMob(mob, deltaMs, players, events, isNight);
 		}
 
-		// Damage-triggered panic: flee from the nearest player for fleeTimer ms,
-		// regardless of distance. This lets sheep (which have fleeRadiusSq = 0)
-		// still run away when hit.
 		if (mob.fleeTimer > 0) {
 			mob.fleeTimer = Math.max(0, mob.fleeTimer - deltaMs);
 		}
 
 		const threat = this.findNearestThreat(mob, players);
-		// Also flee if damage-panicking — target the nearest player even if
-		// they're outside the normal proximity radius.
 		const damageFleeing = mob.fleeTimer > 0 && players.length > 0;
 		const fleeing = threat !== null || damageFleeing;
 		if (fleeing) {
@@ -719,8 +566,6 @@ export class ServerMobSimulation {
 
 		mob.headingTimer -= deltaMs;
 		if (fleeing) {
-			// Refresh the escape vector periodically. When blocked, the heading
-			// is kept long enough to route around the obstacle.
 			if (!mob.fleeing || mob.headingTimer <= 0) {
 				const target = threat ?? this.findNearestPlayer(mob, players);
 				if (target) {
@@ -753,11 +598,6 @@ export class ServerMobSimulation {
 			const nz = mob.z + Math.cos(radians) * step;
 
 			if (!this.canMoveTo(mob, nx, nz, stats.halfHeight, stats.feetHeight)) {
-				// Turn around, or sidestep while fleeing so a wall does not
-				// pin the mob while the player remains on the other side.
-				// Horizontal refusal never skips the vertical settle below:
-				// an airborne mob must keep falling even when its drift is
-				// blocked, otherwise it would freeze in mid-air.
 				mob.yaw = (mob.yaw + (fleeing ? 64 : 128)) & 255;
 				mob.headingTimer = fleeing ? 800 : Math.min(mob.headingTimer, 800);
 				mob.stuckTimer += deltaMs;
@@ -770,7 +610,6 @@ export class ServerMobSimulation {
 				mob.z = nz;
 				mob.stuckTimer = 0;
 
-				// Mobs don't swim — turn back before wading in.
 				if (
 					this.sampler.sample(nx, Math.floor(mob.y - stats.feetHeight), nz) ===
 					BlockType.Water
@@ -813,12 +652,6 @@ export class ServerMobSimulation {
 		return this.damageMob(mob.id, (inLava ? 4 : 2) * deltaMs * MS_TO_SECONDS);
 	}
 
-	/**
-	 * Hostile mob AI — chase the nearest player inside the aggro radius and
-	 * hold at the equipped weapon's reach (the client applies the actual
-	 * melee damage; the server only positions). Day burns sky-exposed
-	 * hostiles silently, mirroring the singleplayer HostileMob.
-	 */
 	private updateHostileMob(
 		mob: ServerMob,
 		deltaMs: number,
@@ -837,8 +670,6 @@ export class ServerMobSimulation {
 			if (burned) return true;
 		}
 
-		// mob.fleeing doubles as the chase latch (hysteresis: aggro to
-		// start, wider deaggro to break).
 		const chaseRadiusSq = mob.fleeing
 			? HOSTILE_DEAGGRO_RADIUS_SQ
 			: HOSTILE_AGGRO_RADIUS_SQ;
@@ -869,8 +700,6 @@ export class ServerMobSimulation {
 			const verticalGap = Math.abs(target.y - mob.y);
 
 			if (horizontalSq <= weaponRange * weaponRange && verticalGap <= 2.5) {
-				// In reach: hold position, face the player. The client
-				// swings on its own cooldown; the server just stays put.
 				mob.headingTimer = Math.max(mob.headingTimer, 250);
 			} else {
 				const step = stats.speed * 1.15 * (deltaMs / 1000);
@@ -912,7 +741,6 @@ export class ServerMobSimulation {
 		return this.settleHeight(mob, stats.feetHeight, deltaMs, events);
 	}
 
-	/** Nearest player within radiusSq of the mob, or null. */
 	private findNearestPlayerWithin(
 		mob: ServerMob,
 		players: ReadonlyArray<PlayerPosition>,
@@ -921,11 +749,6 @@ export class ServerMobSimulation {
 		return nearestPlayerInRadius(mob, players, radiusSq);
 	}
 
-	/**
-	 * True when no collidable block covers the mob within
-	 * SKY_EXPOSE_SCAN_HEIGHT above its head. Uncached (streaming) columns
-	 * count as covered so mobs never burn on missing data.
-	 */
 	private isSkyExposed(mob: ServerMob, halfHeight: number): boolean {
 		const headY = Math.floor(mob.y + halfHeight);
 		for (let y = headY + 1; y <= headY + SKY_EXPOSE_SCAN_HEIGHT; y++) {
@@ -937,12 +760,6 @@ export class ServerMobSimulation {
 		return true;
 	}
 
-	/**
-	 * Bird flight AI — gravity-free waypoint steering for both species.
-	 * Songbirds route to leaf tops and perch (perchTimer); flock birds fly
-	 * long straight legs. Panic bursts away + upward. Nightfall removes
-	 * birds silently (no drops, never persisted), mirroring the client.
-	 */
 	private updateBirdMob(
 		mob: ServerMob,
 		deltaMs: number,
@@ -958,7 +775,6 @@ export class ServerMobSimulation {
 			return true;
 		}
 
-		// Damage-triggered panic: burst away and upward, ignoring routes.
 		if (mob.fleeTimer > 0) {
 			mob.fleeTimer = Math.max(0, mob.fleeTimer - deltaMs);
 		}
@@ -989,7 +805,6 @@ export class ServerMobSimulation {
 			return false;
 		}
 
-		// Perched songbird: sit still until the timer expires.
 		if (mob.perchTimer > 0) {
 			mob.perchTimer = Math.max(0, mob.perchTimer - deltaMs);
 			return false;
@@ -1026,11 +841,6 @@ export class ServerMobSimulation {
 		return false;
 	}
 
-	/**
-	 * Move a bird toward an absolute position, sliding on terrain. Solid
-	 * body cells climb instead of tunneling; repeated blocks abandon the
-	 * route so a new target gets picked.
-	 */
 	private moveBird(
 		mob: ServerMob,
 		nx: number,
@@ -1055,21 +865,17 @@ export class ServerMobSimulation {
 		mob.z = nz;
 		mob.stuckTimer = 0;
 
-		// Dunked: climb out and reroute.
 		if (this.sampler.sample(nx, Math.floor(ny), nz) === BlockType.Water) {
 			mob.y += 2.5 * deltaMs * MS_TO_SECONDS;
 			mob.hasTarget = false;
 		}
 	}
 
-	/** Pick a flight target: leaf perch for songbirds, cruise leg else. */
 	private pickBirdTarget(mob: ServerMob): void {
 		mob.hasTarget = false;
 		mob.perchTarget = false;
 
 		if (mob.typeId === MobTypeId.Songbird) {
-			// Songbirds also land and hop on the ground: nearby ground
-			// spots rest on the same timer as leaf perches.
 			if (Math.random() < 0.3) {
 				const ground = this.findGroundSpot(mob, 2, 8);
 				if (ground) {
@@ -1093,8 +899,6 @@ export class ServerMobSimulation {
 			}
 		}
 
-		// Flock birds mostly hold their heading so parallel-spawned formations
-		// stay together without any shared server-side flock state.
 		const holdHeading = mob.typeId === MobTypeId.Bird && Math.random() < 0.7;
 		const angle = holdHeading
 			? (mob.yaw / 255) * Math.PI * 2
@@ -1106,18 +910,10 @@ export class ServerMobSimulation {
 		mob.hasTarget = true;
 	}
 
-	/**
-	 * Scan nearby columns for a leaf top with headroom, like the client
-	 * songbird. Returns the perch center or null.
-	 */
 	private findLeafPerch(mob: ServerMob): { x: number; y: number; z: number } | null {
 		return this.findSpot(mob, 6, 20, 12, 10, true);
 	}
 
-	/**
-	 * Scan nearby columns for solid ground with headroom (songbird hops
-	 * and landings). Returns the rest center or null.
-	 */
 	private findGroundSpot(
 		mob: ServerMob,
 		minDist: number,
@@ -1126,10 +922,6 @@ export class ServerMobSimulation {
 		return this.findSpot(mob, minDist, maxDist, 2, 8, false);
 	}
 
-	// Engine perf: decision-time scan (a few calls per mob AI decision, not
-	// per voxel). Single loop for leaf-perch and ground-spot; `leaf` selects
-	// the footing test with one predictable branch — no predicate closure
-	// allocation on this warm path.
 	private findSpot(
 		mob: ServerMob,
 		minDist: number,
@@ -1175,10 +967,6 @@ export class ServerMobSimulation {
 		return null;
 	}
 
-	/**
-	 * Aquatic mob AI — swims in water with buoyancy and damping, wanders
-	 * randomly, and avoids beaching on land.
-	 */
 	private updateAquaticMob(
 		mob: ServerMob,
 		deltaMs: number,
@@ -1188,18 +976,12 @@ export class ServerMobSimulation {
 		const stats = MOB_STATS[mob.typeId];
 		const dt = deltaMs / 1000;
 
-		// Check if currently in water
 		const feetY = Math.floor(mob.y - stats.halfHeight);
 		const centerY = Math.floor(mob.y);
 		const headY = Math.floor(mob.y + stats.halfHeight - 0.01);
 		const feetBlock = this.sampler.sample(mob.x, feetY, mob.z);
 		const centerBlock = this.sampler.sample(mob.x, centerY, mob.z);
 		const headBlock = this.sampler.sample(mob.x, headY, mob.z);
-		// If any water-check chunk is not yet cached (null), the column is
-		// still streaming in — hold position. Land mobs do this via
-		// scanDown→unknown→hold height; aquatics must do the same or a
-		// false `inWater=false` drops them with `mob.y -= 2*dt` into terrain.
-		// This mirrors the client AquaticMob freeze for chunk-loading.
 		if (feetBlock === null || centerBlock === null || headBlock === null) {
 			return false;
 		}
@@ -1208,13 +990,9 @@ export class ServerMobSimulation {
 			centerBlock === BlockType.Water ||
 			headBlock === BlockType.Water;
 
-		// Find water surface Y and floor Y (bottom of water column)
 		let waterSurfaceY = centerY;
 		let waterFloorY = centerY;
 		if (inWater) {
-			// Scan up to find water surface — unknown chunks (null) are
-			// treated as water so a partially-streamed column doesn't
-			// prematurely cap the surface at the chunk boundary.
 			let surfaceFound = false;
 			for (let y = centerY; y < centerY + 16; y++) {
 				const b = this.sampler.sample(mob.x, y, mob.z);
@@ -1226,41 +1004,31 @@ export class ServerMobSimulation {
 				}
 			}
 			if (!surfaceFound && waterSurfaceY === centerY) {
-				// Column top not yet cached — hold vertical drift this tick
-				// instead of clamping to a truncated column.
 				return false;
 			}
-			// Scan down to find water floor — null is skipped (unknown).
 			let floorFound = false;
 			for (let y = centerY; y > centerY - 32; y--) {
 				const block = this.sampler.sample(mob.x, y, mob.z);
 				if (block === null) continue;
 				if (block !== BlockType.Water) {
-					waterFloorY = y + 1; // First water block above floor
+					waterFloorY = y + 1;
 					floorFound = true;
 					break;
 				}
 			}
 			if (!floorFound) {
-				// Floor column not cached yet — hold.
 				return false;
 			}
 		}
 
-		// Damage-triggered panic
 		if (mob.fleeTimer > 0) {
 			mob.fleeTimer = Math.max(0, mob.fleeTimer - deltaMs);
 		}
 
-		// Evaluate threat BEFORE idling so a nearby player always triggers a
-		// flee, even while the mob is in its idle hover window (previously the
-		// idle early-return meant aquatics ignored players ~20-30% of the time
-		// and appeared "stuck / not fleeing").
 		const threat = this.findNearestThreat(mob, players);
 		const damageFleeing = mob.fleeTimer > 0 && players.length > 0;
 		const fleeing = threat !== null || damageFleeing;
 
-		// Idle hover: aquatics don't wander constantly — can just drift
 		const idleRemain = this.aquaticIdleTime.get(mob.id) ?? 0;
 		if (idleRemain > 0) {
 			this.aquaticIdleTime.set(mob.id, Math.max(0, idleRemain - dt));
@@ -1271,7 +1039,6 @@ export class ServerMobSimulation {
 		}
 
 		mob.headingTimer -= deltaMs;
-		// If we have a wander target and we're close, force a new pick
 		const existingTarget = this.aquaticTargets.get(mob.id);
 		if (
 			existingTarget &&
@@ -1299,7 +1066,6 @@ export class ServerMobSimulation {
 			mob.fleeing = true;
 		} else if (mob.headingTimer <= 0) {
 			mob.fleeing = false;
-			// Chance to just idle/drift in place instead of wandering
 			if (Math.random() < this.getAquaticIdleChance(mob.typeId)) {
 				const dur = 1.2 + Math.random() * 1.8;
 				this.aquaticIdleTime.set(mob.id, dur);
@@ -1309,7 +1075,6 @@ export class ServerMobSimulation {
 			}
 			mob.headingTimer =
 				WANDER_MIN_MS + Math.random() * (WANDER_MAX_MS - WANDER_MIN_MS);
-			// Random water-block wander: 5 wide, 3 up, 4 down, biased down per type
 			const waterTarget = this.findRandomAquaticTarget(mob);
 			if (waterTarget) {
 				this.aquaticTargets.set(mob.id, waterTarget);
@@ -1319,13 +1084,11 @@ export class ServerMobSimulation {
 					mob.yaw = this.vectorToYaw(dx, dz);
 				}
 			} else {
-				// Fallback: small random turn if no water found
 				mob.yaw = (mob.yaw + Math.floor((Math.random() - 0.5) * 128)) & 255;
 				this.aquaticTargets.delete(mob.id);
 			}
 		}
 
-		// Calculate movement
 		const speed = fleeing ? FLEE_SPEED : stats.speed;
 		const step = speed * dt;
 
@@ -1334,26 +1097,21 @@ export class ServerMobSimulation {
 			const nx = mob.x + Math.sin(radians) * step;
 			const nz = mob.z + Math.cos(radians) * step;
 
-			// Check if next position has water — unknown (null) holds.
 			const nextCenterBlock = this.sampler.sample(nx, centerY, nz);
 			const nextFeetBlock = this.sampler.sample(nx, feetY, nz);
 			if (nextCenterBlock === null || nextFeetBlock === null) {
-				// Column not cached — hold position this tick.
 			} else if (
 				nextCenterBlock === BlockType.Water ||
 				nextFeetBlock === BlockType.Water
 			) {
-				// Can move into water
 				mob.x = nx;
 				mob.z = nz;
 			} else {
-				// Blocked by land — turn around
 				mob.yaw = (mob.yaw + 128) & 255;
 				mob.headingTimer = Math.min(mob.headingTimer, 800);
 			}
 		}
 
-		// Vertical movement: follow the selected water target.
 		if (inWater) {
 			const wanderTarget = this.aquaticTargets.get(mob.id);
 			let targetY: number;
@@ -1361,10 +1119,6 @@ export class ServerMobSimulation {
 			if (wanderTarget) {
 				targetY = wanderTarget.y;
 			} else {
-				/*
-				 * Do not use `?? { min: 1, max: 4 }` here because that allocates a new
-				 * fallback object every time an aquatic mob lacks depthRange.
-				 */
 				const depthRange = stats.depthRange;
 				const minimumDepth = depthRange?.min ?? 1;
 				const maximumDepth = depthRange?.max ?? 4;
@@ -1402,7 +1156,6 @@ export class ServerMobSimulation {
 				mob.y = Math.max(minY, Math.min(maxY, mob.y));
 			}
 		} else {
-			// Beached: descend slowly and track the fall.
 			if (Number.isNaN(mob.fallStartY)) {
 				mob.fallStartY = mob.y;
 			}
@@ -1453,7 +1206,6 @@ export class ServerMobSimulation {
 
 		return damage > 0 && this.damageMob(mob.id, damage);
 	}
-	/** Follow a short land route using the same surface/headroom rules as NeutralMob. */
 	private followWanderPath(
 		mob: ServerMob,
 		feetHeight: number,
@@ -1526,8 +1278,6 @@ export class ServerMobSimulation {
 		startY: number,
 		halfHeight: number,
 	): { groundY: number } | null {
-		// Same scan as findLandSurfaceY; object wrapper kept for the
-		// buildWanderPath call sites.
 		const groundY = this.findLandSurfaceY(x, z, startY, halfHeight);
 		return groundY === null ? null : { groundY };
 	}
@@ -1550,10 +1300,6 @@ export class ServerMobSimulation {
 			parent: PathNode | null;
 		}
 
-		/*
-		 * The search is capped at 300 expansions and wander destinations are near
-		 * the mob. Nested numeric maps avoid collision-prone coordinate packing.
-		 */
 		const bestByX = new Map<number, Map<number, Map<number, number>>>();
 
 		const getBest = (x: number, z: number, y: number): number | undefined => {
@@ -1616,10 +1362,6 @@ export class ServerMobSimulation {
 					cursor = cursor.parent;
 				}
 
-				/*
-				 * Allocate the result at its exact final size and fill it backwards.
-				 * This avoids repeated growth plus result.reverse().
-				 */
 				const result = new Array<ServerWaypoint>(routeLength);
 
 				cursor = current;
@@ -1721,7 +1463,6 @@ export class ServerMobSimulation {
 		return nearestPlayerInRadius(mob, players, fleeRadiusSq);
 	}
 
-	/** Find the nearest player regardless of distance (for damage-triggered panic). */
 	private findNearestPlayer(
 		mob: ServerMob,
 		players: ReadonlyArray<PlayerPosition>,
@@ -1733,10 +1474,6 @@ export class ServerMobSimulation {
 		);
 	}
 	private vectorToYaw(x: number, z: number): number {
-		/*
-		 * Bit masking is equivalent for the rounded integer here and avoids two
-		 * modulo operations.
-		 */
 		return Math.round((Math.atan2(x, z) / TWO_PI) * YAW_MASK) & YAW_MASK;
 	}
 
@@ -1762,15 +1499,14 @@ export class ServerMobSimulation {
 			const rz = baseZ + dz - 2;
 			let dy: number;
 			if (Math.random() < bias) {
-				dy = -((Math.random() * 4) | 0) - 1; // -1 .. -4 biased down
+				dy = -((Math.random() * 4) | 0) - 1;
 			} else {
-				dy = ((Math.random() * 8) | 0) - 4; // -4 .. 3
+				dy = ((Math.random() * 8) | 0) - 4;
 			}
 			const ry = baseY + dy;
 			const b = this.sampler.sample(rx, ry, rz);
-			if (b === null) continue; // uncached
+			if (b === null) continue;
 			if (b !== BlockType.Water) continue;
-			// headroom: allow water or air above
 			const above = this.sampler.sample(rx, ry + 1, rz);
 			if (
 				above !== null &&
@@ -1784,10 +1520,6 @@ export class ServerMobSimulation {
 		return null;
 	}
 
-	/**
-	 * True when the mob's center voxel and head voxel are free at (nx, nz),
-	 * allowing a one-block step-up onto low terrain.
-	 */
 	private canMoveTo(
 		mob: ServerMob,
 		nextX: number,
@@ -1797,10 +1529,6 @@ export class ServerMobSimulation {
 	): boolean {
 		const groundY = this.scanDown(nextX, nextZ, Math.floor(mob.y + 1));
 
-		/*
-		 * All sentinels are non-finite or extremely large. A normal ground result
-		 * is always a finite practical world coordinate.
-		 */
 		if (
 			groundY === COLUMN_SCAN_UNKNOWN ||
 			groundY === COLUMN_SCAN_WATER ||
@@ -1815,12 +1543,6 @@ export class ServerMobSimulation {
 			return false;
 		}
 
-		// Cliff guard: refuse voluntary steps into drops deeper than
-		// MAX_SAFE_LEDGE_DROP. Skipped while already airborne — a falling
-		// mob keeps its drift so settleHeight can bring it down — and over
-		// water, where any landing is a safe splash-down. The caller turns
-		// the mob on false, so blocked mobs steer away instead of walking
-		// off.
 		const feetNow = Math.floor(mob.y - feetHeight);
 		const supportNow = this.scanDown(mob.x, mob.z, feetNow);
 		const airborne =
@@ -1871,10 +1593,6 @@ export class ServerMobSimulation {
 		const groundY = this.scanDown(mob.x, mob.z, Math.floor(mob.y - feetHeight));
 
 		if (groundY === COLUMN_SCAN_UNKNOWN) {
-			/*
-			 * The chunk is not cached. Hold the current height rather than falling
-			 * through terrain that may exist in storage.
-			 */
 			return false;
 		}
 
@@ -1934,11 +1652,6 @@ export class ServerMobSimulation {
 		return damage > 0 && this.damageMob(mob.id, damage);
 	}
 
-	/**
-	 * Scan a world column from `startY` downward to `startY - FALL_LIMIT`.
-	 * Water short-circuits to "water"; an uncached chunk short-circuits to
-	 * "unknown"; anything else falls through.
-	 */
 	private scanDown(worldX: number, worldZ: number, startY: number): number {
 		const endY = startY - FALL_LIMIT;
 
@@ -1976,9 +1689,6 @@ export class ServerMobSimulation {
 		const player = players[Math.floor(Math.random() * players.length)];
 		if (!player) return;
 
-		// Cap is per player's spawn region, not global. A shared cap is
-		// saturated by the combined active mobs of all players, which halted
-		// all spawning once a second player joined.
 		if (this.countMobsNear(player, SPAWN_RING_MAX) >= PER_PLAYER_MOB_CAP) {
 			return;
 		}
@@ -1988,11 +1698,6 @@ export class ServerMobSimulation {
 		for (let i = 0; i < SPAWN_ATTEMPTS; i++) {
 			if (this.naturalTotal >= HARD_MOB_CAP) return;
 
-			/*
-			 * While the chosen player is underground, prefer cave-capable
-			 * types (hostiles) so the cave window is actually used, then fall
-			 * back to the normal pool for surface life above.
-			 */
 			let typeId = playerInCave ? this.pickSpawnType(isNight, true) : null;
 
 			if (typeId === null) {
@@ -2001,8 +1706,6 @@ export class ServerMobSimulation {
 
 			if (typeId === null) return;
 
-			// Flock birds arrive as one formation sharing a heading, so the
-			// clients see a flock instead of scattered loners.
 			if (typeId === MobTypeId.Bird) {
 				this.trySpawnFlock(player, events);
 				continue;
@@ -2028,11 +1731,6 @@ export class ServerMobSimulation {
 		}
 	}
 
-	/**
-	 * Spawn a bird flock (3-7 members) at one air position. Members share
-	 * the same heading and speed so the formation holds without any shared
-	 * server-side flock state. Stops early when the per-type cap is full.
-	 */
 	private trySpawnFlock(
 		player: { x: number; y: number; z: number },
 		events: ServerMobEvent[],
@@ -2067,12 +1765,6 @@ export class ServerMobSimulation {
 		}
 	}
 
-	/**
-	 * Spawn a cap-exempt mob at an explicit position (spawn egg use). The
-	 * position must be inside a loaded chunk with a free body + head cell;
-	 * the simulation settles the mob onto the ground on subsequent ticks.
-	 * Returns the spawned mob, or null when the request is invalid.
-	 */
 	spawnEggMob(
 		typeId: number,
 		x: number,
@@ -2085,20 +1777,15 @@ export class ServerMobSimulation {
 			return null;
 		}
 
-		// Unknown chunk (not cached) — reject.
 		if (this.sampler.sample(x, y, z) === null) return null;
 
 		if (stats.aquatic) {
-			// Aquatic mobs spawn in water — require water at body and head.
 			const bodyBlock = this.sampler.sample(x, y, z);
 			const headBlock = this.sampler.sample(x, y + 1, z);
 			if (bodyBlock !== BlockType.Water) return null;
-			// Head can be water or air (surface)
 			if (headBlock !== BlockType.Water && headBlock !== BlockType.Air)
 				return null;
 		} else {
-			// Land mobs — reject solid body/head cell so the mob never spawns
-			// stuck inside terrain.
 			if (this.isSolid(x, y, z) || this.isSolid(x, y + 1, z)) return null;
 		}
 
@@ -2117,21 +1804,12 @@ export class ServerMobSimulation {
 		return mob;
 	}
 
-	/**
-	 * Apply damage to a mob (player projectile hit). Returns true when the
-	 * hit killed the mob — the caller must broadcast the despawn; the mob is
-	 * already removed from the active set (dead mobs are never persisted).
-	 * Kills are recorded for drainDeaths() so the room can spawn food drops,
-	 * unless recordDeath is false (daylight burns drop nothing).
-	 */
 	damageMob(mobId: number, amount: number, recordDeath = true): boolean {
 		const mob = this.mobs.get(mobId);
 		if (!mob) return false;
 
 		mob.hp -= amount;
 		if (mob.hp > 0) {
-			// Survived — trigger a panic response (e.g. sheep flee for a few seconds).
-			// Hostiles never flee; their chase latch is untouched.
 			if (!isHostileTypeId(mob.typeId)) {
 				mob.fleeTimer = Math.max(mob.fleeTimer, FLEE_DURATION_MS);
 			}
@@ -2150,10 +1828,6 @@ export class ServerMobSimulation {
 		return true;
 	}
 
-	/**
-	 * Drain deaths recorded since the last call (reused scratch — consume
-	 * synchronously before the next tick, like tick()'s event array).
-	 */
 	drainDeaths(target: ServerMobDeath[]): ServerMobDeath[] {
 		target.length = 0;
 		for (const death of this.recentDeaths) target.push(death);
@@ -2161,7 +1835,6 @@ export class ServerMobSimulation {
 		return target;
 	}
 
-	/** Random species whose natural cap isn't reached yet (equal weights, like the client). */
 	private pickSpawnType(isNight: boolean, caveOnly = false): number | null {
 		let selectedType: number | null = null;
 		let availableCount = 0;
@@ -2171,12 +1844,9 @@ export class ServerMobSimulation {
 			const spawnConfig = MOB_SPAWN_CONFIGS[typeId];
 
 			if (caveOnly) {
-				// Cave rolls only consider types flagged for cave spawning.
 				if (spawnConfig.caveSpawn !== true) continue;
 			} else {
-				// Hostiles (zombies/skeletons) only roll at night.
 				if (!isNight && isHostileTypeId(typeId)) continue;
-				// Birds only roll during the day.
 				if (isNight && isBirdTypeId(typeId)) continue;
 			}
 
@@ -2194,22 +1864,12 @@ export class ServerMobSimulation {
 		return selectedType;
 	}
 
-	/**
-	 * Chunk-column mob lifecycle. A column within MOB_ACTIVE_RADIUS_CHUNKS of
-	 * any player is "loaded":
-	 * - mobs in columns that left the loaded radius are persisted to storage
-	 * and removed from the active set, broadcast as despawn, freeing their
-	 * cap slots,
-	 * - columns that entered the loaded radius read their persisted mobs back
-	 * and are broadcast as spawn on the following tick.
-	 */
 	private updateChunkMobLifecycle(
 		players: ReadonlyArray<{ x: number; z: number }>,
 		events: ServerMobEvent[],
 	): void {
 		const radius = MOB_ACTIVE_RADIUS_CHUNKS;
 
-		// Reuse the inactive buffer instead of allocating a new Set every tick.
 		const loaded =
 			this.lastLoadedColumns === this.loadedColumnsA
 				? this.loadedColumnsB
@@ -2231,9 +1891,6 @@ export class ServerMobSimulation {
 			}
 		}
 
-		// Persist and evict active mobs in columns that are no longer loaded.
-		// Deleting the current item during Map iteration is safe in JS, and avoids
-		// building a temporary toUnload array.
 		if (this.mobs.size > 0) {
 			const byColumn = new Map<number, PersistedMob[]>();
 
@@ -2247,8 +1904,6 @@ export class ServerMobSimulation {
 				this.removeActiveMob(mob);
 				events.push({ kind: ServerMobEventKind.Despawn, mob });
 
-				// Birds are never persistent: fly-overs that leave reach are
-				// gone for good instead of reloading later.
 				if (isBirdTypeId(mob.typeId)) continue;
 
 				let list = byColumn.get(col);
@@ -2266,7 +1921,6 @@ export class ServerMobSimulation {
 			}
 		}
 
-		// Read back the persisted mobs of columns that just entered the loaded set.
 		for (const col of loaded) {
 			if (this.lastLoadedColumns.has(col)) continue;
 			if (this.pendingColumnLoads.has(col)) continue;
@@ -2289,24 +1943,18 @@ export class ServerMobSimulation {
 			const persisted = await this.storage.loadChunkMobs(cx, cz);
 			if (persisted.length === 0) return;
 
-			// The column may have left the loaded radius while the read was in
-			// flight — leave its mobs persisted in that case.
 			if (!this.lastLoadedColumns.has(col)) return;
 
 			const kept: PersistedMob[] = [];
 			for (const pm of persisted) {
 				const stats = MOB_STATS[pm.typeId];
-				if (!stats) continue; // Unknown type — drop.
+				if (!stats) continue;
 
-				// Already active (id collision) — keep it persisted.
 				if (this.mobs.has(pm.id)) {
 					kept.push(pm);
 					continue;
 				}
 
-				// Natural mobs count toward the per-type cap; if it's full,
-				// leave this one persisted until a slot frees up. Spawn-egg
-				// mobs are cap-exempt and always load back.
 				const spawnConfig = MOB_SPAWN_CONFIGS[pm.typeId];
 				const naturalCount = this.naturalTypeCounts.get(pm.typeId) ?? 0;
 				if (!pm.egg && naturalCount >= spawnConfig.maxCount) {
@@ -2327,7 +1975,6 @@ export class ServerMobSimulation {
 		}
 	}
 
-	/** Snapshot a mob into its durable, column-scoped representation. */
 	private persistMob(mob: ServerMob): PersistedMob {
 		return {
 			id: mob.id,
@@ -2348,10 +1995,7 @@ export class ServerMobSimulation {
 		};
 	}
 
-	/** Reconstruct a live mob from its persisted snapshot. */
 	private restoreMob(pm: PersistedMob): ServerMob {
-		// Keep id allocation above every restored id so a fresh spawn can
-		// never collide with a mob loaded back from storage.
 		if (pm.id >= this.nextId) this.nextId = pm.id + 1;
 
 		return {
@@ -2380,12 +2024,10 @@ export class ServerMobSimulation {
 		};
 	}
 
-	/** Persist every active mob to its column (room shutdown). */
 	async persistAll(): Promise<void> {
 		const byColumn = new Map<number, PersistedMob[]>();
 
 		for (const mob of this.mobs.values()) {
-			// Birds are never persistent (see lifecycle eviction above).
 			if (isBirdTypeId(mob.typeId)) continue;
 
 			const cx = Math.floor(mob.x / CHUNK_SIZE);
@@ -2418,7 +2060,6 @@ export class ServerMobSimulation {
 		const stats = MOB_STATS[typeId];
 		const isAquatic = stats.aquatic;
 
-		// Flock birds spawn in open air above the player — no ground scan.
 		if (typeId === MobTypeId.Bird) {
 			const angle = Math.random() * Math.PI * 2;
 			const dist =
@@ -2440,10 +2081,6 @@ export class ServerMobSimulation {
 		const wx = Math.floor(player.x + Math.cos(angle) * dist);
 		const wz = Math.floor(player.z + Math.sin(angle) * dist);
 
-		/*
-		 * Cave-capable types (hostiles) spawn on solid cave floors around an
-		 * underground player instead of walking the full surface column.
-		 */
 		if (
 			MOB_SPAWN_CONFIGS[typeId]?.caveSpawn === true &&
 			player.y <= CAVE_SPAWN_PLAYER_MAX_Y
@@ -2457,11 +2094,9 @@ export class ServerMobSimulation {
 		const localZ = wz - cz * CHUNK_SIZE;
 
 		const maxCy = Math.floor(MAX_SPAWN_SCAN_Y / CHUNK_SIZE);
-		const minCy = -4; // down to y=-128, covers deep trenches below y27 and y<0
+		const minCy = -4;
 		const aquaticCandidates: { x: number; y: number; z: number }[] = [];
 
-		// Scan top-down, but fetch each cached chunk section only once instead of
-		// routing every Y coordinate through TickBlockSampler.sample().
 		for (let cy = maxCy; cy >= minCy; cy--) {
 			const blocks = this.storage.getCachedChunkBlocks(cx, cy, cz);
 			if (!blocks) continue;
@@ -2476,19 +2111,13 @@ export class ServerMobSimulation {
 			const columnBase = localX + (localZ << 10);
 
 			for (let localY = startLocalY; localY >= endLocalY; localY--) {
-				// Entries are packed values — match the set on the raw block id.
 				const blockId = unpackBlockId(blocks[columnBase + (localY << 5)]);
 
 				if (isAquatic) {
-					// Aquatic mobs spawn in water — look for water blocks with
-					// water or air above (so they're not buried). Use real water,
-					// not SEA_LEVEL constant, and collect candidates for
-					// random-depth pick (5×3×4 wander will then keep them deep).
 					if (blockId !== BlockType.Water) continue;
 
 					const wy = chunkBaseY + localY;
 					const above = this.sampler.sample(wx, wy + 1, wz);
-					// Headroom can be water or air
 					if (above !== BlockType.Water && above !== BlockType.Air) continue;
 
 					if (this.isSpawnTooClose(wx, wz)) continue;
@@ -2499,15 +2128,10 @@ export class ServerMobSimulation {
 						z: wz + 0.5,
 					});
 				} else {
-					// Land mobs — look for spawnable ground blocks.
 					if (!SPAWNABLE_BLOCK_ID_SET.has(blockId)) continue;
 
 					const wy = chunkBaseY + localY;
 
-					// Surface animals must never be selected from the underground
-					// scan. Keep this guard on the candidate itself so a future
-					// change to the scan range cannot reintroduce below-zero
-					// sheep, chickens, or cows.
 					if (
 						wy < 0 &&
 						(typeId === MobTypeId.Sheep ||
@@ -2517,9 +2141,6 @@ export class ServerMobSimulation {
 						continue;
 					}
 
-					// Preserve the original air-above rule. This intentionally uses
-					// the sampler because wy + 1 may cross into the next chunk section.
-					// Air is always packed 0, so the raw comparison stays valid.
 					if (this.sampler.sample(wx, wy + 1, wz) !== 0) continue;
 
 					if (this.isSpawnTooClose(wx, wz)) continue;
@@ -2534,14 +2155,10 @@ export class ServerMobSimulation {
 		}
 
 		if (isAquatic && aquaticCandidates.length > 0) {
-			// Random water block, biased deeper for squid/kraken (real water, not SEA_LEVEL)
 			const bias = typeId === 4 ? 0.7 : typeId === 6 ? 0.8 : 0.3;
-			// Candidates collected top-down → shallow first, deep last.
-			// Sort by y ascending to make deep bias deterministic
 			aquaticCandidates.sort((a, b) => a.y - b.y);
 			let idx: number;
 			if (Math.random() < bias) {
-				// Pick from deeper half
 				const half = Math.floor(aquaticCandidates.length / 2);
 				idx = half + ((Math.random() * (aquaticCandidates.length - half)) | 0);
 			} else {
@@ -2553,12 +2170,6 @@ export class ServerMobSimulation {
 		return null;
 	}
 
-	/**
-	 * Cave spawn search: a vertical window around the player, looking for a
-	 * solid floor with two air cells above it. Light isn't available
-	 * server-side (see the module header), so the headroom test stands in for
-	 * darkness just like the surface scan.
-	 */
 	private findCaveSpawnPosition(
 		wx: number,
 		wz: number,
@@ -2591,8 +2202,6 @@ export class ServerMobSimulation {
 			for (let localY = startLocalY; localY >= endLocalY; localY--) {
 				const blockId = unpackBlockId(blocks[columnBase + (localY << 5)]);
 
-				// Cave floors are arbitrary solid rock, not one of the
-				// surface spawn blocks.
 				if (!isCollidableBlock(blockId)) continue;
 
 				const wy = chunkBaseY + localY;
@@ -2621,10 +2230,6 @@ export class ServerMobSimulation {
 		return false;
 	}
 
-	/**
-	 * Counts active mobs within `radius` of a player's x/z. Used to enforce the
-	 * per-player spawn cap instead of a single shared global cap.
-	 */
 	private countMobsNear(player: PlayerColumnPosition, radius: number): number {
 		const radiusSq = radius * radius;
 		const playerX = player.x;

@@ -22,7 +22,6 @@ export interface WorldSpawnGeneratorContext {
 	prewarmSpawnArea: (chunkX: number, chunkZ: number) => void;
 }
 
-/** Find, prepare, and persist the world's spawn exactly once. */
 export async function createWorldSpawn(
 	context: WorldSpawnGeneratorContext,
 ): Promise<WorldSpawn> {
@@ -44,7 +43,6 @@ export async function createWorldSpawn(
 	const maxSearchRadius = 32;
 	const treeRejectGap = 4;
 
-	// Simple height cache so we don't recompute terrain noise repeatedly.
 	const heightCache = new Map<string, number>();
 	const terrainHeight = (x: number, z: number): number => {
 		const key = `${x},${z}`;
@@ -117,7 +115,6 @@ export async function createWorldSpawn(
 		const top = chunkHigh * CHUNK_SIZE + CHUNK_SIZE - 1;
 		const bottom = chunkLow * CHUNK_SIZE;
 
-		// Parallelize the 3x3 surface queries.
 		const surfaceResults = await Promise.all(
 			Array.from({ length: 9 }, (_, i) => {
 				const dx = (i % 3) - 1;
@@ -170,7 +167,6 @@ export async function createWorldSpawn(
 		throw new Error("Unable to find a safe world spawn above sea level");
 	}
 
-	// We already generated this band during validation, so don't generate it again.
 	const surfaceResults = await Promise.all(
 		Array.from({ length: 9 }, (_, i) => {
 			const dx = (i % 3) - 1;

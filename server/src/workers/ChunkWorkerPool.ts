@@ -1,8 +1,3 @@
-/**
- * ChunkWorkerPool.ts — Manages a pool of Node.js worker threads for parallel
- * chunk generation. Handles task queuing, worker lifecycle, priority tiers,
- * overload control, and crash recovery.
- */
 
 import { cpus } from "node:os";
 import { dirname, join } from "node:path";
@@ -119,12 +114,6 @@ function priorityTierName(tier: TaskPriority): string {
 	}
 }
 
-/**
- * Resolve the chunk-generation worker count.
- *
- * CPU-bound workers are sized from physical cores rather than logical CPUs.
- * One physical core is reserved for the latency-sensitive main thread.
- */
 export function resolvePoolSize(override = 0): number {
 	const requested = Math.floor(override);
 
@@ -141,30 +130,14 @@ export class ChunkWorkerPool {
 
 	private readonly workerByInstance = new Map<Worker, WorkerState>();
 
-	/**
-	 * Per-tier FIFO queues.
-	 *
-	 * queueStarts points at the first live entry in each queue, allowing normal
-	 * dequeue operations to remain O(1).
-	 */
 	private queues: PendingTask[][] = [[], [], []];
 
 	private queueStarts: number[] = [0, 0, 0];
 
-	/**
-	 * Soft queue cap.
-	 *
-	 * Replaceable background and speculative tasks are rejected after this
-	 * threshold. Interactive tasks remain admitted so existing player-facing
-	 * behavior is preserved.
-	 */
 	private static readonly MAX_QUEUED_TASKS = 512;
 
 	private droppedTaskCount = 0;
 
-	/**
-	 * Tasks currently owned by workers and awaiting responses.
-	 */
 	private readonly pendingTasks = new Map<number, PendingTask>();
 
 	private nextId = 1;
@@ -179,9 +152,6 @@ export class ChunkWorkerPool {
 
 	private terminated = false;
 
-	/**
-	 * Maximum adjacent Y-levels from one column sent together to one worker.
-	 */
 	private static readonly MAX_COLUMN_GROUP_SIZE = 4;
 
 	async initialize(
@@ -265,12 +235,6 @@ export class ChunkWorkerPool {
 		});
 	}
 
-	/**
-	 * Admit a task if the relevant overload policy permits it.
-	 *
-	 * Interactive work preserves the original non-shedding behavior. Background
-	 * and speculative work are rejected once the queued-task cap is reached.
-	 */
 	private tryReserveQueueSlot(priority: TaskPriority): boolean {
 		if (this.queuedTaskCount < ChunkWorkerPool.MAX_QUEUED_TASKS) {
 			return true;
@@ -290,7 +254,6 @@ export class ChunkWorkerPool {
 		);
 	}
 
-	/** Number of replaceable tasks rejected due to queue pressure. */
 	get droppedTasks(): number {
 		return this.droppedTaskCount;
 	}
@@ -314,10 +277,6 @@ export class ChunkWorkerPool {
 		const workerCount = this.workers.length;
 		const maxGroupSize = ChunkWorkerPool.MAX_COLUMN_GROUP_SIZE;
 
-		/*
-		 * Group coordinate indices by X/Z column. Numeric nested maps avoid
-		 * coordinate-string construction and accidental string collisions.
-		 */
 		const columnsByX = new Map<number, Map<number, number[]>>();
 
 		for (let i = 0; i < count; i++) {
@@ -392,10 +351,6 @@ export class ChunkWorkerPool {
 						const originalIndex = indices[position];
 						const coord = coords[originalIndex];
 
-						/*
-						 * Snapshot coordinates so later caller mutations cannot
-						 * alter a queued worker request.
-						 */
 						batch.push({
 							chunkX: coord.chunkX,
 							chunkY: coord.chunkY,
@@ -475,10 +430,6 @@ export class ChunkWorkerPool {
 				blocks,
 				topSunlightMask,
 
-				/*
-				 * Snapshot the outer array. Typed-array buffers are intentionally
-				 * retained without copying.
-				 */
 				neighborLight: neighborLight
 					? Array.prototype.slice.call(neighborLight)
 					: undefined,
@@ -552,12 +503,6 @@ export class ChunkWorkerPool {
 		});
 	}
 
-	/**
-	 * Allocate a safe task ID.
-	 *
-	 * Reaching MAX_SAFE_INTEGER is practically unlikely, but wrapping avoids
-	 * producing imprecise numeric Map keys in a long-running process.
-	 */
 	private allocateTaskId(): number {
 		for (;;) {
 			const id = this.nextId;
@@ -612,10 +557,6 @@ export class ChunkWorkerPool {
 				return;
 			}
 
-			/*
-			 * Even a zero-code exit is unexpected unless the worker was explicitly
-			 * disposed. Recover it so pool capacity is not silently reduced.
-			 */
 			if (code !== 0) {
 				console.error(`[ChunkWorkerPool] Worker exited with code ${code}`);
 			} else {
@@ -635,21 +576,12 @@ export class ChunkWorkerPool {
 	private handleWorkerMessage(worker: Worker, message: WorkerMessage): void {
 		const state = this.workerByInstance.get(worker);
 
-		/*
-		 * Ignore stale messages from workers that were recovered or intentionally
-		 * disposed.
-		 */
 		if (state === undefined || state.disposed) {
 			return;
 		}
 
 		const activeTaskId = state.activeTaskId;
 
-		/*
-		 * A worker must only answer the task currently assigned to it. Ignoring a
-		 * mismatched response prevents an old or malformed response from marking
-		 * the worker idle while its real task remains active.
-		 */
 		if (activeTaskId === undefined || message.id !== activeTaskId) {
 			console.warn(
 				`[ChunkWorkerPool] Ignoring stale worker response id=${message.id}; ` +
@@ -724,10 +656,6 @@ export class ChunkWorkerPool {
 		const workers = this.workers;
 		const pendingTasks = this.pendingTasks;
 
-		/*
-		 * Walk workers once. This avoids repeatedly searching from workers[0]
-		 * while filling multiple idle workers.
-		 */
 		for (let workerIndex = 0; workerIndex < workers.length; workerIndex++) {
 			const state = workers[workerIndex];
 
@@ -735,10 +663,6 @@ export class ChunkWorkerPool {
 				continue;
 			}
 
-			/*
-			 * Repeat only when postMessage throws synchronously. That allows this
-			 * still-idle worker to attempt another queued task immediately.
-			 */
 			for (;;) {
 				const task = this.takeNextTask();
 
@@ -754,7 +678,6 @@ export class ChunkWorkerPool {
 				try {
 					this.postTaskToWorker(state.worker, task);
 
-					// The worker now owns one task.
 					break;
 				} catch (error: unknown) {
 					state.busy = false;
@@ -803,10 +726,6 @@ export class ChunkWorkerPool {
 
 			const buffer = task.blocks.buffer;
 
-			/*
-			 * SharedArrayBuffer cannot be transferred. Normal ArrayBuffer-backed
-			 * typed arrays retain the existing transfer-and-detach behavior.
-			 */
 			if (buffer instanceof SharedArrayBuffer) {
 				worker.postMessage(message);
 			} else {
@@ -838,10 +757,6 @@ export class ChunkWorkerPool {
 			return;
 		}
 
-		/*
-		 * Mark disposed before terminate() so a later exit event cannot trigger a
-		 * second recovery.
-		 */
 		state.disposed = true;
 
 		this.workers.splice(stateIndex, 1);
@@ -858,11 +773,6 @@ export class ChunkWorkerPool {
 			if (task !== undefined) {
 				this.pendingTasks.delete(activeTaskId);
 
-				/*
-				 * A relight request transfers its blocks buffer to the worker.
-				 * If the worker failed after transfer, the main-thread buffer is
-				 * detached and cannot safely be retried.
-				 */
 				if (
 					task.kind === PendingTaskKindType.RELIGHT &&
 					!(task.blocks.buffer instanceof SharedArrayBuffer) &&
@@ -879,12 +789,7 @@ export class ChunkWorkerPool {
 			}
 		}
 
-		/*
-		 * On an exit event this is harmless. On an error event it ensures the
-		 * failed worker does not remain alive after removal from the pool.
-		 */
 		void deadWorker.terminate().catch(() => {
-			// The worker may already have exited.
 		});
 
 		if (!this.terminated) {
@@ -922,13 +827,6 @@ export class ChunkWorkerPool {
 		}
 	}
 
-	/**
-	 * Put a recovered task at the front of its existing priority tier.
-	 *
-	 * The consumed slot immediately before queueStart is reused. This is O(1),
-	 * preserves the queued suffix, and prevents already-consumed tasks from
-	 * being restored.
-	 */
 	private requeueFront(task: PendingTask): void {
 		const tier = task.priority;
 		const queue = this.queues[tier];
@@ -942,16 +840,9 @@ export class ChunkWorkerPool {
 			return;
 		}
 
-		/*
-		 * No consumed prefix is available. Worker crashes are exceptional, so
-		 * the O(n) shift here is preferable to complicating the normal queue.
-		 */
 		queue.unshift(task);
 	}
 
-	/**
-	 * Return the next task from the highest-priority non-empty tier.
-	 */
 	private takeNextTask(): PendingTask | undefined {
 		for (let tier = 0; tier < this.queues.length; tier++) {
 			const start = this.queueStarts[tier];
@@ -960,10 +851,6 @@ export class ChunkWorkerPool {
 			if (start < queue.length) {
 				const task = queue[start];
 
-				/*
-				 * Release the consumed queue reference immediately. The task stays
-				 * alive in pendingTasks after dispatch.
-				 */
 				queue[start] = undefined as unknown as PendingTask;
 				this.queueStarts[tier] = start + 1;
 
@@ -993,9 +880,6 @@ export class ChunkWorkerPool {
 				queue[i].reject(error);
 			}
 
-			/*
-			 * Replace the array so an oversized backing store can be reclaimed.
-			 */
 			this.queues[tier] = [];
 			this.queueStarts[tier] = 0;
 		}
@@ -1033,10 +917,6 @@ export class ChunkWorkerPool {
 				continue;
 			}
 
-			/*
-			 * Compact after meaningful drift. One allocation releases the consumed
-			 * prefix and avoids retaining a continually growing sparse queue.
-			 */
 			if (start > 1024 && start * 2 >= length) {
 				this.queues[tier] = queue.slice(start);
 				this.queueStarts[tier] = 0;

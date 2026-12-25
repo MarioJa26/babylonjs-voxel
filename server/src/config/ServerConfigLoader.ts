@@ -1,10 +1,3 @@
-/**
- * ServerConfigLoader — Node-only loader for server.properties.
- *
- * Split out of ServerConfig.ts so the browser bundle (integrated in-tab
- * server) never imports node:fs. The server entry point calls
- * loadServerConfig() once at startup; tests may reloadServerConfig().
- */
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -18,10 +11,6 @@ import {
 	type ServerConfig,
 } from "./ServerConfig.ts";
 
-/**
- * Load server config from server.properties. Results are cached —
- * subsequent calls return the same object.
- */
 export function loadServerConfig(
 	configPath = resolve(process.cwd(), "server.properties"),
 ): ServerConfig {
@@ -72,9 +61,6 @@ export function loadServerConfig(
 	});
 }
 
-/**
- * Force a config reload. Used by tests or after editing server.properties.
- */
 export function reloadServerConfig(
 	configPath = resolve(process.cwd(), "server.properties"),
 ): ServerConfig {

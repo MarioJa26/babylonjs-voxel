@@ -1,10 +1,3 @@
-/**
- * ServerWorldStorage — LevelDB-backed chunk storage for the server.
- *
- * Stores full chunk data using the same VoxelSerializer blob format as
- * singleplayer. On startup, stored chunks are checked before generation so
- * terrain persists across restarts.
- */
 
 import { LightGenerator } from "@/code/Generation/LightGenerator";
 import { DEBUG_ENABLED, debugLog } from "@/code/Lib/debugLog";
@@ -55,11 +48,6 @@ export interface BlockEdit {
 	y: number;
 	z: number;
 	blockId: number;
-	/**
-	 * Shape state bits (rotation/flipY/slice) stored alongside the block id.
-	 * Optional so generation-time edits ({x,y,z,blockId} literals) stay valid;
-	 * defaults to 0, and packBlockValue(id, 0) === id keeps old data intact.
-	 */
 	blockState?: number;
 }
 
@@ -75,15 +63,8 @@ interface CacheNode {
 	key: number;
 	data: StoredChunkData;
 
-	/**
-	 * Lazily materialized dense 32³ block buffer for synchronous samplers.
-	 * - Raw chunks may point directly at data.blocks.
-	 * - Uniform/palette/compressed chunks get one owned dense buffer.
-	 * Invalidated whenever data is replaced in addToCache().
-	 */
 	denseBlocks: Uint8Array | Uint16Array | null;
 
-	/** True while denseBlocks contains edits not yet written to the store. */
 	cacheDirty: boolean;
 
 	prev: CacheNode | null;
@@ -98,11 +79,6 @@ interface MissCoordEntry {
 	key: string;
 }
 
-/**
- * Serializable snapshot of a mob for per-chunk-column persistence. Covers the
- * full ServerMob state so a mob resumes exactly where it was when its column
- * was unloaded.
- */
 export interface PersistedMob {
 	id: number;
 	typeId: number;
@@ -110,17 +86,14 @@ export interface PersistedMob {
 	y: number;
 	z: number;
 	yaw: number;
-	/** Remaining hit points. Optional for pre-existing saved data. */
 	hp?: number;
 	headingTimer: number;
 	stuckTimer: number;
 	fleeing: boolean;
-	/** ms remaining in a damage-triggered panic. Optional for pre-existing saved data. */
 	fleeTimer?: number;
 	path: Array<{ x: number; z: number; groundY: number }>;
 	pathIndex: number;
 	pathTimer: number;
-	/** Spawn-egg mobs are cap-exempt. Optional for pre-existing saved data. */
 	egg?: boolean;
 }
 
@@ -130,15 +103,9 @@ const DEFAULT_BLOB_CACHE_SIZE = 128;
 const WATER_BLOCK_ID = 30;
 const FLUSH_DELAY_MS = 500;
 
-/** Largest packed block value: 10-bit id | 6-bit state << 10 (u16 range). */
 const MAX_PACKED_VALUE = 65535;
-/** Shape-state bits per voxel (matches BLOCK_STATE_BITS in BlockEncoding). */
 const MAX_BLOCK_STATE_BITS = 63;
 
-/**
- * Set only after the shape-aware closed-face LUT has been initialized
- * successfully. Concurrent callers share the same initialization promise.
- */
 let closedFaceMaskLUTReady = false;
 let closedFaceMaskLUTPromise: Promise<void> | null = null;
 
@@ -148,10 +115,6 @@ function ensureClosedFaceMaskLUT(): Promise<void> {
 	const existing = closedFaceMaskLUTPromise;
 	if (existing !== null) return existing;
 
-	// One-time walk of every packed block value (64K entries, cached inside
-	// ChunkFaceMasks). Gives the sky-mask walk exact per-face shape parity
-	// with the client's incremental engine. The shape registry loads
-	// asynchronously — await it or every block degrades to a full cube.
 	const initialization = shapeInitPromise.then(() => {
 		LightGenerator.setClosedFaceMaskLUT(precomputeClosedFaceMasks());
 		closedFaceMaskLUTReady = true;
@@ -166,8 +129,6 @@ function ensureClosedFaceMaskLUT(): Promise<void> {
 			}
 		},
 		() => {
-			// Permit a later retry: marking the LUT ready before initialization
-			// completed permanently suppressed retries after a failure.
 			if (closedFaceMaskLUTPromise === initialization) {
 				closedFaceMaskLUTPromise = null;
 				closedFaceMaskLUTReady = false;
@@ -178,10 +139,6 @@ function ensureClosedFaceMaskLUT(): Promise<void> {
 	return initialization;
 }
 
-/**
- * Face-neighbor offsets in the order shared with LightGenerator's border
- * seeding: [+X, -X, +Y, -Y, +Z, -Z].
- */
 const FACE_NORMALS: ReadonlyArray<readonly [number, number, number]> = [
 	[1, 0, 0],
 	[-1, 0, 0],
@@ -191,25 +148,12 @@ const FACE_NORMALS: ReadonlyArray<readonly [number, number, number]> = [
 	[0, 0, -1],
 ];
 
-/**
- * Build a transfer-safe copy for relightChunk.
- *
- * The worker pool TRANSFERS the blocks buffer to the worker, so the input
- * must never alias cached or pooled storage — hence the unconditional copy.
- * Values stay PACKED (id | state << 10): the shape-aware light LUT indexes
- * by packed value so slab/stair orientation affects light flow, and all
- * other LUT lookups in the generator mask to the raw id.
- */
 function buildRelightInput(
 	dense: Uint8Array | Uint16Array,
 ): Uint8Array | Uint16Array {
 	return dense.slice();
 }
 
-// Chunks whose center is within this horizontal distance of a player are
-// pinned in the LRU cache (distance-aware eviction). The client streams its
-// chunk shell nearest-first, so without this the pure-LRU eviction would
-// discard exactly the near-surface chunks the mob sim samples (ring 32-128).
 const PLAYER_PROTECTED_RADIUS_CHUNKS = 6;
 const PLAYER_PROTECTED_RADIUS_SQ =
 	PLAYER_PROTECTED_RADIUS_CHUNKS *
@@ -218,19 +162,9 @@ const PLAYER_PROTECTED_RADIUS_SQ =
 	CHUNK_SIZE;
 
 function yieldToEventLoop(): Promise<void> {
-	/*
-	 * Node has setImmediate (a macrotask); the browser doesn't. A 0ms
-	 * setTimeout is the closest cross-platform equivalent — both yield the
-	 * current task and reschedule on a later macrotask turn.
-	 */
 	return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
-/**
- * Validates that every palette entry is a storable packed block value —
- * either a raw 10-bit block id or that id with its 6-bit shape state packed
- * above it (see BlockEncoding.packBlockValue), fitting a u16 in [0, 65535].
- */
 function isValidPalette(palette: number[] | Uint16Array): boolean {
 	for (let i = 0; i < palette.length; i++) {
 		const value = palette[i];
@@ -275,7 +209,6 @@ export class ServerWorldStorage {
 	private cacheTail: CacheNode | null = null;
 	private readonly maxCacheSize: number;
 
-	/** Current player positions (updated per room tick) used for eviction pinning. */
 	private readonly playerPositions: Array<{ x: number; z: number }> = [];
 
 	private readonly missCoordPool: MissCoordEntry[] = [];
@@ -379,10 +312,6 @@ export class ServerWorldStorage {
 		return this.readChunkInternal(cx, cy, cz);
 	}
 
-	/**
-	 * World-Y of the topmost solid non-air, non-water block in column
-	 * (worldX, worldZ), or -Infinity if the column is empty or liquid.
-	 */
 	async getTopSolidY(
 		worldX: number,
 		worldZ: number,
@@ -419,7 +348,6 @@ export class ServerWorldStorage {
 				const columnBase = localX + (localZ << 10);
 
 				for (let localY = startLocalY; localY >= endLocalY; localY--) {
-					// Entries are packed values — compare the unpacked block id.
 					const id = unpackBlockId(
 						blocks[columnBase + (localY << CHUNK_SHIFT)],
 					);
@@ -437,14 +365,6 @@ export class ServerWorldStorage {
 		return -Infinity;
 	}
 
-	/**
-	 * Synchronous dense-block accessor for the fixed-rate mob simulation.
-	 * Returns the chunk's 32³ block array from the in-memory LRU cache, or
-	 * null when the chunk is not cached. Never touches LevelDB.
-	 *
-	 * The returned array is owned by the storage cache. Callers must not mutate it
-	 * or retain it beyond their short synchronous use.
-	 */
 	getCachedChunkBlocks(
 		cx: number,
 		cy: number,
@@ -455,26 +375,11 @@ export class ServerWorldStorage {
 		const node = this.chunkCache.get(packChunkKeyFast(cx, cy, cz));
 		if (!node) return null;
 
-		// Keep mob-sampled chunks hot in the LRU. TickBlockSampler already avoids
-		// repeated touches for the same chunk inside one simulation tick.
 		this.lruTouch(node);
 
 		return this.getDenseBlocksForNode(node);
 	}
 
-	/**
-	 * Synchronous single-voxel write for the fixed-rate water simulation.
-	 *
-	 * Writes a packed block value into the cached dense blocks of the chunk
-	 * containing (worldX, worldY, worldZ) and marks the chunk dirty so the
-	 * next flush persists it. Returns false when the chunk is not cached
-	 * (the simulation can't flow into an unloaded chunk anyway).
-	 *
-	 * Copy-on-write: the dense buffer may alias the stored `data.blocks`
-	 * (already-dense uncompressed chunks). We detach it before writing so the
-	 * stored blob is never mutated. The dirty-chunk flush re-compresses and
-	 * persists the edited buffer.
-	 */
 	setCachedBlock(
 		worldX: number,
 		worldY: number,
@@ -495,7 +400,6 @@ export class ServerWorldStorage {
 
 		let dense = this.getDenseBlocksForNode(node);
 
-		// Copy-on-write: detach a dense buffer that aliases the stored blob.
 		if (dense === node.data.blocks) {
 			dense = dense.slice();
 			node.denseBlocks = dense;
@@ -508,9 +412,6 @@ export class ServerWorldStorage {
 
 		const packed = packBlockValue(blockId, blockState);
 
-		// Widen a u8 buffer to u16 when the new value exceeds 255 (nonzero
-		// shape state or a block id above 255). Water itself never needs this,
-		// but the method is shared and must not corrupt adjacent voxels.
 		if (dense instanceof Uint8Array && packed > 255) {
 			const widened = new Uint16Array(CHUNK_VOLUME);
 			widened.set(dense);
@@ -589,19 +490,8 @@ export class ServerWorldStorage {
 			return results;
 		}
 
-		/*
-		 * Deduplicates the entire input in O(1) average time per coordinate.
-		 *
-		 * The previous implementation scanned missCoords for every new miss,
-		 * making an all-miss batch O(n²). This set also handles duplicates across
-		 * cache hits, existing pending reads, and LevelDB misses uniformly.
-		 */
 		const seenKeys = new Set<number>();
 
-		/*
-		 * Keep packed keys aligned with promises without allocating one
-		 * [key, promise] tuple per pending read through Map.entries().
-		 */
 		const pendingKeys: number[] = [];
 		const pendingPromises: Array<Promise<StoredChunkData | null>> = [];
 
@@ -647,19 +537,11 @@ export class ServerWorldStorage {
 				entry.cz = coord.cz;
 				entry.cacheKey = cacheKey;
 
-				/*
-				 * LevelDbChunkStore.readChunks() currently returns blobs indexed
-				 * by textual coordinate keys.
-				 */
 				entry.key = `${coord.cx},${coord.cy},${coord.cz}`;
 
 				missCoords.push(entry);
 			}
 
-			/*
-			 * Existing pending reads and the LevelDB batch read are independent.
-			 * Start both before awaiting either so their I/O can overlap.
-			 */
 			const pendingResultsPromise =
 				pendingPromises.length === 0 ? null : Promise.all(pendingPromises);
 
@@ -679,11 +561,6 @@ export class ServerWorldStorage {
 						continue;
 					}
 
-					/*
-					 * A read or mutation may have populated the cache while the
-					 * LevelDB batch operation was in flight. The cache is then the
-					 * authoritative source.
-					 */
 					const currentNode = this.chunkCache.get(entry.cacheKey);
 
 					if (currentNode !== undefined) {
@@ -696,9 +573,6 @@ export class ServerWorldStorage {
 
 					this.addToCache(entry.cacheKey, parsed);
 
-					/*
-					 * addToCache() may decline insertion when caching is disabled.
-					 */
 					const insertedNode = this.chunkCache.get(entry.cacheKey);
 
 					results.set(
@@ -729,11 +603,6 @@ export class ServerWorldStorage {
 
 					const key = pendingKeys[i];
 
-					/*
-					 * Prefer a newer cache value if one appeared while waiting.
-					 * In particular, this avoids returning an older pending-read
-					 * snapshot after a concurrent cache mutation.
-					 */
 					const currentNode = this.chunkCache.get(key);
 
 					if (currentNode !== undefined) {
@@ -781,7 +650,6 @@ export class ServerWorldStorage {
 			return dense;
 		}
 
-		// Fast path for already-dense, uncompressed chunks (u8 or u16).
 		if (
 			!c.palette &&
 			(c.blocks.byteLength === CHUNK_VOLUME ||
@@ -798,13 +666,11 @@ export class ServerWorldStorage {
 			uniformBlockId: c.uniformBlockId,
 		});
 
-		// If decompression returned the stored buffer itself, it is safe to retain.
 		if (decomp === c.blocks) {
 			node.denseBlocks = c.blocks;
 			return c.blocks;
 		}
 
-		// Otherwise copy into an owned cache buffer, then release the pooled buffer.
 		const dense = decomp.slice();
 		releaseDecompBuffer(decomp);
 
@@ -812,13 +678,6 @@ export class ServerWorldStorage {
 		return dense;
 	}
 
-	/**
-	 * Return a chunk view that reflects pending cache edits.
-	 *
-	 * setCachedBlock writes into the dense buffer without replacing data.blocks;
-	 * chunk reads and mutations must see that dense state or they will serialize
-	 * (or edit) a stale snapshot on the next write.
-	 */
 	private getLiveChunkData(node: CacheNode): StoredChunkData {
 		const dense = node.denseBlocks;
 		if (
@@ -849,8 +708,6 @@ export class ServerWorldStorage {
 			throw new Error(`Chunk ${cx},${cy},${cz} has no block data`);
 		}
 
-		// Keep dense u16 payloads (block ids > 255) as u16; the serializer
-		// already returns them typed. Everything else normalizes to a u8 copy.
 		const blocks =
 			value.blocks instanceof Uint16Array && !value.compressed
 				? value.blocks
@@ -871,8 +728,6 @@ export class ServerWorldStorage {
 		const isUniform = value.isUniform ?? false;
 		const uniformBlockId = value.uniformBlockId ?? 0;
 
-		// Uniform ids may be raw block ids (generated chunks) or packed
-		// id|state values (chunks whose every voxel shares one edited block).
 		if (
 			!Number.isInteger(uniformBlockId) ||
 			uniformBlockId < 0 ||
@@ -923,26 +778,6 @@ export class ServerWorldStorage {
 			data.version,
 		);
 
-		/*
-		 * COMPRESS BEFORE STORING.
-		 *
-		 * The IndexedDB write path compresses every non-preCompressed value
-		 * (LevelDbChunkStore, commitBatch). The Node/LevelDB path did not — it
-		 * passed the raw serialized blob straight to `batch.put`. So the server,
-		 * which runs on Node, was writing every generated chunk to disk as a
-		 * 32-98 KB raw blob while the client wrote a fraction of that.
-		 *
-		 * compressBlob is total: payloads below the compression threshold, codec
-		 * failures, and payloads that do not shrink are all framed as raw, so
-		 * this can never make a write fail or grow. And decompressBlob passes
-		 * through unframed values unchanged, so chunks already on disk from
-		 * before this change keep reading correctly — the format is
-		 * self-describing rather than a breaking migration.
-		 *
-		 * preCompressed: true tells the store that the value is already framed,
-		 * so it decompresses on the read-back cache path rather than caching
-		 * the compressed bytes as if they were the chunk.
-		 */
 		const stored = await compressBlob(blob);
 
 		await this.store.writeChunk(
@@ -1042,14 +877,9 @@ export class ServerWorldStorage {
 		});
 
 		try {
-			// Copy when the decompressed buffer aliases the cached chunk data so
-			// the mutation below never touches the live cache entry.
 			let blocks: Uint8Array | Uint16Array =
 				decomp === existing.blocks ? decomp.slice() : decomp;
 
-			// Entries hold packed id|state values. Widen to u16 when any edit
-			// introduces a value above 255 — any nonzero shape state qualifies
-			// (state << 10), as does a block id above 255.
 			let needsWide = blocks instanceof Uint16Array;
 			if (!needsWide) {
 				for (let i = 0; i < edits.length; i++) {
@@ -1116,27 +946,6 @@ export class ServerWorldStorage {
 		}
 	}
 
-	/**
-	 * Recompute authoritative light after block edits.
-	 *
-	 * Relights the edited chunk AND every face-adjacent chunk whose lighting
-	 * the edits can reach (max light radius 15 < chunk width 32, so direct
-	 * neighbors suffice):
-	 *
-	 * - Per-column sky masks are derived from the stored chunks ABOVE each
-	 *   relit chunk, replacing the old every-column-sunlit assumption that
-	 *   flooded underground chunks with skylight.
-	 * - Neighbors' border light values seed the BFS, so torch glow and lateral
-	 *   skylight flow across chunk boundaries instead of stopping dead.
-	 * - Both nibbles come from the fresh computation — the previous
-	 *   "keep old sky nibble" merge froze pre-edit shadows/brightness in
-	 *   place, one cause of visible light resets on client reload.
-	 *
-	 * Neighbors are persisted (version bumped) only when their light actually
-	 * changed, so distant caches stay valid.
-	 *
-	 * Returns the edited chunk's new light array.
-	 */
 	private async relightEditedChunk(
 		cx: number,
 		cy: number,
@@ -1149,9 +958,6 @@ export class ServerWorldStorage {
 			return new Uint8Array(CHUNK_VOLUME);
 		}
 
-		// Decompression cache shared across this relight pass. Aliased buffers
-		// (raw-stored chunks) are used read-only; freshly decompressed pooled
-		// ones are tracked and returned to the pool afterwards.
 		const denseCache = new Map<number, Uint8Array | Uint16Array | null>();
 		const releasable: Uint8Array[] = [];
 
@@ -1174,8 +980,6 @@ export class ServerWorldStorage {
 						isUniform: stored.isUniform,
 						uniformBlockId: stored.uniformBlockId,
 					});
-					// Track only fresh pooled buffers — aliased buffers belong
-					// to the live chunk cache and must never be recycled.
 					if (dense !== stored.blocks && dense instanceof Uint8Array) {
 						releasable.push(dense);
 					}
@@ -1195,7 +999,6 @@ export class ServerWorldStorage {
 				return light && light.length === CHUNK_VOLUME ? light : null;
 			};
 
-			// Border-seed arrays for (tx,ty,tz): the six face neighbors' light.
 			const bordersOf = async (
 				tx: number,
 				ty: number,
@@ -1215,7 +1018,6 @@ export class ServerWorldStorage {
 				return faces;
 			};
 
-			// Local edit bounding box for the neighbor relevance gate.
 			let minLx = 32,
 				maxLx = -1,
 				minLy = 32,
@@ -1235,7 +1037,6 @@ export class ServerWorldStorage {
 				if (lz > maxLz) maxLz = lz;
 			}
 
-			// Relight the edited chunk itself.
 			const centerMask = await this.computeSunlightMask(
 				cx,
 				cy,
@@ -1253,15 +1054,10 @@ export class ServerWorldStorage {
 				centerBorders,
 			);
 
-			// Relight reachable neighbors with the edited chunk's NEW light
-			// seeding the shared face. Light travels at most 15 steps, so an
-			// edit influences a neighbor only when it sits within 15 blocks of
-			// the shared plane.
 			const MAX_REACH = 15;
 			for (let face = 0; face < 6; face++) {
 				const [dx, dy, dz] = FACE_NORMALS[face];
 
-				// Relevance gate per face plane.
 				if (face === 0 && maxLx < CHUNK_SIZE - MAX_REACH) continue;
 				if (face === 1 && minLx > MAX_REACH - 1) continue;
 				if (face === 2 && maxLy < CHUNK_SIZE - MAX_REACH) continue;
@@ -1286,8 +1082,6 @@ export class ServerWorldStorage {
 					denseCache,
 					releasable,
 				);
-				// From the neighbor's perspective, the edited chunk sits at
-				// the opposite face.
 				const borders = await bordersOf(nx, ny, nz, face ^ 1, centerLight);
 
 				const relit = await worldGen.relightChunk(
@@ -1299,7 +1093,6 @@ export class ServerWorldStorage {
 					borders,
 				);
 
-				// Persist only when the neighbor's light actually changed.
 				const oldLight = stored.light;
 				let changed = true;
 				if (oldLight && oldLight.length === CHUNK_VOLUME) {
@@ -1343,17 +1136,6 @@ export class ServerWorldStorage {
 		}
 	}
 
-	/**
-	 * Derive the per-column skylight mask for a chunk from the stored chunks
-	 * above it: a column is sunlit only while every cell above it (up to a
-	 * bounded walk) is transparent and does not filter full sunlight.
-	 *
-	 * Output uses the LightGenerator convention: 1 = column receives full
-	 * incoming skylight at its top, 0 = blocked.
-	 *
-	 * Two fixed Uint16Array buffers alternate as pending/surviving column
-	 * lists, so no per-layer number[] is allocated and grown with push().
-	 */
 	private async computeSunlightMask(
 		cx: number,
 		cy: number,
@@ -1364,22 +1146,15 @@ export class ServerWorldStorage {
 		const CS = CHUNK_SIZE;
 		const CSSQ = CS * CS;
 		const chunkMask = CS - 1;
-		const MAX_WALK = 16; // chunks above — well past the build ceiling
-		// A cell only passes sunlight if it is open at BOTH its top and bottom
-		// face (shape-aware: a slab stops the column at its closed underside).
+		const MAX_WALK = 16;
 		const verticalFaceMask = FACE_PY | FACE_NY;
 
 		await ensureClosedFaceMaskLUT();
 
-		// The LUT is stable once built — read it once here instead of per voxel.
 		const closedFaceLUT = LightGenerator.getClosedFaceMaskLUT();
 
-		// Every column starts sunlit and is zeroed the moment a blocking cell
-		// is found above it. Replaces blocked[] plus the final conversion pass.
 		const sunlightMask = new Uint8Array(CSSQ).fill(1);
 
-		// A 32x32 column index fits in u16 (0..1023), so two fixed buffers can
-		// swap roles between layers with no allocation or copying.
 		let pending = new Uint16Array(CSSQ);
 		let nextPending = new Uint16Array(CSSQ);
 		for (let col = 0; col < CSSQ; col++) pending[col] = col;
@@ -1393,9 +1168,6 @@ export class ServerWorldStorage {
 			if (dense === undefined) {
 				const stored = await this.readChunkInternal(cx, sy, cz);
 
-				// Nothing stored above → open sky for every remaining column
-				// (their mask entries are already 1). Cache the miss so another
-				// mask in the same relight pass skips the storage lookup.
 				if (!stored) {
 					denseCache.set(key, null);
 					break;
@@ -1407,15 +1179,12 @@ export class ServerWorldStorage {
 					isUniform: stored.isUniform,
 					uniformBlockId: stored.uniformBlockId,
 				});
-				// Track fresh pooled buffers for release; aliased buffers
-				// belong to the live chunk cache.
 				if (dense !== stored.blocks && dense instanceof Uint8Array) {
 					releasable.push(dense);
 				}
 				denseCache.set(key, dense);
 			}
 
-			// A cached null is a previously observed open-sky gap.
 			if (dense === null) break;
 
 			let nextCount = 0;
@@ -1424,8 +1193,6 @@ export class ServerWorldStorage {
 				const lx = col & chunkMask;
 				const lz = col >>> CHUNK_SHIFT;
 
-				// Index of the top voxel in this column; each descent is one
-				// layer lower (x + y * 32 + z * 1024).
 				let voxelIndex =
 					lx + ((CS - 1) << CHUNK_SHIFT) + (lz << (CHUNK_SHIFT * 2));
 
@@ -1451,8 +1218,6 @@ export class ServerWorldStorage {
 				else nextPending[nextCount++] = col;
 			}
 
-			// Alternate the fixed buffers instead of reallocating/copying the
-			// surviving column list.
 			const previous = pending;
 			pending = nextPending;
 			nextPending = previous;
@@ -1515,11 +1280,6 @@ export class ServerWorldStorage {
 		this.lruPushFront(node);
 	}
 
-	/**
-	 * Update the live player positions used to pin near-player chunks in the
-	 * cache. Called every room tick after player positions are collected.
-	 * With no players, eviction falls back to plain LRU.
-	 */
 	setPlayerPositions(positions: ReadonlyArray<{ x: number; z: number }>): void {
 		const target = this.playerPositions;
 		target.length = 0;
@@ -1529,13 +1289,6 @@ export class ServerWorldStorage {
 		}
 	}
 
-	/**
-	 * Pick a chunk to evict. Walks the LRU from the tail and returns the first
-	 * node outside the protected radius of every player; falls back to the LRU
-	 * tail when no non-protected node is found in the scan window (or there are
-	 * no players). This keeps the near-player surface chunks the mob sim
-	 * samples resident even while the client streams its large LOD shell.
-	 */
 	private findEvictCandidate(): CacheNode | null {
 		const players = this.playerPositions;
 		if (players.length === 0) {
@@ -1546,13 +1299,8 @@ export class ServerWorldStorage {
 			return node;
 		}
 
-		// Walk the whole list: the client streams nearest-first, so the
-		// protected near-player chunks sit at the LRU tail and an early-exit
-		// window would never reach the evictable far chunks at the head.
 		let node = this.cacheTail;
 		while (node) {
-			// setCachedBlock writes only into denseBlocks. Evicting a chunk
-			// before its dirty flush would discard those edits.
 			if (node.cacheDirty) {
 				node = node.prev;
 				continue;
@@ -1603,7 +1351,6 @@ export class ServerWorldStorage {
 				this.lruDetach(evict);
 				this.chunkCache.delete(evict.key);
 
-				// Help GC release any lazily materialized dense buffer promptly.
 				evict.denseBlocks = null;
 			}
 		}
@@ -1786,7 +1533,6 @@ export class ServerWorldStorage {
 		}
 	}
 
-	/** Persist the world's default spawn point, generated once at creation. */
 	async saveWorldSpawn(spawn: {
 		x: number;
 		y: number;
@@ -1798,10 +1544,6 @@ export class ServerWorldStorage {
 		await this.store.setMeta("spawn", JSON.stringify(spawn));
 	}
 
-	/**
-	 * Load the world's default spawn point, or null if it has not been
-	 * generated yet.
-	 */
 	async loadWorldSpawn(): Promise<{
 		x: number;
 		y: number;
@@ -1858,12 +1600,6 @@ export class ServerWorldStorage {
 		);
 	}
 
-	/**
-	 * Persist the mobs occupying a chunk column (x/z level). Stored durably
-	 * under a per-column meta key and loaded back when the column is loaded
-	 * near a player. Mobs that are persisted are not active, so they do not
-	 * count toward the mob caps.
-	 */
 	async saveChunkMobs(
 		cx: number,
 		cz: number,
@@ -1873,7 +1609,6 @@ export class ServerWorldStorage {
 		await this.store.setMeta(`mobcol:${cx}:${cz}`, JSON.stringify(mobs));
 	}
 
-	/** Load the mobs persisted for a chunk column (empty array if none). */
 	async loadChunkMobs(cx: number, cz: number): Promise<PersistedMob[]> {
 		this.assertActive();
 
@@ -1889,11 +1624,6 @@ export class ServerWorldStorage {
 		}
 	}
 
-	/**
-	 * Persist a block container (Wood Crate) inventory. Stored durably under
-	 * a per-position meta key so crate contents survive restarts. Slots are
-	 * row-major `{itemId, stackSize}` entries; empty slots are itemId 0.
-	 */
 	async saveContainer(
 		x: number,
 		y: number,
@@ -1912,7 +1642,6 @@ export class ServerWorldStorage {
 		);
 	}
 
-	/** Load a persisted container, or null if the crate was never written. */
 	async loadContainer(
 		x: number,
 		y: number,
@@ -1931,18 +1660,11 @@ export class ServerWorldStorage {
 		}
 	}
 
-	/** Delete a container (crate broken). Missing keys are a no-op. */
 	async deleteContainer(x: number, y: number, z: number): Promise<void> {
 		this.assertActive();
 		await this.store.deleteMeta(`crate:${x},${y},${z}`);
 	}
 
-	/**
-	 * Persist a station's state (kiln / furnace / whetstone). Stored under its
-	 * own `station:` meta key rather than reusing `crate:`, because a station is
-	 * an explicit input/fuel/result triple with progress counters, not a slot
-	 * grid — and mixing the two would let a crate payload be read as a station.
-	 */
 	async saveStation(
 		x: number,
 		y: number,
@@ -1966,7 +1688,6 @@ export class ServerWorldStorage {
 		);
 	}
 
-	/** Load a persisted station, or null if it was never written. */
 	async loadStation(
 		x: number,
 		y: number,
@@ -1985,14 +1706,12 @@ export class ServerWorldStorage {
 		}
 	}
 
-	/** Delete a station record (station block broken). No-op if absent. */
 	async deleteStation(x: number, y: number, z: number): Promise<void> {
 		this.assertActive();
 		await this.store.deleteMeta(`station:${x},${y},${z}`);
 	}
 }
 
-/** Durable snapshot of one crate's inventory (row-major slots). */
 export interface PersistedContainer {
 	version: number;
 	width: number;
@@ -2034,10 +1753,8 @@ function isPersistedContainer(value: unknown): value is PersistedContainer {
 	);
 }
 
-/** Durable snapshot of one station's state. */
 export interface PersistedStation {
 	version: number;
-	/** Numeric StationKind. */
 	kind: number;
 	capTier: number;
 	input: { itemId: number; stackSize: number };
@@ -2069,11 +1786,6 @@ function isPersistedStationCount(value: unknown): value is number {
 	);
 }
 
-/**
- * Tolerant of a missing version tag but strict about counters: a station record
- * with out-of-range progress would let a smelt complete for free, so it is
- * rejected outright rather than clamped.
- */
 function isPersistedStation(value: unknown): value is PersistedStation {
 	if (typeof value !== "object" || value === null) return false;
 	const s = value as Partial<PersistedStation>;
@@ -2082,7 +1794,6 @@ function isPersistedStation(value: unknown): value is PersistedStation {
 		((typeof s.version === "number" &&
 			Number.isInteger(s.version) &&
 			s.version >= 0) ||
-			// Pre-versioned records are accepted and treated as version 0 by the store.
 			s.version === undefined) &&
 		typeof s.kind === "number" &&
 		Number.isInteger(s.kind) &&

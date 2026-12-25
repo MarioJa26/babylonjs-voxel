@@ -1,15 +1,6 @@
-/**
- * chunkWorker.ts — Node.js worker thread for parallel chunk generation.
- *
- * Each worker owns one WorldGenerator instance. It generates terrain,
- * compresses block data, and transfers finalized buffers back without copies
- * whenever the underlying buffers are transferable ArrayBuffers.
- */
 
 import { parentPort } from "node:worker_threads";
 import { setTerrainSeed } from "@/code/Generation/Surface/TerrainHeightMap";
-// Node-only loader (node:fs/promises + node:path). Must stay out of the
-// browser bundle, so it lives in WasmNoiseNode.ts rather than WasmNoise.ts.
 import { loadWasmNoiseFromFile } from "@/code/Lib/WasmNoiseNode";
 import {
 	collectChunkTransferables,
@@ -113,10 +104,6 @@ if (port === null) {
 	throw new Error("chunkWorker must run inside a worker thread");
 }
 
-/*
- * Capture the validated port once. This avoids repeated non-null assertions
- * and optional chaining throughout hot request paths.
- */
 const workerPort = port;
 
 let generationRuntimePromise: Promise<GenerationRuntime> | null = null;
@@ -143,11 +130,6 @@ function postError(id: number, error: unknown): void {
 	workerPort.postMessage(message);
 }
 
-/**
- * Loads seed-independent generation modules once per worker.
- *
- * A rejected load is removed from the cache so a later request can retry.
- */
 function loadGenerationRuntime(): Promise<GenerationRuntime> {
 	if (generationRuntimePromise !== null) {
 		return generationRuntimePromise;
@@ -196,9 +178,6 @@ function loadGenerationRuntime(): Promise<GenerationRuntime> {
 	return loading;
 }
 
-/**
- * Performs the worker's only WASM loading attempt.
- */
 async function loadWasmBackend(): Promise<void> {
 	wasmLoadAttempted = true;
 
@@ -211,10 +190,6 @@ async function loadWasmBackend(): Promise<void> {
 	);
 }
 
-/**
- * Requests WASM initialization without treating an earlier JS-only request as
- * a permanent decision.
- */
 function ensureWasm(wasmEnabled: boolean): Promise<void> | null {
 	if (wasmEnabled) {
 		wasmRequested = true;
@@ -240,11 +215,6 @@ function ensureWasm(wasmEnabled: boolean): Promise<void> | null {
 	return wasmLoadPromise;
 }
 
-/**
- * Constructs a generator for the supplied seed.
- *
- * Runtime loading and optional WASM initialization run concurrently.
- */
 async function initializeGenerator(
 	seed: string,
 	wasmEnabled: boolean,
@@ -267,20 +237,11 @@ async function initializeGenerator(
 	currentSeed = seed;
 }
 
-/**
- * Serializes generator initialization and makes the fast path aware of a late
- * request to enable WASM.
- */
 async function ensureInit(
 	seed: string,
 	wasmEnabled: boolean,
 ): Promise<Generator> {
 	for (;;) {
-		/*
-		 * Check WASM before accepting the existing generator. Otherwise, a
-		 * worker initialized by a JS-only request would ignore a later
-		 * wasmEnabled request for the same seed.
-		 */
 		const wasmPromise = ensureWasm(wasmEnabled);
 
 		if (wasmPromise !== null) {
@@ -319,11 +280,6 @@ async function ensureInit(
 	}
 }
 
-/**
- * Posts a message, transferring the finalized chunk's buffers when they are
- * transferable ArrayBuffers (SAB-safe, whole-buffer-only, deduped — see
- * chunkWorkerCore.collectChunkTransferables).
- */
 function postResult(message: object, transfer: ArrayBuffer[]): void {
 	if (transfer.length === 0) {
 		workerPort.postMessage(message);
@@ -372,10 +328,6 @@ async function handleBatchRequest(request: GenBatchRequest): Promise<void> {
 	try {
 		const activeGenerator = await ensureInit(request.seed, request.wasmEnabled);
 
-		/*
-		 * finalizeBatch preserves caller-provided ordering for terrain
-		 * column-cache locality.
-		 */
 		const items = finalizeBatch(activeGenerator, request.items);
 
 		const message: GenBatchSuccess = {

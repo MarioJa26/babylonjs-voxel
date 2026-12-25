@@ -1,9 +1,3 @@
-/**
- * ItemSimulation — server-authoritative dropped-item physics.
- *
- * Babylon-free: runs on the fixed-rate room tick using synchronous cached
- * block lookups. Clients render remote interpolated items from server events.
- */
 
 import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
 import { unpackBlockId } from "@/code/World/Chunk/DataStructures/BlockEncoding";
@@ -21,7 +15,6 @@ export interface ServerItem {
 	vx: number;
 	vy: number;
 	vz: number;
-	/** Milliseconds the item has been alive. */
 	age: number;
 }
 
@@ -44,23 +37,11 @@ const STEP_SIZE = 0.2;
 const COLLISION_EPSILON = 1e-8;
 const AABB_SKIN = 0.001;
 
-/*
- * This sampler relies on the current 32³ chunk layout.
- *
- * Signed right shift provides floor division by 32 for coordinates inside the
- * signed 32-bit range, including negative coordinates. Item world bounds are
- * much smaller than that range.
- */
 const CHUNK_SHIFT = 5;
 const CHUNK_MASK = CHUNK_SIZE - 1;
 
 type ItemAxis = 0 | 1 | 2;
 
-/**
- * Block sampler for one simulation tick.
- *
- * Chunk arrays and negative cache entries are reused throughout the tick.
- */
 class ItemBlockSampler {
 	private readonly chunkCache = new Map<
 		number,
@@ -70,23 +51,10 @@ class ItemBlockSampler {
 	constructor(private readonly storage: ServerWorldStorage) {}
 
 	begin(): void {
-		/*
-		 * Reuse the Map object. Most JavaScript engines retain at least part of
-		 * its internal capacity after clear().
-		 */
 		this.chunkCache.clear();
 	}
 
-	/**
-	 * Sample an integer world-block coordinate.
-	 */
 	sampleBlock(x: number, y: number, z: number): number | null {
-		/*
-		 * Coordinates passed by collision code are integers and constrained to
-		 * ±WORLD_BOUNDARY, so signed 32-bit bit operations are safe here.
-		 *
-		 * Right shift matches Math.floor(value / 32), including negatives.
-		 */
 		const chunkX = x >> CHUNK_SHIFT;
 		const chunkY = y >> CHUNK_SHIFT;
 		const chunkZ = z >> CHUNK_SHIFT;
@@ -105,10 +73,6 @@ class ItemBlockSampler {
 			return null;
 		}
 
-		/*
-		 * Masking produces the correct 0..31 local coordinate for negative and
-		 * positive signed integer coordinates.
-		 */
 		const localX = x & CHUNK_MASK;
 		const localY = y & CHUNK_MASK;
 		const localZ = z & CHUNK_MASK;
@@ -134,19 +98,12 @@ export class ServerItemSimulation {
 
 	private nextId = 1;
 
-	/**
-	 * Reused across ticks. Consumers must read the returned array synchronously
-	 * before the next tick.
-	 */
 	private readonly eventScratch: ServerItemEvent[] = [];
 
 	constructor(readonly storage: ServerWorldStorage) {
 		this.sampler = new ItemBlockSampler(storage);
 	}
 
-	/**
-	 * Check whether an AABB overlaps any collidable block.
-	 */
 	private overlapsAABB(
 		x: number,
 		y: number,
@@ -164,10 +121,6 @@ export class ServerItemSimulation {
 
 		const sampler = this.sampler;
 
-		/*
-		 * Keep Y as the innermost loop. Dropped-item AABBs normally span one or
-		 * two vertical blocks, and floor/ground collisions are the common case.
-		 */
 		for (let blockX = minX; blockX <= maxX; blockX++) {
 			for (let blockZ = minZ; blockZ <= maxZ; blockZ++) {
 				for (let blockY = minY; blockY <= maxY; blockY++) {
@@ -183,11 +136,6 @@ export class ServerItemSimulation {
 		return false;
 	}
 
-	/**
-	 * Move an item along one axis and return the resulting velocity.
-	 *
-	 * Y movement preserves the original downward collision snap behavior.
-	 */
 	private moveAxis(
 		item: ServerItem,
 		axis: ItemAxis,
@@ -221,10 +169,6 @@ export class ServerItemSimulation {
 			if (
 				this.overlapsAABB(nextX, nextY, nextZ, HALF_SIZE, HALF_SIZE, HALF_SIZE)
 			) {
-				/*
-				 * When falling, place the item's bottom face on the top of the
-				 * collided block when that snapped position is itself clear.
-				 */
 				if (axis === 1 && direction < 0) {
 					const blockTop = Math.floor(nextY - HALF_SIZE) + 1;
 
@@ -265,9 +209,6 @@ export class ServerItemSimulation {
 		return this.items.size;
 	}
 
-	/**
-	 * Fill a reusable array with current items for a join snapshot.
-	 */
 	snapshotInto(target: ServerItem[]): ServerItem[] {
 		target.length = 0;
 
@@ -278,9 +219,6 @@ export class ServerItemSimulation {
 		return target;
 	}
 
-	/**
-	 * Create a dropped item and assign a server instance ID.
-	 */
 	add(
 		itemId: number,
 		stackSize: number,
@@ -308,25 +246,14 @@ export class ServerItemSimulation {
 		return item;
 	}
 
-	/**
-	 * Remove an item by instance ID.
-	 */
 	remove(id: number): boolean {
 		return this.items.delete(id);
 	}
 
-	/**
-	 * Look up an item by instance ID.
-	 */
 	get(id: number): ServerItem | undefined {
 		return this.items.get(id);
 	}
 
-	/**
-	 * Advance the simulation and return despawn events for this tick.
-	 *
-	 * The returned array is reused by the next tick.
-	 */
 	tick(deltaMs: number): ServerItemEvent[] {
 		const events = this.eventScratch;
 		events.length = 0;
@@ -334,10 +261,6 @@ export class ServerItemSimulation {
 		const dt = deltaMs * 0.001;
 		const gravityDelta = GRAVITY * dt;
 
-		/*
-		 * These values are invariant for every item in the tick. Previously,
-		 * Math.exp was called once per item.
-		 */
 		const airVelocityRetention = Math.exp(-AIR_DAMPING_PER_SEC * dt);
 
 		const groundVelocityRetention = Math.exp(-GROUND_DAMPING_PER_SEC * dt);
@@ -352,10 +275,6 @@ export class ServerItemSimulation {
 			const y = item.y;
 			const z = item.z;
 
-			/*
-			 * DESPAWN_Y is above the negative world boundary, so a separate
-			 * y < -WORLD_BOUNDARY test is redundant.
-			 */
 			if (
 				item.age >= ITEM_LIFETIME_MS ||
 				y < DESPAWN_Y ||

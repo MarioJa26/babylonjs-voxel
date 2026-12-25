@@ -1,9 +1,3 @@
-/**
- * ContainerSimulation — server-authoritative Wood Crate inventories.
- *
- * Each crate owns a fixed 3x6 slot grid. Live state is held in memory and
- * persisted through ServerWorldStorage.
- */
 
 import {
 	findTempleCacheAt,
@@ -23,7 +17,6 @@ const CONTAINER_SLOT_COUNT = CONTAINER_WIDTH * CONTAINER_HEIGHT;
 
 export interface ContainerSlot {
 	itemId: number;
-	/** Zero-sized stacks are normalized to itemId 0. */
 	stackSize: number;
 }
 
@@ -123,39 +116,16 @@ function snapshotContainer(container: ServerContainer): PersistedContainer {
 export class ServerContainerStore {
 	private readonly containers = new Map<string, ServerContainer>();
 
-	/**
-	 * Prevent duplicate storage reads and duplicate temple rolls when multiple
-	 * clients open the same previously unloaded crate concurrently.
-	 */
 	private readonly pendingOpens = new Map<string, Promise<ServerContainer>>();
 
-	/**
-	 * Per-container persistence state.
-	 *
-	 * Writes for one crate are serialized and intermediate versions are
-	 * coalesced. Different crates can still persist concurrently.
-	 */
 	private readonly pendingPersistence = new Map<string, PendingPersistence>();
 
-	/**
-	 * @param seedAsInt Terrain seed folded the same way as chunk workers,
-	 * used to resolve Maya temple loot caches on first open.
-	 */
 	constructor(
 		private readonly storage: ServerWorldStorage,
 		private readonly seedAsInt: number = 0,
-		/**
-		 * Resolves an item's stack ceiling for belt/machine inserts. The room
-		 * passes its held-item table; the default keeps the store usable
-		 * headless (every item at the 64 default, like stations).
-		 */
 		private readonly maxStackForItem: (itemId: number) => number = () => 64,
 	) {}
 
-	/**
-	 * Load-through open: memory first, then an in-flight open, then durable
-	 * storage. The returned object is live server state.
-	 */
 	open(x: number, y: number, z: number): Promise<ServerContainer> {
 		const key = containerKey(x, y, z);
 		const live = this.containers.get(key);
@@ -190,10 +160,6 @@ export class ServerContainerStore {
 		y: number,
 		z: number,
 	): Promise<ServerContainer> {
-		/*
-		 * Recheck in case another path installed live state before this
-		 * asynchronous operation started.
-		 */
 		const existing = this.containers.get(key);
 
 		if (existing !== undefined) {
@@ -208,10 +174,6 @@ export class ServerContainerStore {
 			console.error(`[ContainerStore] load failed for ${key}:`, error);
 		}
 
-		/*
-		 * A crate may have been installed while storage was being read.
-		 * Prefer the current authoritative in-memory object.
-		 */
 		const installedDuringLoad = this.containers.get(key);
 
 		if (installedDuringLoad !== undefined) {
@@ -236,10 +198,6 @@ export class ServerContainerStore {
 		return container;
 	}
 
-	/**
-	 * Populate a first-open crate when its coordinates identify a generated
-	 * Maya temple cache.
-	 */
 	private seedTempleCache(container: ServerContainer): void {
 		const { x, y, z } = container;
 		const cache = findTempleCacheAt(x, y, z, this.seedAsInt);
@@ -288,9 +246,6 @@ export class ServerContainerStore {
 		return this.containers.get(containerKey(x, y, z));
 	}
 
-	/**
-	 * Apply one validated slot write.
-	 */
 	setSlot(
 		x: number,
 		y: number,
@@ -321,10 +276,6 @@ export class ServerContainerStore {
 		const normalized = normalizeSlot(itemId, stackSize);
 		const current = container.slots[slotIndex];
 
-		/*
-		 * A repeated last-write-wins update that does not change state does not
-		 * need a version bump, snapshot allocation, or storage write.
-		 */
 		if (
 			current.itemId === normalized.itemId &&
 			current.stackSize === normalized.stackSize
@@ -339,14 +290,6 @@ export class ServerContainerStore {
 		return container;
 	}
 
-	/**
-	 * Hand one item to a loaded crate (belt/machine sink): the first slot in
-	 * row-major order that is empty or already holds this item below its
-	 * stack ceiling takes it — the same rule the singleplayer insert in
-	 * MachineTransfer uses, so a belt line behaves identically in both
-	 * modes. Returns the slot that changed (for viewer fan-out), or null
-	 * when the crate is not loaded or has no room.
-	 */
 	insertOne(
 		x: number,
 		y: number,
@@ -392,9 +335,6 @@ export class ServerContainerStore {
 		};
 	}
 
-	/**
-	 * Remove a crate and return its non-empty contents for break-scatter.
-	 */
 	takeAll(x: number, y: number, z: number): ContainerSlot[] {
 		const key = containerKey(x, y, z);
 		const container = this.containers.get(key);
@@ -402,11 +342,6 @@ export class ServerContainerStore {
 		this.containers.delete(key);
 		this.pendingOpens.delete(key);
 
-		/*
-		 * Remove pending save ownership before deleting. An already-running
-		 * storage operation cannot be cancelled, but the deletion is queued
-		 * after that operation by awaitPendingPersistence().
-		 */
 		const deletion = this.deleteAfterPendingWrites(key, x, y, z);
 
 		void deletion.catch((error: unknown) => {
@@ -443,10 +378,6 @@ export class ServerContainerStore {
 				continue;
 			}
 
-			/*
-			 * Return detached slot values so the caller cannot retain mutable
-			 * references into the removed container.
-			 */
 			contents[outputIndex++] = {
 				itemId: slot.itemId,
 				stackSize: slot.stackSize,
@@ -464,10 +395,6 @@ export class ServerContainerStore {
 	): Promise<void> {
 		const state = this.pendingPersistence.get(key);
 
-		/*
-		 * The state remains in the map while its writer loop is active.
-		 * Yield until the current persistence sequence finishes.
-		 */
 		while (state?.running) {
 			await new Promise<void>((resolve) => {
 				setTimeout(resolve, 0);
@@ -478,19 +405,11 @@ export class ServerContainerStore {
 		await this.storage.deleteContainer(x, y, z);
 	}
 
-	/** Drop in-memory state without touching durable storage. */
 	clear(): void {
 		this.containers.clear();
 		this.pendingOpens.clear();
 	}
 
-	/**
-	 * Schedule persistence for the newest container version.
-	 *
-	 * At most one writer loop runs per container. Multiple rapid edits are
-	 * coalesced so storage receives the newest available snapshot rather than
-	 * one concurrent write for every edit.
-	 */
 	private persist(container: ServerContainer): void {
 		const key = containerKey(container.x, container.y, container.z);
 
@@ -540,10 +459,6 @@ export class ServerContainerStore {
 				} catch (error: unknown) {
 					console.error(`[ContainerStore] save failed for ${key}:`, error);
 
-					/*
-					 * Preserve fire-and-forget behavior. A later edit starts a
-					 * new persistence attempt instead of spinning on failure.
-					 */
 					return;
 				}
 			}
@@ -556,10 +471,6 @@ export class ServerContainerStore {
 			) {
 				this.pendingPersistence.delete(key);
 			} else if (this.pendingPersistence.get(key) === state) {
-				/*
-				 * An edit may have arrived between the loop condition and the
-				 * running flag update.
-				 */
 				state.running = true;
 				void this.runPersistenceLoop(key, state);
 			}

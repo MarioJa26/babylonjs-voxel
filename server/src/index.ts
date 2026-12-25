@@ -1,12 +1,3 @@
-/**
- * b102 Multiplayer Server
- *
- * Colyseus + ws-transport for shared voxel worlds, plus a small HTTP API
- * used by the client's multiplayer server list to retrieve the live MOTD,
- * player count, version, and client-measured ping without joining a room.
- *
- * Run with: npm run dev
- */
 
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -27,7 +18,6 @@ const SHUTDOWN_SIGNALS: readonly NodeJS.Signals[] = ["SIGINT", "SIGTERM"];
 
 const WS_MAX_PAYLOAD = 64 * 1024;
 
-// Load server.properties once during startup.
 const config = loadServerConfig();
 
 const environmentPort = Number(process.env.PORT);
@@ -38,15 +28,6 @@ const PORT =
 		? environmentPort
 		: config.serverPort;
 
-/**
- * Built client directory to serve alongside the game server, if present.
- * Lets one process be the whole app (`npm run launch` / `start.bat`):
- * the page and the WebSocket come from the same origin/port, so no Vite
- * dev server is needed to play. Resolution order: the B102_CLIENT_DIST
- * override, then the usual repo layouts (cwd at the repo root or in
- * server/, and relative to this source file). Null when no build exists —
- * the server then runs headless exactly as before.
- */
 function resolveClientDist(): string | null {
 	const candidates: string[] = [];
 	if (process.env.B102_CLIENT_DIST) {
@@ -95,13 +76,6 @@ function handleStatus(_req: express.Request, res: express.Response): void {
 }
 
 const gameServer = new Server({
-	/*
-	 * ws-transport defaults to a 4 KB incoming-frame limit. Avatar skin
-	 * uploads can reach 16 KB, so use a bounded 64 KB limit.
-	 *
-	 * maxPayload applies only to frames received by the server. It does not
-	 * constrain outgoing chunk batches.
-	 */
 	transport: new WebSocketTransport({
 		maxPayload: WS_MAX_PAYLOAD,
 	}),
@@ -111,8 +85,6 @@ const gameServer = new Server({
 		app.get(STATUS_ROUTE, handleStatus);
 
 		if (CLIENT_DIST !== null) {
-			// crossOriginIsolated is required for SharedArrayBuffer (distant
-			// terrain); Vite's dev/preview servers set the same headers.
 			app.use((_req, res, next) => {
 				res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
 				res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
@@ -120,9 +92,6 @@ const gameServer = new Server({
 				next();
 			});
 			app.use(express.static(CLIENT_DIST));
-			// SPA fallback for the extensionless client routes
-			// (/world/<name>, /server/<name>). File-like paths, the status
-			// API and Colyseus matchmaking are left to their own handlers.
 			app.use((req, res, next) => {
 				if (
 					req.method !== "GET" ||
