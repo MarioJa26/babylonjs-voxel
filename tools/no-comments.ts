@@ -15,8 +15,6 @@ const DIRECTIVE_RE =
 
 function isDirectiveComment(c: Comment, src?: string): boolean {
 	if (c.kind === "block" && c.text.startsWith("/*!")) return true;
-	// Triple-slash directives (/// <reference ... />, /// <amd-module ... />)
-	// are load-bearing to tsc, not prose. Only at the start of a line.
 	if (c.kind === "line" && c.text.startsWith("///") && isLineStart(c, src)) return true;
 	return DIRECTIVE_RE.test(c.text);
 }

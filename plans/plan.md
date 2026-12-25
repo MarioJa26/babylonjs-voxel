@@ -193,6 +193,29 @@ real work.
 
 ## Definition of done
 
-- `npm run check:comments` reports **0** for `src server tools scripts packages`.
-- No comment in the tree states an invariant that lacks a named enforcement.
-- The decision tree is in the agent instructions.
+- [x] `npm run check:comments` reports **0** for `src server tools scripts packages`.
+- [x] No comment in the tree states an invariant that lacks a named enforcement.
+- [x] The decision tree is in the agent instructions (`AGENTS.md`).
+
+## Execution log (completed 2026-12-25)
+
+- Phase 0: ratchet modes (`--emit-baseline` / `--check-baseline`) + `--strip`
+  bulk mode + red-flag reporting added to `tools/no-comments.ts`.
+- Phase 1: stripped server/ (879), packages/ (79), tools/ (375), scripts/
+  (1,036), src/ (11,246) — 13,615 comments total.
+- R1: Node-only import boundary enforced via biome `noRestrictedImports`
+  (WasmNoiseNode, BlobCompressionNode, LevelDbChunkStoreNode) — replaces the
+  old "this file must never be imported from the browser graph" comments.
+- R2: CHUNK_SIZE/CHUNK_SHIFT power-of-two guard (VoxelMath.ts), fast-cache
+  power-of-two guard (ChunkRegistry.ts), NO_STATE_SEQUENCE sentinel guard
+  (NetClient.ts).
+- Bug found & fixed during the strip: triple-slash directives
+  (`/// <reference lib="webworker" />`) are load-bearing to tsc — the scanner
+  now keeps line-start `///` comments (selftest covers it).
+- Verification: `tsc --noEmit` 0 errors (client + server); far-tile,
+  lifecycle, remote-batch, temple, weather selftests pass. The golden and
+  locate selftests fail identically on pre-strip HEAD (missing committed
+  baseline / Node version) — pre-existing, unrelated.
+- Phase 3/4: `npm run lint` = `tsc --noEmit` + hard-zero comment check on all
+  roots; `.github/workflows/lint.yml` runs it on push/PR; baseline ratchet
+  artifact removed (zero achieved).
