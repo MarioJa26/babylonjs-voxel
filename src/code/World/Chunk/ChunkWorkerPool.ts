@@ -146,7 +146,6 @@ type WorkerTaskContextShape = {
 };
 type WorkerTaskContext = WorkerTaskContextShape | null;
 
-// Shared so disposing a chunk does not allocate 32 closures.
 const toDeadPrecompute = (item: { chunk: Chunk | null; lod: number }) => ({
 	chunk: null,
 	lod: item.lod,
@@ -169,10 +168,6 @@ export class ChunkWorkerPool {
 	private workerTaskContext: WorkerTaskContext[] = [];
 	private persistentTaskCtx: WorkerTaskContextShape[] = [];
 
-	/*
-	 * Static hook from ChunkLoadingSystem, which owns the streaming controller.
-	 * ChunkWorkerPool cannot import it directly (controller imports the pool).
-	 */
 	private static desiredChunkProvider: ((chunk: Chunk) => boolean) | null =
 		null;
 
@@ -434,7 +429,6 @@ export class ChunkWorkerPool {
 	private clearWorkerTaskContext(workerIndex: number): void {
 		const ctx = this.persistentTaskCtx[workerIndex];
 		if (ctx !== undefined) {
-			// The context object is reused; do not let it pin finished work.
 			ctx.chunk = null;
 			ctx.distantTask = null;
 		}
@@ -873,7 +867,6 @@ export class ChunkWorkerPool {
 		neighborMaskCache.delete(chunk);
 		for (let i = 0; i < NEIGHBOR_OFFSETS_26.length; i++) {
 			const { dx, dy, dz } = NEIGHBOR_OFFSETS_26[i];
-			// peekChunk: these mostly-miss probes must not evict hot cache slots.
 			const n = peekChunk(
 				chunk.chunkX + dx,
 				chunk.chunkY + dy,
@@ -948,7 +941,6 @@ export class ChunkWorkerPool {
 		channel.port2.postMessage(0);
 	}
 
-	// Created once: the central flush runs many times per frame.
 	private readonly _runProcessQueue = (): void => this.processQueue();
 	private readonly _runMeshDrain = (): void => this.processMeshQueueLoop();
 	private readonly _runDeferredLight = (): void =>
@@ -1285,7 +1277,6 @@ export class ChunkWorkerPool {
 			pending >= ChunkWorkerPool.MAX_MESH_QUEUE &&
 			this.meshResults.hasPending
 		) {
-			// Return the buffers to the worker that produced them.
 			const oldest = this.meshResults.peekOldest()!;
 			const dropped = oldest.data;
 			this.recycleMeshBuffers(oldest.workerIndex, dropped);
@@ -1661,8 +1652,6 @@ export class ChunkWorkerPool {
 					lightSeedLength > 0;
 
 				if (isStale) {
-					// The message handler frees this worker after we return. Freeing
-					// it here too could dispatch a task and then free it mid-task.
 					if (needsLightRefinement) {
 						scheduleChunkAndNeighborsRemesh(
 							chunk,
@@ -2127,8 +2116,6 @@ export class ChunkWorkerPool {
 			let precomputeLod: number | undefined;
 			let taskType: TaskType;
 
-			// Terrain never runs on the light worker (when there are others). If it
-			// is the only idle one, fall through so it can take remesh work.
 			const terrainReady =
 				this.terrainTasks.size > 0 &&
 				(this.workers.length <= 1 ||
@@ -2229,7 +2216,6 @@ export class ChunkWorkerPool {
 				workerIndex === ChunkWorkerPool.LIGHT_WORKER_INDEX &&
 				this.workers.length > 1
 			) {
-				// terrainReady guarantees another worker is idle.
 				const other = this._consumeNextIdleWorker();
 				this._markWorkerIdle(workerIndex);
 				if (other === -1) break;
@@ -2345,7 +2331,6 @@ export class ChunkWorkerPool {
 		const instance = ChunkWorkerPool.instance;
 		if (!instance) return;
 		ChunkWorkerPool.instance = undefined;
-		// Without this every hot reload leaves a full set of workers running.
 		for (const worker of instance.workers) worker.terminate();
 		instance._centralChannel?.port1.close();
 	}

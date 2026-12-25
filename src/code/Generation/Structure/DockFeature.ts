@@ -19,11 +19,6 @@ const COASTAL_BIOMES = new Set([
 	BIOME_ID.CORAL_REEF,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const DOCK_REGION: RegionConfig = {
 	regionSize: 14,
 	magicA: 131313001,
@@ -76,10 +71,8 @@ export class DockFeature implements IWorldFeature {
 			return;
 
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
-		// docks sit at water level: use the lowest ground (shore) as deck height
 		const baseY = b.footprintGround(cx, cz, hx, hz).min;
 
-		// deck planks
 		b.box(
 			cx - hx,
 			baseY,
@@ -89,7 +82,6 @@ export class DockFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.WoodPlanks,
 		);
-		// support posts at the corners going down
 		for (const [dx, dz] of [
 			[-hx, -hz],
 			[hx, -hz],
@@ -99,7 +91,6 @@ export class DockFeature implements IWorldFeature {
 			const g = b.ground(cx + dx, cz + dz);
 			b.column(cx + dx, g, cz + dz, baseY - g + 1, BlockType.RoughWood);
 		}
-		// small hut at the shore end
 		b.box(
 			cx - hx,
 			baseY + 1,

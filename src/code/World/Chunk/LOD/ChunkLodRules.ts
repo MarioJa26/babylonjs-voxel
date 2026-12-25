@@ -1,13 +1,7 @@
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import { UNDERGROUND_SKIP_LOD } from "./LODUtilities";
 
-/**
- * Highest per-chunk LOD band index. LOD4+ use geometric downsampling in the
- * mesher (lodStep = 1 << (lod - 3)). Anything beyond this distance falls to
- * DistantOnly (no chunk creation).
- */
 export const MAX_CHUNK_LOD = 5;
-/** lodLevel assigned by the fallback rule when no band matches. */
 export const DISTANT_LOD_LEVEL = MAX_CHUNK_LOD + 1;
 
 export type ChunkLodCoordinates = {
@@ -47,11 +41,6 @@ export interface ChunkLodCreationRule {
 	matches(distance: ChunkLodDistance): boolean;
 }
 
-// PERF: reused across resolveWithDistance calls (single-threaded) so we never
-// allocate a ChunkLodDistance object for rule matching.
-// PERF: single reused decision object returned by resolveWithDistance /
-// resolveWithHysteresis. Callers consume it synchronously (never retain the
-// reference), so a shared scratch removes the per-call object allocation.
 
 export class Lod0ChunkCreationRule implements ChunkLodCreationRule {
 	public readonly lodLevel = 0;
@@ -70,12 +59,6 @@ export class Lod0ChunkCreationRule implements ChunkLodCreationRule {
 	}
 }
 
-/**
- * Generic square band rule shared by every non-zero LOD ring. Matches when
- * the chunk lies within BOTH radii of the player; rules are evaluated
- * innermost-first, so each band only receives chunks its inner neighbors
- * rejected.
- */
 export class BandChunkCreationRule implements ChunkLodCreationRule {
 	public readonly allowsChunkCreation = true;
 
@@ -176,13 +159,6 @@ export class ChunkLodRuleSet {
 		);
 	}
 
-	/**
-	 * Rule set used while the player is in a cave: one full-detail band out to
-	 * the render distance and no coarser rings (underground chunks never
-	 * coarsen). The wider bands are deliberately absent, so consumers that
-	 * bound underground streaming must use undergroundHorizontalRadius()
-	 * instead of reading a fixed band index.
-	 */
 	public static fromCaveRenderRadii(
 		renderDistance: number,
 		verticalRadius: number,
@@ -220,22 +196,9 @@ export class ChunkLodRuleSet {
 	public constructor(
 		public readonly radii: ChunkLodRadii,
 		private readonly rules: ChunkLodCreationRule[],
-		/** Per-band horizontal radii indexed by lodLevel (0..MAX_CHUNK_LOD). */
 		private readonly horizontalRadiiArr: number[],
-		/** Per-band vertical radii indexed by lodLevel (0..MAX_CHUNK_LOD). */
 		private readonly verticalRadiiArr: number[],
-		/**
-		 * Monotonic counter bumped by callers (typically ChunkStreamingController)
-		 * when the rule set is rebuilt. Consumers that cache decisions derived
-		 * from this rule set can use `revision` to invalidate their cache.
-		 */
 		public readonly revision: number = 0,
-		/**
-		 * Vertical window (in chunks, from the player) in which underground
-		 * chunks are desired. Outdoor sets use CAVE_VERTICAL_RENDER_DISTANCE;
-		 * cave-mode sets widen it to their lod0 vertical radius. When omitted,
-		 * consumers fall back to deriving a window from the vertical radii.
-		 */
 		public readonly undergroundVerticalCap?: number,
 	) {
 		this._scratchDistance = {
@@ -250,7 +213,6 @@ export class ChunkLodRuleSet {
 		};
 	}
 
-	/** Widest chunk-creating horizontal band of this rule set. */
 	public maxHorizontalRadius(): number {
 		let m = this.horizontalRadiiArr[0] ?? 0;
 		for (let i = 1; i < this.horizontalRadiiArr.length; i++) {
@@ -260,7 +222,6 @@ export class ChunkLodRuleSet {
 		return m;
 	}
 
-	/** Widest chunk-creating vertical band of this rule set. */
 	public maxVerticalRadius(): number {
 		let m = this.verticalRadiiArr[0] ?? 0;
 		for (let i = 1; i < this.verticalRadiiArr.length; i++) {
@@ -278,17 +239,6 @@ export class ChunkLodRuleSet {
 		return this.verticalRadiiArr[lod] ?? Number.MAX_SAFE_INTEGER;
 	}
 
-	/**
-	 * Widest horizontal band that can still create underground chunks: the
-	 * maximum radius among bands below UNDERGROUND_SKIP_LOD.
-	 *
-	 * This is the horizontal bound of underground streaming (band scan,
-	 * trailing unload slabs, unload symmetry). Cave-mode sets define only
-	 * LOD0, so reading a fixed band index (UNDERGROUND_SKIP_LOD - 1) returns
-	 * 0 there and collapses underground streaming to the player's own
-	 * column; outdoor sets happen to have their widest sub-skip band at that
-	 * index, which hid the discrepancy.
-	 */
 	public undergroundHorizontalRadius(): number {
 		let widest = 0;
 
@@ -303,11 +253,6 @@ export class ChunkLodRuleSet {
 		return widest;
 	}
 
-	/**
-	 * Innermost band whose HORIZONTAL radius contains hDist, ignoring vertical
-	 * distance. Used for underground (cave) chunks, whose depth range is
-	 * governed by streaming caps rather than vertical LOD bands.
-	 */
 	public horizontalLodForDistance(hDist: number): number {
 		for (let lod = 0; lod <= MAX_CHUNK_LOD; lod++) {
 			if (hDist <= this.horizontalRadiiArr[lod]) return lod;
@@ -318,8 +263,6 @@ export class ChunkLodRuleSet {
 	private readonly _scratchDistance: ChunkLodDistance;
 	private readonly _scratchDecision: ChunkLodDecision;
 
-	// PERF: reused across resolveWithDistance calls (single-threaded) so we
-	// never allocate a ChunkLodDistance object for rule matching.
 	private resolveWithDistance(
 		horizontalDist: number,
 		verticalDist: number,
@@ -358,7 +301,6 @@ export class ChunkLodRuleSet {
 		);
 		const verticalDist = Math.abs(target.chunkY - player.chunkY);
 		const d = this.resolveWithDistance(horizontalDist, verticalDist);
-		// Cold path — return a fresh object so external retainers are safe.
 		return {
 			horizontalDist: d.horizontalDist,
 			verticalDist: d.verticalDist,
@@ -383,12 +325,6 @@ export class ChunkLodRuleSet {
 		);
 	}
 
-	/**
-	 * Like resolveWithHysteresis but accepts precomputed distances — avoids
-	 * redundant abs/max computation when the caller already has hDist/vDist
-	 * (e.g. enqueueLoadedChunksForRefresh which computes both for the
-	 * LOD-boundary pre-check before resolving).
-	 */
 	public resolveWithHysteresisFromDistance(
 		horizontalDist: number,
 		verticalDist: number,
@@ -412,9 +348,6 @@ export class ChunkLodRuleSet {
 			return baseDecision;
 		}
 
-		// Keep outer bands deterministic.
-		// LOD2 <-> LOD3 hysteresis causes visible "mixed ring" patches where
-		// neighboring chunks linger at different outer LODs.
 		if (previousLod >= 2 && baseDecision.lodLevel >= 2) {
 			return baseDecision;
 		}

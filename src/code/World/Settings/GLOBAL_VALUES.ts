@@ -6,7 +6,6 @@ export const GLOBAL_VALUES = {
 	CACHE_TEXTURES: false,
 	TEXTURE_VERSION: 1,
 
-	// When true, prevents chunks from being saved to IndexedDB. Useful for testing generation.
 	DISABLE_CHUNK_SAVING: false,
 	DISABLE_CHUNK_LOADING: false,
 

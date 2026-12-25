@@ -1,9 +1,3 @@
-// ---------------------------------------------------------------------------
-// LightTaskHandlers
-//
-// Per-worker handler for all Light* task messages.  Imported by
-// chunk.worker.ts.  Owns the worker's local ChunkViewRegistry.
-// ---------------------------------------------------------------------------
 
 import type {
 	InitLightSharedRequest,
@@ -48,34 +42,17 @@ type LightState = {
 
 const state: LightState = { registry: null };
 
-// PERF: worker-local reusable dirty-slot accumulator — avoids a per-message
-// allocation in handleRegisterChunk / handleAddEmission / handleSkyReconcile.
-// Safe because the worker is single-threaded and postDirty consumes the set
-// synchronously before it is cleared again (mirrors LightCore's scratch pattern).
 const _dirtyScratch = new DirtySlotSet();
 
-// Pending LightMutate requests that arrived before the target chunk was
-// registered.  Replayed in handleRegisterChunk once the chunk view exists.
-// PERF: Store both single and batch requests to avoid unrolling large batches
-// into individual objects when falling back to the pending queue.
 const pendingMutations = new Map<
 	bigint,
 	(LightMutateRequest | LightMutateBatchRequest)[]
 >();
 const MAX_PENDING_PER_CHUNK = 100;
 
-// Pending deferred-light seed queues that arrived before the target chunk
-// was registered (the main thread may post LightPropagateDeferred before
-// LightRegisterChunk finishes).  Replayed in handleRegisterChunk once the
-// chunk view exists, so the BFS refinement is never silently dropped.
-// PERF: Store the request directly to avoid allocating intermediate wrapper objects.
 const pendingDeferredSeeds = new Map<bigint, LightPropagateDeferredRequest>();
 const MAX_PENDING_SEEDS = 256;
 
-/**
- * Wrap a SharedArrayBuffer as the appropriate TypedArray view based on
- * its byte length.  Mirrors the (size, 1-or-2) layout used by Chunk.
- */
 function viewForBuffer(
 	sab: SharedArrayBuffer,
 	bytesPerElement: 1 | 2,
@@ -115,10 +92,6 @@ function ensureState(req: InitLightSharedRequest | null): ChunkViewRegistry {
 	return state.registry;
 }
 
-// PERF: bumps each slot's light version and fills the transfer array in a
-// single Set iteration (callers previously iterated twice: once for the bump,
-// once for the fill). The buffer is transferred zero-copy to the main thread;
-// a per-message allocation is inherent without a return channel, so no pool.
 function postDirty(
 	seq: number,
 	dirtySlots: DirtySlotSet,
@@ -130,7 +103,6 @@ function postDirty(
 	const arr = new Uint32Array(count);
 	let i = 0;
 
-	// Direct iteration avoids Iterator object allocation overhead
 	dirtySlots.forEach((slot) => {
 		bumpLightVersion(registry, slot);
 		arr[i++] = slot;
@@ -188,7 +160,6 @@ function registerChunkFields(fields: LightRegisterChunkFields): void {
 		light_array,
 	});
 
-	// Replay light mutations that arrived before this chunk was registered.
 	const queue = pendingMutations.get(fields.chunkId);
 	if (queue) {
 		pendingMutations.delete(fields.chunkId);
@@ -202,7 +173,6 @@ function registerChunkFields(fields: LightRegisterChunkFields): void {
 		}
 	}
 
-	// Replay the deferred-light BFS that arrived before registration.
 	const dirty = _dirtyScratch;
 	dirty.clear();
 
@@ -217,11 +187,6 @@ function registerChunkFields(fields: LightRegisterChunkFields): void {
 		});
 	}
 
-	// Reconcile block light after registration (cheap: border faces only).
-	// The full-volume sky reconcile is skipped when the main thread flagged
-	// the chunk for deferred lighting — that pipeline always ends with an
-	// explicit LightSkyReconcile request, so scanning all 32k voxels here as
-	// well doubles the most expensive pass on the light worker.
 	lightBlockReconcile(registry, fields.headerSlot).forEach((slot) => {
 		dirty.add(slot);
 	});
@@ -321,14 +286,6 @@ function handleMutate(req: LightMutateRequest): void {
 	postDirty(req.seq, dirty, registry);
 }
 
-/**
- * Batched variant of handleMutate: runs the same lightMutate core per entry
- * and merges dirty slots into a single LightDirty reply. lightMutate
- * returns shared scratch (cleared per call), so each result is copied into
- * the batch accumulator before the next iteration. Entries for a chunk
- * whose view is not loaded fall back to the pendingMutations replay queue
- * with the same cap as single requests.
- */
 export function handleMutateBatch(req: LightMutateBatchRequest): void {
 	const registry = state.registry;
 	if (!registry) return;
@@ -344,8 +301,6 @@ export function handleMutateBatch(req: LightMutateBatchRequest): void {
 			pendingMutations.set(req.chunkId, queue);
 		}
 
-		// PERF: Push the entire batch request instead of unrolling into individual
-		// mutation objects. This eliminates significant allocation overhead.
 		if (queue.length < MAX_PENDING_PER_CHUNK) {
 			queue.push(req);
 		}
@@ -365,7 +320,6 @@ export function handleMutateBatch(req: LightMutateBatchRequest): void {
 			muts[i + 4],
 		);
 
-		// PERF: use forEach instead of for..of to avoid iterator allocation
 		dirty.forEach((slot) => {
 			_dirtyScratch.add(slot);
 		});
@@ -394,8 +348,6 @@ function handleSkyReconcile(req: LightSkyReconcileRequest): void {
 	if (!state.registry) return;
 	const dirty = _dirtyScratch;
 	dirty.clear();
-	// forEach, not for..of: iterating DirtySlotSet allocates an iterator
-	// object per loop (it ships forEach precisely to avoid that).
 	lightSkyReconcile(state.registry, req.headerSlot).forEach((slot) => {
 		dirty.add(slot);
 	});
@@ -413,7 +365,6 @@ function handlePropagateDeferred(req: LightPropagateDeferredRequest): void {
 
 	if (!view) {
 		if (pendingDeferredSeeds.size < MAX_PENDING_SEEDS) {
-			// PERF: Store request directly instead of building { queue, length } object
 			pendingDeferredSeeds.set(req.chunkId, req);
 		}
 		return;
@@ -441,7 +392,6 @@ export const LightTaskHandlers = {
 	handleAddEmission,
 	handleSkyReconcile,
 	handlePropagateDeferred,
-	// Test-only helpers — not used from chunk.worker.ts at runtime.
 	_resetStateForTests(): void {
 		state.registry = null;
 		pendingMutations.clear();
@@ -452,7 +402,5 @@ export const LightTaskHandlers = {
 	},
 };
 
-// Export a tiny runtime tag so the chunk.worker.ts switch can detect that
-// this module is loaded and the header SAB is initialised.
 export const LIGHT_HEADER_ROW_SIZE_EXPORT = LIGHT_HEADER_ROW_SIZE;
 export const MAX_HEADER_SLOTS_EXPORT = MAX_HEADER_SLOTS;

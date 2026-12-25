@@ -9,8 +9,6 @@ export function scheduleChunkAndNeighborsRemesh(
 ): void {
 	scheduleRemesh(chunk, chunk.lodLevel === 0);
 
-	// Deferred healing coalesces repeated border updates. When unavailable,
-	// use the immediate scheduler to preserve the original behavior.
 	const heal = scheduleHealRemesh ?? scheduleRemesh;
 
 	scheduleNeighbor(chunk.getNeighbor(-1, 0, 0), heal);

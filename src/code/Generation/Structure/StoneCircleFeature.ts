@@ -22,11 +22,6 @@ const TEMPERATE_BIOMES = new Set([
 	BIOME_ID.PINE_FOREST,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const STONE_CIRCLE_REGION: RegionConfig = {
 	regionSize: 14,
 	magicA: 9212345678,
@@ -96,9 +91,7 @@ export class StoneCircleFeature implements IWorldFeature {
 				Math.abs(getPRNGBySeed(i * 53, seed)) % 2 === 0
 					? BlockType.Cobblestone03
 					: BlockType.MossyCobble;
-			// upright slab (1xNx1) on its own conformed base
 			b.column(stoneX, ground, stoneZ, stoneHeight, blockType);
-			// occasional capstone
 			if (Math.abs(getPRNGBySeed(i * 71, seed)) % 3 === 0) {
 				b.set(stoneX, ground + stoneHeight, stoneZ, BlockType.MossyCobble);
 			}

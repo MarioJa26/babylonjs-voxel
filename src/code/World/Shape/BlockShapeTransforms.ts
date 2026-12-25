@@ -91,12 +91,6 @@ export const transformBox = (
 	};
 };
 
-/**
- * Transforms a face mask using the same rotation and vertical flip applied
- * to its corresponding geometry.
- *
- * This function is only used to initialize FACE_MASK_TRANSFORM_LUT.
- */
 const transformFaceMaskSlow = (
 	faceMask: number,
 	rotation: number,
@@ -213,11 +207,6 @@ export const getTransformedShapeBoxes = (
 	const relevantState = getRelevantStateForShape(blockState, shape);
 	const canCache = areShapesInitialized();
 
-	/*
-	 * Multiplication avoids the collisions caused by truncating blockId to
-	 * 16 bits. This remains an exact integer while blockId is comfortably
-	 * below Number.MAX_SAFE_INTEGER / 64.
-	 */
 	const cacheKey = blockId * 64 + relevantState;
 
 	if (canCache) {
@@ -257,10 +246,6 @@ export const getTransformedShapeBoxes = (
 	const hasSlice = slice !== 0;
 	const sliceScale = slice * 0.125;
 
-	/*
-	 * Preserve the existing behavior: slice orientation is based on the raw
-	 * state bits rather than the shape-gated rotation and flip settings.
-	 */
 	const sliceRotation = blockState & 7;
 	const sliceAxis = hasSlice ? getSliceAxis(sliceRotation) : 1;
 	const sliceFlipped = hasSlice && (sliceRotation & 4) !== 0;

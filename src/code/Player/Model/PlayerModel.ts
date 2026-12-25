@@ -17,15 +17,12 @@ import {
 	type SunLightState,
 } from "@/code/World/Shader/SunLightState";
 
-// Rig metrics must precede constants derived from them.
 export const PLAYER_MODEL_HEIGHT = 1.8;
 
-/** Meters per skin pixel. The rig is 32 pixels tall. */
 const PX = PLAYER_MODEL_HEIGHT / 32;
 const INV_SKIN_SIZE = 1 / 64;
 const HALF_PLAYER_MODEL_HEIGHT = PLAYER_MODEL_HEIGHT * 0.5;
 
-/** Part IDs stored in normal.x for the animation shader. */
 const PART_STATIC = 0;
 const PART_ARM_L = 1;
 const PART_ARM_R = 2;
@@ -33,27 +30,13 @@ const PART_LEG_L = 3;
 const PART_LEG_R = 4;
 const PART_HEAD = 5;
 
-/**
- * Model-space pivot lines using the feet-origin convention.
- *
- * The origin offset is added when the geometry is built, so the baked pivots
- * are correct for both feet-origin and center-origin rigs.
- */
 const SHOULDER_PIVOT_Y = 24 * PX;
 const HIP_PIVOT_Y = 12 * PX;
 
-/** Maximum limb swing angle, in radians, at amplitude 1. */
 const SWING_MAX = 0.75;
 
-/** Peak right-arm raise, in radians, at the middle of a punch. */
 const PUNCH_MAX_ANGLE = 1.15;
 
-/**
- * Positions and rotates an item so it follows the animated right hand.
- *
- * The mesh is positioned relative to the camera because HeldItemView renders
- * it using a camera-relative view-projection matrix.
- */
 export function setRigHeldItemTransform(
 	item: Mesh,
 	body: Mesh,
@@ -66,10 +49,6 @@ export function setRigHeldItemTransform(
 ): void {
 	const swing = -Math.sin(phase) * SWING_MAX * amp;
 
-	/*
-	 * The total hand angle mirrors the rig shader's right-arm rotation:
-	 * walk swing plus the forward punch raise.
-	 */
 	const punchCurve = punchT >= 0 && punchT < 1 ? Math.sin(punchT * Math.PI) : 0;
 
 	const theta = swing - punchCurve * PUNCH_MAX_ANGLE;
@@ -102,29 +81,8 @@ export function setRigHeldItemTransform(
 	item.rotation.set(theta, yaw, 0);
 }
 
-// ─── Rig shader sources ─────────────────────────────────────────────────────
-//
-// The rig is textured and lit by the world's sun. Brightness comes from the
-// voxel light the rig stands in (uLightColor) plus a directional term and
-// the per-face shading the world mesher uses.
-//
-// Per-frame animation trigonometry runs on the CPU.
-//
-// uAnim:
-// [sin(walkSwing), sin(headPitch), cos(headPitch), cos(walkSwing)]
-//
-// uPunch:
-// [sin(punchAngle), cos(punchAngle)]
-//
-// Vertex metadata is stored in the color attribute:
-// x = part ID
-// y = pivot Y
-// z = swing sign
-//
-// The normal attribute carries the real face normal, so the rig can be lit
-// directionally like the terrain.
 
-const RIG_VERTEX_WGSL = /* wgsl */ `
+const RIG_VERTEX_WGSL = `
 struct VSOut {
     @builtin(position) pos : vec4<f32>,
     @location(0) vUV : vec2<f32>,
@@ -219,7 +177,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const RIG_FRAGMENT_WGSL = /* wgsl */ `
+const RIG_FRAGMENT_WGSL = `
 struct VSOut {
     @builtin(position) pos : vec4<f32>,
     @location(0) vUV : vec2<f32>,
@@ -265,18 +223,10 @@ fn mainFragment(
 }
 `;
 
-/**
- * Minecraft-style player rig built from textured boxes and a 64×64 skin.
- */
 export const PLAYER_SKIN_PATH = "/texture/player/skin.png";
 
-/**
- * Vertical offset from the controller's mid-body origin used to sample voxel
- * lighting. Chest height avoids sampling inside a low ceiling while jumping.
- */
 export const PLAYER_LIGHT_SAMPLE_Y_OFFSET = 0.5;
 
-// ─── Skin atlas layout ──────────────────────────────────────────────────────
 
 type UvRect = readonly [u0: number, v0: number, u1: number, v1: number];
 
@@ -318,38 +268,16 @@ function createLimbUv(offsetX: number, offsetY: number): UvSet {
 	};
 }
 
-/**
- * Samples the centers of the outermost texels in each region.
- *
- * This prevents nearest-filter sampling from selecting adjacent transparent
- * texels, whose black RGB becomes visible because the shader outputs alpha 1.
- *
- * A smaller margin still leaves the face's edge close enough to a texel
- * boundary that the rasteriser's interpolation error can cross it, so this
- * has to be a full half texel rather than a hair.
- */
 const REGION_MARGIN_TEXELS = 0.5;
 
-/** The block atlas is 16x16 tiles of 25 texels. */
 const ATLAS_TEXEL_SIZE = 400;
 
-/*
- * Standard Minecraft skin layout.
- *
- * The head, torso, right arm and right leg use their classic positions. The
- * left limbs live in the y=48-64 row, which is where every standard skin
- * puts them — a remote player's skin is uploaded as-is, so reading the left
- * limbs from anywhere else leaves those regions empty and the arm and leg
- * render solid black.
- */
 const ARM_L_UV = createLimbUv(32, 48);
 const ARM_R_UV = createLimbUv(40, 16);
 const LEG_L_UV = createLimbUv(16, 48);
 const LEG_R_UV = createLimbUv(0, 16);
 
-// ─── Box builder ────────────────────────────────────────────────────────────
 
-/** [partId, pivotY, swingSign] stored in every vertex normal. */
 type PartMeta = readonly [partId: number, pivotY: number, swingSign: number];
 
 const STATIC_META: PartMeta = [PART_STATIC, 0, 0];
@@ -371,9 +299,6 @@ interface MeshData {
 	indices: Uint32Array;
 	uvs?: Float32Array;
 
-	/**
-	 * Per-vertex animation metadata: part id, pivot Y and swing sign.
-	 */
 	colors: Float32Array;
 }
 
@@ -472,7 +397,6 @@ function appendBox(
 		vertexBase += 4;
 	};
 
-	// +X face, skin "left".
 	appendFace(
 		uv?.left,
 		[1, 0, 0],
@@ -490,7 +414,6 @@ function appendBox(
 		z1,
 	);
 
-	// -X face, skin "right".
 	appendFace(
 		uv?.right,
 		[-1, 0, 0],
@@ -508,7 +431,6 @@ function appendBox(
 		z0,
 	);
 
-	// +Y face.
 	appendFace(
 		uv?.top,
 		[0, 1, 0],
@@ -526,7 +448,6 @@ function appendBox(
 		z0,
 	);
 
-	// -Y face.
 	appendFace(
 		uv?.bottom,
 		[0, -1, 0],
@@ -544,7 +465,6 @@ function appendBox(
 		z1,
 	);
 
-	// +Z face.
 	appendFace(
 		uv?.front,
 		[0, 0, 1],
@@ -562,7 +482,6 @@ function appendBox(
 		z1,
 	);
 
-	// -Z face.
 	appendFace(
 		uv?.back,
 		[0, 0, -1],
@@ -626,10 +545,6 @@ function computePlayerRigData(origin: RigOrigin): MeshData {
 		colors: [],
 	};
 
-	/*
-	 * World bodies anchor at the character controller's mid-body position.
-	 * Feet-origin previews retain the original small floor alignment offset.
-	 */
 	const yOffset = origin === "center" ? -HALF_PLAYER_MODEL_HEIGHT : -0.1;
 
 	const shoulderY = SHOULDER_PIVOT_Y + yOffset;
@@ -645,10 +560,6 @@ function computePlayerRigData(origin: RigOrigin): MeshData {
 
 	const rightLegMeta: PartMeta = [PART_LEG_R, hipY, 1];
 
-	/*
-	 * Append directly instead of allocating a temporary parts array and
-	 * cloning every part with object spread.
-	 */
 	appendPlayerPart(
 		output,
 		0,
@@ -729,18 +640,9 @@ function computePlayerRigData(origin: RigOrigin): MeshData {
 	return toMeshData(output);
 }
 
-/*
- * Geometry is identical for every rig of a given origin. There are only two
- * possible origins, so direct slots are faster and simpler than a Map.
- */
 let feetRigData: MeshData | null = null;
 let centerRigData: MeshData | null = null;
 
-/**
- * Returns merged player-rig geometry.
- *
- * Callers must not mutate the returned typed arrays.
- */
 export function buildPlayerRigData(origin: RigOrigin = "feet"): MeshData {
 	if (origin === "center") {
 		if (centerRigData === null) {
@@ -757,12 +659,6 @@ export function buildPlayerRigData(origin: RigOrigin = "feet"): MeshData {
 	return feetRigData;
 }
 
-/**
- * Builds the thin reference slab displayed below the preview model.
- *
- * atlasRect contains final normalized atlas coordinates:
- * [u0, vLow, u1, vHigh].
- */
 export function buildFloorSlabData(
 	width = 1,
 	atlasRect?: readonly [number, number, number, number],
@@ -812,7 +708,6 @@ export function buildFloorSlabData(
 	return toMeshData(output);
 }
 
-// ─── Factories and texture caches ──────────────────────────────────────────
 
 export function createPlayerRigMesh(
 	engine: EngineContext,
@@ -852,7 +747,6 @@ function getFallbackTexture(engine: EngineContext): Texture2D {
 	return texture;
 }
 
-/** Returns the shared opaque-white fallback for one engine. */
 export function getRigFallbackTexture(engine: EngineContext): Texture2D {
 	return getFallbackTexture(engine);
 }
@@ -871,24 +765,16 @@ export function loadPlayerSkin(engine: EngineContext): Promise<Texture2D> {
 
 	skinCache.set(engine, promise);
 
-	/*
-	 * Attach a rejection handler so an unused cached promise does not produce
-	 * an unhandled rejection. The original promise remains rejected, allowing
-	 * applyRigSkin and external callers to handle the failure normally.
-	 */
 	void promise.catch(ignoreError);
 
 	return promise;
 }
 
 function ignoreError(): void {
-	// Intentionally empty.
 }
 
-/** uAnim rest value: [sin(swing), sin(pitch), cos(pitch), cos(swing)]. */
 const REST_ANIM: readonly number[] = [0, 0, 1, 1];
 
-/** uPunch rest value: [sin(angle), cos(angle)]. */
 const REST_PUNCH: readonly number[] = [0, 1];
 
 interface RigAnimState {
@@ -896,30 +782,15 @@ interface RigAnimState {
 	amp: number;
 	pitch: number;
 
-	/**
-	 * Punch curve from 0 at rest to 1 at the peak.
-	 */
 	punch: number;
 }
 
-/**
- * Last-written animation state by material.
- *
- * WeakMap prevents disposed materials from being retained.
- */
 const rigAnimStates = new WeakMap<ShaderMaterial, RigAnimState>();
 
 function alwaysAlive(): boolean {
 	return true;
 }
 
-/**
- * Binds a fallback texture synchronously and then replaces it with the
- * loaded skin.
- *
- * The rig uniforms are seeded by createRigShaderMaterial, which every rig
- * material comes from.
- */
 export function applyRigSkin(
 	engine: EngineContext,
 	material: ShaderMaterial,
@@ -953,37 +824,19 @@ export function applyRigSkin(
 		});
 }
 
-// ─── Lighting ───────────────────────────────────────────────────────────────
 
 const WHITE_LIGHT_COLOR: readonly [number, number, number] = [1, 1, 1];
 
-/*
- * Reused result buffers. Consumers must use returned values immediately and
- * must not retain or mutate them.
- */
 const lightColorScratch: [number, number, number] = [0, 0, 0];
 
 const lightColorUniformScratch = [0, 0, 0];
 
-/**
- * Scratch for the shared sun-light computation.
- */
 const sunStateScratch: SunLightState = { x: 0, y: 1, z: 0, intensity: 1 };
 
 const rigSunDirectionScratch = [0, 1, 0];
 
-/**
- * Diffuse darkening per unit wetness, matching the terrain shaders' rain
- * shading so entities dim like the ground they stand on.
- */
 const WET_DIFFUSE_DARKENING = 0.35;
 
-/**
- * Converts packed voxel light, sky << 4 | block, into an RGB light color.
- *
- * `wetness` (0..1) applies the same rain dimming as the terrain shaders.
- * Callers that are not standing in the world (HUD previews) omit it.
- */
 export function packedLightToLightColor(
 	packed: number,
 	wetness = 0,
@@ -999,10 +852,6 @@ export function packedLightToLightColor(
 
 	const wetScale = 1 - wetness * WET_DIFFUSE_DARKENING;
 
-	/*
-	 * Calculate channels directly instead of allocating a closure for every
-	 * light update.
-	 */
 	lightColorScratch[0] =
 		Math.min(1, Math.max(0.2, skyScale + block * 0.9)) * wetScale;
 
@@ -1015,9 +864,6 @@ export function packedLightToLightColor(
 	return lightColorScratch;
 }
 
-/**
- * Creates the textured material used by player rigs.
- */
 export function createRigShaderMaterial(name: string): ShaderMaterial {
 	const material = createShaderMaterial({
 		name,
@@ -1056,12 +902,6 @@ export function createRigShaderMaterial(name: string): ShaderMaterial {
 		backFaceCulling: true,
 	});
 
-	/*
-	 * Seed every uniform the fragment shader reads. The shader normalizes
-	 * the light direction, so an unset (0, 0, 0) vector would produce NaN
-	 * and the material would render black until something pushed the
-	 * lighting.
-	 */
 	setShaderUniform(material, "uLightColor", WHITE_LIGHT_COLOR);
 	setShaderUniform(material, "uAnim", REST_ANIM);
 	setShaderUniform(material, "uPunch", REST_PUNCH);
@@ -1087,21 +927,9 @@ export function setRigLightColor(
 
 	setShaderUniform(material, "uLightColor", lightColorUniformScratch);
 
-	/*
-	 * The rig is lit by the same sun as the terrain, so the sun state is
-	 * pushed alongside the voxel light colour. Every rig updates its light
-	 * colour whenever the voxel it stands in changes, which is often
-	 * enough for the slowly moving sun.
-	 */
 	setRigSunUniforms(material);
 }
 
-/**
- * Pushes the world's sun direction and intensity to a rig material.
- *
- * The rig uses the same sun as the terrain, so it has to be lit by the same
- * values the chunk mesher publishes.
- */
 function setRigSunUniforms(material: ShaderMaterial): void {
 	const sun = computeSunLightState(sunStateScratch);
 
@@ -1114,24 +942,15 @@ function setRigSunUniforms(material: ShaderMaterial): void {
 	setShaderUniform(material, "brightness", SETTING_PARAMS.BRIGHTNESS);
 }
 
-// ─── Animation ──────────────────────────────────────────────────────────────
 
-/** Radians of walk-stride phase accumulated per meter traveled. */
 export const WALK_STRIDE_FACTOR = 1.8;
 
-/** Horizontal speed at which the swing reaches full amplitude. */
 export const WALK_REF_SPEED = 3;
 
-/** Head-pitch clamp in radians, approximately ±69 degrees. */
 export const HEAD_PITCH_LIMIT = 1.2;
 
-/** Full punch duration in seconds. */
 export const PUNCH_DURATION_S = 0.32;
 
-/*
- * Reused uniform buffers. setShaderUniform is expected to copy their values
- * synchronously, matching the existing lite API contract.
- */
 const punchUniformScratch = [0, 1];
 const animUniformScratch = [0, 0, 1, 1];
 
@@ -1160,10 +979,6 @@ function writeRigAnim(material: ShaderMaterial, state: RigAnimState): void {
 	animUniformScratch[0] = Math.sin(swing);
 	animUniformScratch[3] = Math.cos(swing);
 
-	/*
-	 * Preserve the shader's all-zero early-out convention at exact rest while
-	 * retaining a valid cosine for nonzero head pitch.
-	 */
 	if (state.pitch === 0) {
 		animUniformScratch[1] = 0;
 		animUniformScratch[2] = 1;
@@ -1176,9 +991,6 @@ function writeRigAnim(material: ShaderMaterial, state: RigAnimState): void {
 	setShaderUniform(material, "uAnim", animUniformScratch);
 }
 
-/**
- * Drives walk animation. Amplitude is clamped to [0, 1].
- */
 export function setRigWalk(
 	material: ShaderMaterial,
 	phase: number,
@@ -1198,11 +1010,6 @@ export function setRigWalk(
 	writeRigAnim(material, state);
 }
 
-/**
- * Tilts the head with the camera.
- *
- * Positive pitch looks downward.
- */
 export function setRigHeadPitch(material: ShaderMaterial, pitch: number): void {
 	const clampedPitch = Math.min(
 		HEAD_PITCH_LIMIT,
@@ -1220,12 +1027,6 @@ export function setRigHeadPitch(material: ShaderMaterial, pitch: number): void {
 	writeRigAnim(material, state);
 }
 
-/**
- * Raises the right arm for a punch or mining strike.
- *
- * punchT is normalized progress in [0, 1). Values outside that range produce
- * the rest pose.
- */
 export function setRigPunch(material: ShaderMaterial, punchT: number): void {
 	const curve = punchT >= 0 && punchT < 1 ? Math.sin(punchT * Math.PI) : 0;
 
@@ -1237,10 +1038,6 @@ export function setRigPunch(material: ShaderMaterial, punchT: number): void {
 
 	state.punch = curve;
 
-	/*
-	 * A negative angle raises the arm forward. The shader combines this
-	 * rotation with the right arm's walk rotation.
-	 */
 	const angle = curve * PUNCH_MAX_ANGLE;
 
 	punchUniformScratch[0] = -Math.sin(angle);

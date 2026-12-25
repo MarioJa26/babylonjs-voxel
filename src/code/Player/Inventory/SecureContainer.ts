@@ -7,14 +7,6 @@ import {
 } from "./SecureContainerLayout";
 import type { SavedInventoryItem } from "./Types/InventoryTypes";
 
-/**
- * Slots that survive death.
- *
- * Mirrors `Equipment`: slots live outside the inventory grid (row 200+), are
- * registered as equipment slots so dropping an item clears the right slot,
- * and never become `PlayerInventory.currentlyHoveredSlot`. Slot count grows
- * with character level; locked slots stay visible but refuse items.
- */
 export type SavedSecureState = {
 	slots: ({ index: number } & SavedInventoryItem)[];
 };
@@ -46,7 +38,6 @@ export class SecureContainer {
 		this.#onUnlockedChanged = handler;
 	}
 
-	/** Unlock slots for a level. Locked slots never hold an item. */
 	public setLevel(level: number): void {
 		const next = secureSlotCountForLevel(level);
 		if (next === this.#unlockedCount) return;
@@ -54,9 +45,7 @@ export class SecureContainer {
 		this.#onUnlockedChanged?.();
 	}
 
-	// ─── Persistence ───
 
-	/** Only occupied slots are stored - this saves on every inventory change. */
 	public getSavedState(): SavedSecureState {
 		const slots: ({ index: number } & SavedInventoryItem)[] = [];
 
@@ -78,10 +67,6 @@ export class SecureContainer {
 		return { slots };
 	}
 
-	/**
-	 * Tolerant restore, like `Equipment`: unknown indexes or item ids are
-	 * skipped rather than aborting the whole save.
-	 */
 	public restoreSavedState(saved: unknown): boolean {
 		if (saved === null || typeof saved !== "object") return false;
 		const candidate = (saved as Partial<SavedSecureState>).slots;

@@ -1,12 +1,3 @@
-/**
- * The mod loadout panel: 8 general + 4 QoL slots, a capacity bar, and the
- * owned-mods list.
- *
- * Click an owned mod to equip it into the first accepting slot (utility mods
- * prefer the QoL row); click an equipped slot to unequip. Non-blocking
- * overlay like the inventory: the world keeps running, only the mouse is
- * freed. Escape closes it.
- */
 import {
 	closeUi,
 	isUiOpen,

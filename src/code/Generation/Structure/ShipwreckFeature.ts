@@ -21,11 +21,6 @@ const COASTAL_BIOMES = new Set([
 	BIOME_ID.TIDAL_FLATS,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const SHIPWRECK_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 343434434,
@@ -87,14 +82,12 @@ export class ShipwreckFeature implements IWorldFeature {
 		const baseY = b.footprintGround(cx, cz, hx, hz).min;
 		const rot = Math.abs(getPRNGBySeed(region.regionHash, seed)) % 4;
 
-		// hull sides (skip the very bow/stern for a tapered look)
 		for (let dx = -hx + 1; dx <= hx - 1; dx++) {
 			for (let dy = 0; dy <= 2; dy++) {
 				b.set(cx + dx, baseY + dy, cz - hz, BlockType.WoodPlankWall);
 				b.set(cx + dx, baseY + dy, cz + hz, BlockType.WoodPlankWall);
 			}
 		}
-		// deck
 		b.box(
 			cx - hx + 1,
 			baseY + 3,
@@ -104,7 +97,6 @@ export class ShipwreckFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.WoodPlanks,
 		);
-		// broken hull bottom
 		b.box(
 			cx - hx + 1,
 			baseY - 1,
@@ -115,7 +107,6 @@ export class ShipwreckFeature implements IWorldFeature {
 			BlockType.WoodPlankWall,
 		);
 
-		// mast + crossbeam
 		const mastX = cx + (rot % 2 === 0 ? 0 : hx - 2);
 		b.column(mastX, baseY + 4, cz, 6, BlockType.RoughWood);
 		b.box(
@@ -128,7 +119,6 @@ export class ShipwreckFeature implements IWorldFeature {
 			BlockType.RoughWood,
 		);
 
-		// a couple of broken ribs poking out
 		for (const off of [-2, 2]) {
 			b.set(cx + off, baseY + 4, cz - hz, BlockType.RoughWood);
 			b.set(cx + off, baseY + 4, cz + hz, BlockType.RoughWood);

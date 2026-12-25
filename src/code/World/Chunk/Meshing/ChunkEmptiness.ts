@@ -1,10 +1,3 @@
-﻿// ---------------------------------------------------------------------------
-// ChunkEmptiness: mesh-skippability predicates.
-//
-// Uniform air produces no mesh. A uniformly opaque full-cube chunk can also
-// skip meshing when its three negative-axis neighbors are uniformly opaque,
-// because those neighbors close every boundary face owned by this chunk.
-// ---------------------------------------------------------------------------
 
 import {
 	FLAG_GREEDY,
@@ -24,10 +17,6 @@ export function isCompletelyEmptyChunk(chunk: Chunk): boolean {
 	return chunk.isUniform && chunk.uniformBlockId === 0;
 }
 
-/**
- * Returns whether the packed block is classified by the mesher as an opaque,
- * greedy full cube with no transparent or partial-shape geometry.
- */
 export function isOpaqueCubePacked(packed: number): boolean {
 	const flags = getFlagsFromCombined(getCachedFlagsAndId(packed));
 
@@ -37,10 +26,6 @@ export function isOpaqueCubePacked(packed: number): boolean {
 	);
 }
 
-/**
- * Returns whether the specified chunk exists, has usable voxel data, and is
- * uniformly filled with an opaque full-cube block.
- */
 export function isUniformOpaqueCubeNeighbor(
 	cx: number,
 	cy: number,
@@ -60,10 +45,6 @@ export function isUniformOpaqueCubeNeighbor(
 	return isOpaqueCubePacked(neighbor.uniformBlockId);
 }
 
-/**
- * Returns whether meshing a uniformly solid chunk can be skipped because all
- * faces owned by the chunk are fully occluded.
- */
 export function isUniformSolidMeshSkippable(chunk: Chunk): boolean {
 	if (!chunk.isUniform) {
 		return false;

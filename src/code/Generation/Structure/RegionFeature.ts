@@ -5,11 +5,8 @@ export interface RegionConfig {
 	magicA: number;
 	magicB: number;
 	spawnChance: number;
-	/** true = `hash % 100 >= chance` early-return; false = `hash % 100 < chance` block-wrap */
 	earlyReturn: boolean;
-	/** Hash offset for X center (default 0 = regionHash) */
 	offsetSeedX?: number;
-	/** Hash offset for Z center (default 1 = regionHash+1) */
 	offsetSeedZ?: number;
 }
 
@@ -57,10 +54,6 @@ export function computeRegion(
 	};
 }
 
-// PERF: module-level scratch. Every call site consumes the returned bounds
-// synchronously (AABB gate / loop clamps) and no feature nests another
-// chunkWorldBounds() call while holding a reference, so one shared object
-// replaces ~925 fresh literals per generated chunk-layer.
 const _chunkBoundsScratch: {
 	minX: number;
 	maxX: number;

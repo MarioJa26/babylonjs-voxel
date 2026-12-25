@@ -11,19 +11,16 @@ export class Crosshair {
 		this.#ui = new CrosshairUI(options);
 		this.#highlight = new BlockHighlight();
 
-		// Pointer lock requires a user gesture; at startup it will reject — ignore.
 		document
 			.querySelector("canvas")
 			?.requestPointerLock?.()
 			?.catch?.(() => {});
 	}
 
-	/** Set the pre-computed pick target hit from PlayerLoopController. */
 	public setTargetHit(hit: BlockRaycastHit | null): void {
 		this.#highlight.setHit(hit);
 	}
 
-	// ─── UI delegation ───────────────────────────────────────────────────────
 
 	setCrosshair(id: string): void {
 		this.#ui.setCrosshair(id);

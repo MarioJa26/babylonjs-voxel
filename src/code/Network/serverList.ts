@@ -1,10 +1,3 @@
-// ---------------------------------------------------------------------------
-// serverList — persistence helpers for the multiplayer server list and the
-// local player name. Extracted from MainMenu so non-UI code (e.g. TestScene)
-// can read them without pulling in the whole menu.
-//
-// This module uses localStorage (main-thread only).
-// ---------------------------------------------------------------------------
 
 export interface SavedServer {
 	name: string;
@@ -46,7 +39,6 @@ export function removeServer(url: string): void {
 	localStorage.setItem(SERVER_LIST_KEY, JSON.stringify(servers));
 }
 
-/** Find a saved server by its display name (the /server/<name> token). */
 export function findSavedServerByName(name: string): SavedServer | undefined {
 	return getSavedServers().find((s) => s.name === name);
 }

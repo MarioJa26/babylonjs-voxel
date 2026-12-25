@@ -51,10 +51,6 @@ interface SliderOptions {
 	readonly format: (value: number) => string;
 	readonly onInput: (value: number) => void;
 	readonly step?: number;
-	/**
-	 * Apply onInput when the drag ends instead of on every input event.
-	 * Used by settings that rebuild chunk rings / far-tile ladders.
-	 */
 	readonly commitOnly?: boolean;
 }
 
@@ -291,10 +287,6 @@ export class PauseMenu {
 			});
 	};
 
-	/**
-	 * Deduplicates concurrent saves. A Save Game click and a Main Menu click
-	 * cannot start two full world flushes at the same time.
-	 */
 	private saveAll(): Promise<void> {
 		if (this.savePromise !== null) {
 			return this.savePromise;
@@ -358,7 +350,6 @@ export class PauseMenu {
 		saveGameSettings(settings);
 	}
 
-	/** Persist one LOD-band offset so it survives a reload. */
 	private persistLodOffset(key: LodOffsetKey, value: number): void {
 		const settings = loadGameSettings();
 		settings.lodOffsets = { ...settings.lodOffsets, [key]: value };
@@ -505,8 +496,6 @@ export class PauseMenu {
 				if (engine) {
 					const dpr =
 						typeof window === "undefined" ? 1 : window.devicePixelRatio || 1;
-					// maxDevicePixelRatio is mutable at runtime; the surface
-					// (and every surface-sized target) follows the resize.
 					engine.maxDevicePixelRatio = dpr * scale;
 					resizeEngine(engine);
 				}
@@ -518,12 +507,6 @@ export class PauseMenu {
 			label: "MSAA 4x (applies next load)",
 			initialValue: SETTING_PARAMS.ENABLE_MSAA,
 			onInput: (value) => {
-				/*
-				 * The sample count is baked into the WebGPU surface and every
-				 * pipeline, so this cannot apply live. Persist it and leave
-				 * SETTING_PARAMS alone so the HUD keeps reporting the MSAA
-				 * actually in use this session.
-				 */
 				this.persistSetting("msaaEnabled", value);
 			},
 		});
@@ -532,7 +515,6 @@ export class PauseMenu {
 			label: "Reflections & Normal Maps",
 			initialValue: SETTING_PARAMS.ENABLE_DETAILED_LIGHTING,
 			onInput: (value) => {
-				// Swaps prebuilt shader variants on live meshes; no reload.
 				setDetailedLightingEnabled(value);
 				refreshHeldItemLightingMaterials();
 				this.persistSetting("detailedLightingEnabled", value);
@@ -638,11 +620,6 @@ export class PauseMenu {
 		return container;
 	}
 
-	/**
-	 * Collapsible crosshair subsection (one layer deeper) so the 200-style
-	 * grid, swatches and sliders don't dominate the Settings panel.
-	 * Every change applies live to the HUD and persists to GameSettings.
-	 */
 	private createCrosshairSection(): HTMLElement {
 		ensureCrosshairOptionStyles();
 
@@ -717,10 +694,6 @@ export class PauseMenu {
 		return section;
 	}
 
-	/**
-	 * Coalesces multiple range-input events into one chunk scan per animation
-	 * frame and always uses the latest horizontal and vertical distances.
-	 */
 	private scheduleChunkUpdate(): void {
 		if (this.chunkUpdateFrame !== null) {
 			return;
@@ -760,7 +733,6 @@ export class PauseMenu {
 		sliderContainer.style.gap = "6px";
 		sliderContainer.style.width = "100%";
 
-		// Separate row for the setting name and current value.
 		const header = document.createElement("div");
 		header.className = "slider-header";
 		header.style.display = "flex";
@@ -789,7 +761,6 @@ export class PauseMenu {
 		slider.step = String(options.step ?? 1);
 		slider.style.width = "100%";
 
-		// Connect the visible label to the range input.
 		const sliderId = `pause-slider-${PauseMenu.nextSliderId++}`;
 		slider.id = sliderId;
 		label.htmlFor = sliderId;
@@ -823,11 +794,6 @@ export class PauseMenu {
 				valueDisplay.textContent = options.format(value);
 			}
 
-			/*
-			 * Commit-only sliders wait for the drag to end: every applied
-			 * value rebuilds chunk rings and far-tile ladders, which is far
-			 * too heavy to do once per frame while dragging.
-			 */
 			if (!options.commitOnly) {
 				apply();
 			}
@@ -869,7 +835,6 @@ export class PauseMenu {
 		toggle.type = "checkbox";
 		toggle.checked = options.initialValue;
 
-		// Connect the visible label to the checkbox input.
 		const toggleId = `pause-toggle-${PauseMenu.nextSliderId++}`;
 		toggle.id = toggleId;
 		label.htmlFor = toggleId;

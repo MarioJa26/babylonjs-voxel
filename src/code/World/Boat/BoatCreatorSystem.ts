@@ -180,10 +180,6 @@ export function tryCreateBoatFromMarker(
 		boatChunk = new BoatChunk(localBlocks, localCenter);
 	}
 
-	/*
-	 * Capture everything needed above before mutating the world. This prevents
-	 * a partially constructed BoatChunk from reading blocks after removal.
-	 */
 	for (let i = 0; i < hullBlocks.length; i++) {
 		const block = hullBlocks[i];
 		setBlock(block.x, block.y, block.z, BlockType.Air, 0);
@@ -218,10 +214,6 @@ function collectConnectedHullBlocks(
 	const visited = new Set<string>();
 	const blocks: VoxelBlock[] = [];
 
-	/*
-	 * Mark a coordinate visited before checking or enqueueing it. Boundary air
-	 * blocks can otherwise be queried repeatedly from several hull blocks.
-	 */
 	const tryEnqueue = (x: number, y: number, z: number): void => {
 		const key = `${x}|${y}|${z}`;
 
@@ -231,10 +223,6 @@ function collectConnectedHullBlocks(
 
 		visited.add(key);
 
-		/*
-		 * The marker is a separate helm block and must not be absorbed into
-		 * the hull if its ID is also present in sourceBlockIds.
-		 */
 		if (x === markerX && y === markerY && z === markerZ) {
 			return;
 		}

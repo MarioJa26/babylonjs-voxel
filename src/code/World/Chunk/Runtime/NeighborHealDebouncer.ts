@@ -1,18 +1,3 @@
-// ---------------------------------------------------------------------------
-// NeighborHealDebouncer: deferred neighbor-heal remesh coalescing (extracted
-// from ChunkWorkerPool — P2 load-burst coalescing).
-//
-// Every generated chunk schedules remeshes for its 6 face-neighbors. In a
-// load burst, chunk C therefore got one FULL heal remesh per late-arriving
-// neighbor (up to 6 extra mesh builds per chunk) even though only the last
-// one matters. Heals requested within HEAL_REMESH_DEBOUNCE_MS of each other
-// collapse into a single reschedule call per chunk. One pooled timer total —
-// no per-chunk timers.
-//
-// 300ms covers the observed terrain-generation wave cadence (~230-450ms
-// between bursts) so heals from consecutive waves coalesce into one rebuild
-// instead of landing as a second full mesh per chunk.
-// ---------------------------------------------------------------------------
 import type { Chunk } from "../Chunk";
 
 const HEAL_REMESH_DEBOUNCE_MS = 300;
@@ -34,8 +19,6 @@ export class NeighborHealDebouncer {
 			this.timer = null;
 			if (this.pending.size === 0) return;
 			for (const [c, p] of this.pending) {
-				// scheduleRemesh re-validates liveness/emptiness/in-flight state;
-				// the isLoaded check here just skips dead entries cheaply.
 				if (c.isLoaded) this.reschedule(c, p);
 			}
 			this.pending.clear();

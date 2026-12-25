@@ -90,18 +90,6 @@ type LightStorageSnapshot = {
 	blockStorageBytesPerElement: 1 | 2;
 };
 
-// ---------------------------------------------------------------------------
-// Chunk dispose hooks
-//
-// Other modules (worker pool, loading system) hold strong references to
-// Chunks in their internal queues. When a chunk is disposed we must give
-// those modules a chance to drop the reference, otherwise the chunk and
-// all of its voxel/light/palette SharedArrayBuffers stay alive forever.
-//
-// Hooks are registered via addChunkDisposeHook() at module load. They run
-// at the tail of Chunk.dispose(). Exceptions are logged but do not abort
-// the dispose itself.
-// ---------------------------------------------------------------------------
 export type ChunkDisposeHook = (chunk: Chunk) => void;
 const _chunkDisposeHooks = new Set<ChunkDisposeHook>();
 
@@ -125,41 +113,11 @@ export class Chunk {
 	public id: bigint = 0n;
 	public lodLevel = 0;
 
-	/**
-	 * LOD level the currently rendered mesh was actually built at.
-	 *
-	 * -1 means "no mesh applied yet" (never meshed, or the mesh was cleared
-	 * because the chunk turned out to be empty).
-	 *
-	 * WHY THIS EXISTS. `lodLevel` is the LOD the streaming controller DECIDED
-	 * the chunk should have, and it is assigned BEFORE the mesh for that LOD
-	 * has been rebuilt — so a chunk can claim lodLevel 0 while still
-	 * rendering its old LOD-3 mesh. Comparing `lodLevel` against the decision
-	 * therefore says nothing about what is on screen, and a rebuild that gets
-	 * lost leaves no trace: the chunk looks settled, and nothing re-queues it.
-	 *
-	 * `appliedMeshLod` is the ground truth for "what is on screen". A mismatch
-	 * (`appliedMeshLod >= 0 && appliedMeshLod !== lodLevel`) is the precise
-	 * stale-LOD condition, and it is what the streaming controller's refresh
-	 * path uses to re-queue a lost rebuild.
-	 */
 	public appliedMeshLod = -1;
 
-	/** LoadedChunkIndex bookkeeping (Phase 3.1): cell + dense slot, or null/-1. */
 	public loadedIndexCell: LoadedChunkCell | null = null;
 	public loadedIndexSlot = -1;
 
-	/**
-	 * Unload-batch membership stamp for O(1) isChunkInUnloadBatch.
-	 *
-	 * Holds the 1-based index (index + 1) of this chunk in the scheduler's
-	 * current unload batch, or 0 when it is not in the batch. The slot is set by
-	 * PrepareUnloadBatch on push and is NEVER cleaned up: a stale value is
-	 * harmless because the scheduler re-validates both the position
-	 * (>= unloadBatchIndex) and object identity, so a recycled chunk that
-	 * happens to carry an old slot answers false unless it genuinely sits in
-	 * the live batch tail. Reset on rehydrate purely for tidiness.
-	 */
 	public unloadBatchSlot = 0;
 
 	public static readonly SIZE = GenerationParams.CHUNK_SIZE;
@@ -172,15 +130,10 @@ export class Chunk {
 	private static allocPooledChunk(x: number, y: number, z: number): Chunk {
 		const c = takePooledChunk();
 		if (c !== undefined) {
-			// Rehydrate minimal fields – mirrors constructor without extra allocations.
-			// Private access from a static of the same class is legal TS, no casts needed.
-			// neighborRefs already nulled in dispose – keep the same 6-length array
-			// (fixed 6-null literal = PACKED_ELEMENTS, no holey-array penalties).
 			c.chunkX = x;
 			c.chunkY = y;
 			c.chunkZ = z;
 			c.id = packCoords(x, y, z);
-			// readonly: assigned at construction + pool rehydrate only
 			(c as any).numericId = Chunk._nextNumericId++;
 			c.resetLightState();
 			c.lightHeaderSlot = Chunk.allocLightHeaderSlot();
@@ -197,7 +150,6 @@ export class Chunk {
 			c.rerunRemeshAfterInflight = false;
 			c.meshRevision = 0;
 			c.appliedMeshLod = -1;
-			// blockRevision / generation keep their pooled values + bump on next loadFromStorage
 			c.loadedIndexCell = null;
 			c.loadedIndexSlot = -1;
 			c.unloadBatchSlot = 0;
@@ -227,11 +179,6 @@ export class Chunk {
 	}
 
 	public static obtain(x: number, y: number, z: number): Chunk {
-		// peekChunk, not getChunkFast: a miss here would cache the miss and
-		// evict a hot entry round-robin, then registerChunk →
-		// invalidateFastChunkCache would clear it again, leaving an empty slot.
-		// Streaming creates many chunks per frame, so every creation would evict
-		// one entry physics and meshing depend on.
 		const existing = peekChunk(x, y, z);
 		if (existing) return existing;
 		return Chunk.allocPooledChunk(x, y, z);
@@ -251,14 +198,6 @@ export class Chunk {
 		return this._isModified;
 	}
 	set isModified(v: boolean) {
-		/*
-		 * Add on the false→true transition only. setLight runs per voxel in the
-		 * light BFS, so an unconditional add hashed the chunk into the Set on
-		 * every write of something already present. Nothing removes a chunk from
-		 * persistDirtyChunks while leaving _isModified true (onChunksFlushed
-		 * guards on the flag, dispose() precedes pool rehydrate), so the
-		 * transition-only add cannot strand a modified chunk.
-		 */
 		if (v && !this._isModified) persistDirtyChunks.add(this);
 		this._isModified = v;
 	}
@@ -271,29 +210,9 @@ export class Chunk {
 	}
 	public persistenceRevision = 0;
 	public remeshQueued = false;
-	/**
-	 * Set when a remesh arrives for a chunk whose mesh was superseded while
-	 * the previous request was still in flight — the pool re-runs the remesh
-	 * once the in-flight key clears. Flag lives on the chunk (not a Map) to
-	 * avoid BigInt-keyed bookkeeping on the worker-message hot path.
-	 */
 	public rerunRemeshAfterInflight = false;
-	/** Monotonically increases whenever a new mesh is requested for this chunk. */
 	public meshRevision = 0;
-	/**
-	 * P2.4: Monotonically increases whenever the chunk's BLOCK content changes
-	 * (setBlock / loadFromStorage / loadLodOnlyFromStorage). Unlike
-	 * meshRevision — which also bumps on light-triggered remeshes — this only
-	 * moves when the data behind the border slabs actually changes, so the
-	 * ChunkWorker's slab cache can reuse block borders across relight rounds.
-	 */
 	public blockRevision = 0;
-	/**
-	 * P2.4: Monotonically stamped on every loadFromStorage. A chunk id is
-	 * derived from world coordinates and is reused when a chunk is disposed
-	 * and later re-created, so caches keyed by chunk id must also validate
-	 * this generation counter.
-	 */
 	public generation = 0;
 	private static _generationCounter = 0;
 
@@ -317,36 +236,14 @@ export class Chunk {
 		endChunkEditBatch(Chunk._lightPool);
 	}
 
-	/**
-	 * Begin collecting the dirty footprint of subsequent mutations.
-	 *
-	 * Distinct from `beginBlockEditBatch`, which controls WHEN the accumulated
-	 * lighting and remesh work is flushed. This controls what is REPORTED, so a
-	 * caller can learn which chunks were touched and schedule work itself —
-	 * one remesh per merged group, or ranged GPU updates — instead of only
-	 * being able to let the default flush happen.
-	 *
-	 * Nestable and independent; may be used with or without an edit batch.
-	 */
 	public static beginMutationScope(): void {
 		beginMutationScope();
 	}
 
-	/** End a mutation scope. See {@link beginMutationScope}. */
 	public static endMutationScope(): BlockMutationResult {
 		return endMutationScope();
 	}
 
-	// -------------------------------------------------------------------------
-	// Light-worker integration.
-	//
-	// Each loaded chunk owns a slot in a workspace-wide SharedArrayBuffer
-	// (Chunk.lightHeaderBuffer) that the worker reads on every BFS visit
-	// to learn the chunk's block-storage layout (uniform / palette /
-	// Uint8-vs-Uint16).  Slot allocation is done here; the pool's
-	// static onLightChunk* hooks translate these calls into broadcast
-	// postMessages.
-	// -------------------------------------------------------------------------
 
 	public static lightHeaderBuffer: SharedArrayBuffer | null = null;
 	public static lightHeaderView: LightHeaderView | null = null;
@@ -382,27 +279,8 @@ export class Chunk {
 		null;
 	public static onLightChunkDisposed: ((chunk: Chunk) => void) | null = null;
 
-	/**
-	 * Fired when a chunk stops contributing to any neighbour's cached 26-bit
-	 * presence mask without going through the light-worker registration path.
-	 *
-	 * Separate from {@link onLightChunkLoaded} because the two do different jobs.
-	 * That one publishes voxel/light backing to the worker and therefore needs a
-	 * chunk that actually has voxel data; this one only means "the surrounding
-	 * masks are stale, drop them". Firing the light hook for a LOD-only chunk
-	 * would register a chunk the worker cannot read.
-	 */
 	public static onChunkPresenceChanged: ((chunk: Chunk) => void) | null = null;
 
-	/**
-	 * Register a chunk whose load request was lost, so the orphan sweep can
-	 * rescue it. Wired to ChunkStreamingController's candidate registry.
-	 *
-	 * A static hook rather than a direct import because ChunkWorkerPool needs to
-	 * register from its worker-failure path and cannot import the streaming
-	 * controller — the controller already imports the pool. Same indirection the
-	 * onLightChunkLoaded family uses.
-	 */
 	public static markOrphanCandidate: ((chunk: Chunk) => void) | null = null;
 
 	private _block_array: Uint8Array | Uint16Array | null = null;
@@ -411,12 +289,8 @@ export class Chunk {
 	private _palette: Uint16Array | null = null;
 	private _hasVoxelData = false;
 
-	// Cached Uint32Array view over light_array — avoids re-allocation on every recomputeDarkCache call.
 	private _la32: Uint32Array | null = null;
 
-	// PERF: precomputed opacity lookups — one bool per palette index, eliminating
-	// the per-voxel unpackBlockId + BLOCK_TYPE indirection for palette chunks.
-	// Dense chunks read BLOCK_TYPE directly in connectivity scans.
 	private _paletteOpacity: Uint8Array | null = null;
 
 	public chunkY: number;
@@ -430,20 +304,10 @@ export class Chunk {
 	public waterMeshData: MeshData | null = null;
 	public cutoutMeshData: MeshData | null = null;
 
-	// Merged mesh group key (packed group-grid coords + lod bucket, see
-	// MergedMeshManager.makeGroupKey). null if not merged.
 	public mergedGroupKey: number | null = null;
 
-	/**
-	 * Live back-reference to the merged group this chunk's mesh is a member of.
-	 * Set next to `mergedGroupKey` in assignChunkToGroup, cleared in
-	 * removeChunkFromGroup / pool reset. Gives the occlusion culler O(1)
-	 * group-reachability lookups (see MergedMeshGroup.bfsQueryId) and keeps the
-	 * culler from having to scan a group's members per sweep.
-	 */
 	public mergedGroup: MergedMeshGroup | null = null;
 
-	// --- Face connectivity for occlusion BFS ---
 	public faceConnectivity = 0;
 	public connectivityDirty = true;
 
@@ -451,17 +315,6 @@ export class Chunk {
 
 	light_array: Uint8Array;
 
-	/**
-	 * Snapshot of the worker-visible block/palette storage.  Used by
-	 * ChunkWorkerPool to broadcast new SharedArrayBuffer handles after a
-	 * storage layout transition (uniform->palette, palette->u16, ...).
-	 * Centralised here so the pool never touches private fields directly.
-	 *
-	 * PERF: the snapshot object is cached on the instance and mutated in
-	 * place — zero allocation per call.  Callers must consume the fields
-	 * immediately (all current callers spread them into postMessage
-	 * payloads); do not retain the returned object across layout changes.
-	 */
 	private _storageSnapshot: LightStorageSnapshot | null = null;
 
 	public getLightStorageSnapshot(): LightStorageSnapshot {
@@ -500,42 +353,19 @@ export class Chunk {
 		return snapshot;
 	}
 
-	/** Dense integer ID for this chunk, assigned from a static counter.
-	 *  Stable and strictly increasing — safe to use as a typed-array index
-	 *  in any system that wants to side-channel data onto chunks. */
 	public readonly numericId: number;
 	private static _nextNumericId = 0;
 
-	/** Header SAB slot index for light-worker integration.  Allocated on
-	 *  construction, released in dispose().  0xFFFF_FFFF means unallocated. */
 	public lightHeaderSlot: number = 0xffff_ffff;
 
-	/** BFS pass stamp — compared against OcclusionCuller._currentQueryId. */
 	public bfsQueryId: number = 0;
 
-	/** Bitfield: bits 0–5 = face visited flags, bit 7 = BFS origin marker. */
 	public bfsVisitedFaces: number = 0;
 	public bfsSteps0 = 0;
 	public bfsSteps1 = 0;
 
-	/** True while this chunk sits in ChunkConnectivityQueue.pendingConnectivity. */
 	public bfsQueuedForConnectivity: boolean = false;
 
-	/**
-	 * Cached direct references to the 6 face-adjacent neighbours.
-	 * Maintained eagerly: linkNeighbors() populates both sides on
-	 * construction/load, dispose() nulls both sides on teardown — so there
-	 * are never dangling references and no Map lookups are needed to resolve
-	 * a face neighbour. The OcclusionCuller's lazy repair pass remains as a
-	 * harmless no-op when links already exist.
-	 *
-	 * Direction layout matches neighborIds / the culler's face constants:
-	 *   [0]=+X  [1]=-X  [2]=+Y  [3]=-Y  [4]=+Z  [5]=-Z
-	 *
-	 * Declared as a fixed-length 6-null array literal so V8 gives it
-	 * PACKED_ELEMENTS (object references) from the start — no element-kind
-	 * transitions, no holey-array penalties.
-	 */
 	public readonly neighborRefs: (Chunk | null)[] = [
 		null,
 		null,
@@ -551,9 +381,6 @@ export class Chunk {
 		new SharedArrayBuffer(0),
 	);
 
-	// PERF: fixed Array[7] (lod 0..6) instead of Map — saves ~2KiB Map bucket
-	// + buckets per chunk (600×2KiB=1.2MiB) and avoids BigInt-like hashing.
-	// 0..5 = MAX_CHUNK_LOD (ChunkLodRules.ts), 6 = DISTANT_LOD_LEVEL.
 	private static readonly MAX_CACHED_LOD = 6;
 	private static readonly LOD_CACHE_SIZE = Chunk.MAX_CACHED_LOD + 1;
 	private _cachedLODMeshes: (CachedLODMesh | null)[] | null = null;
@@ -572,17 +399,12 @@ export class Chunk {
 		return blockId >= 0 && blockId < 256 ? Chunk._lightEmissionLUT[blockId] : 0;
 	}
 
-	// =========================================================================
-	// Construction
-	// =========================================================================
 
 	constructor(chunkX: number, chunkY: number, chunkZ: number) {
 		this.chunkX = chunkX;
 		this.chunkY = chunkY;
 		this.chunkZ = chunkZ;
 		this.id = packCoords(chunkX, chunkY, chunkZ);
-		// numericId is a class field initializer, runs before this line,
-		// but we assign here to use the static counter correctly.
 		this.numericId = Chunk._nextNumericId++;
 		this.light_array = Chunk.EMPTY_LIGHT_ARRAY;
 		this.updateLightView();
@@ -592,9 +414,6 @@ export class Chunk {
 		this.linkNeighbors();
 	}
 
-	// Engine perf: cold paths only (pool rehydrate, LOD-only load, dispose).
-	// Shared voxel-state reset so the three sites can't drift apart.
-	// Small private methods — V8 inlines, no allocation.
 	private resetVoxelState(): void {
 		this._block_array = null;
 		this._isUniform = true;
@@ -604,16 +423,12 @@ export class Chunk {
 		this._hasVoxelData = false;
 	}
 
-	// Engine perf: cold paths only. Shared light-state reset.
 	private resetLightState(): void {
 		this.light_array = Chunk.EMPTY_LIGHT_ARRAY;
 		this._la32 = null;
 		this._isDarkCached = false;
 	}
 
-	// =========================================================================
-	// Block storage – accessors & nibble helpers
-	// =========================================================================
 
 	get block_array(): Uint8Array | Uint16Array | null {
 		return this._block_array;
@@ -650,9 +465,6 @@ export class Chunk {
 				: (byte & 0x0f) | (nibble << 4);
 	}
 
-	// =========================================================================
-	// Load / unload
-	// =========================================================================
 
 	public loadFromStorage(
 		blocks: Uint8Array | Uint16Array | null,
@@ -699,8 +511,6 @@ export class Chunk {
 		} else {
 			this.initializeSunlight();
 		}
-		// Dark-cache scan is deferred to first occlusion use (isDarkCached) so
-		// load storms don't pay a full 32 KB light scan per chunk.
 		this._isDarkCached = undefined;
 
 		this.blockRevision++;
@@ -708,21 +518,11 @@ export class Chunk {
 
 		Chunk.loadedChunks.add(this);
 		Chunk.loadedChunkIndex.register(this);
-		// Route the Loading → Loaded transition through the owner when the
-		// chunk is completable (storage path: in-flight; generation path: the
-		// worker context keeps it Loading). The fallback repeats the legacy
-		// direct writes verbatim — no host in unit tests, or a stale result
-		// for a culled/recycled chunk whose data install must not be dropped.
 		if (!notifyResidencyLoadComplete(this)) {
 			this.isLoaded = true;
 			this.isTerrainScheduled = false;
 		}
 
-		// Storage hydration (VoxelSerializer.deserialize) hands us
-		// _block_array / _palette / light_array as views into a regular
-		// ArrayBuffer.  The worker can only see live mutations through a
-		// SharedArrayBuffer, so copy each non-Shared buffer into a fresh
-		// SAB before broadcasting to the worker pool.
 		this.ensureSharedBacking();
 		this.updateLightView();
 		this.linkNeighbors();
@@ -730,10 +530,6 @@ export class Chunk {
 		this.writeLightHeaderRow();
 		Chunk.onLightChunkLoaded?.(this, _fromStorage);
 		Chunk.onChunkLoaded?.(this);
-		// PERF: self-only remesh on load. Neighbors schedule their own remesh
-		// when they load; fan-out here caused 7x greedy rebuilds per streamed
-		// chunk during load storms. Border faces resolve when the neighbor's
-		// own remesh pulls border slabs lazily.
 		if (scheduleRemesh) this.scheduleRemesh(true, false);
 	}
 
@@ -753,15 +549,6 @@ export class Chunk {
 		});
 	}
 
-	/**
-	 * Copy the chunk's light_array, _block_array and _palette into fresh
-	 * SharedArrayBuffers if they aren't already Shared-backed.  Storage
-	 * hydration (VoxelSerializer.deserialize) hands us views into a
-	 * regular ArrayBuffer, but the terrain worker can only observe
-	 * future main-thread mutations through a SharedArrayBuffer.  Safe
-	 * to call from loadFromStorage because that's the single synchronous
-	 * choke-point before any worker broadcast.
-	 */
 	private ensureSharedBacking(): void {
 		const light = this.light_array;
 
@@ -796,10 +583,6 @@ export class Chunk {
 			this._palette = sharedPalette;
 		}
 
-		/*
-		 * Rebuild the cached Uint32Array view if light_array was replaced.
-		 * updateLightView() already returns early when the existing view is valid.
-		 */
 		this.updateLightView();
 	}
 
@@ -812,30 +595,11 @@ export class Chunk {
 		this.generation = ++Chunk._generationCounter;
 		Chunk.loadedChunks.add(this);
 		Chunk.loadedChunkIndex.register(this);
-		// Same owner routing as loadFromStorage: Loading → LodOnly (the hook
-		// reads hasVoxelData, already false here) or the legacy writes.
 		if (!notifyResidencyLoadComplete(this)) {
 			this.isLoaded = true;
 			this.isTerrainScheduled = false;
 		}
 
-		/*
-		 * A chunk re-loaded at far LOD goes (isLoaded && hasVoxelData) ->
-		 * (isLoaded && !hasVoxelData). That flips its bit in all 26 neighbours'
-		 * cached presence masks, so those masks are now stale and the border
-		 * faces derived from them will be wrong until something else clears
-		 * them — which previously meant a corrective remesh per neighbour.
-		 *
-		 * onLightChunkLoaded is deliberately NOT fired here: a LOD-only chunk
-		 * has no voxel data and must not be registered with the light worker.
-		 * The mask invalidation therefore needs its own hook.
-		 *
-		 * The common case (a freshly obtained shell, hadVoxelData === false)
-		 * changes no mask at all, because the predicate is
-		 * `isLoaded && hasVoxelData` and the chunk counts either way. Firing
-		 * unconditionally would cost 27 map lookups per far-LOD load for
-		 * nothing, so the transition is tested rather than assumed.
-		 */
 		if (hadVoxelData) {
 			Chunk.onChunkPresenceChanged?.(this);
 		}
@@ -844,9 +608,6 @@ export class Chunk {
 		if (scheduleRemesh) this.scheduleRemesh();
 	}
 
-	// =========================================================================
-	// LOD mesh cache
-	// =========================================================================
 
 	public getCachedLODMesh(lod: number): CachedLODMesh | null {
 		if (lod < 0 || lod > Chunk.MAX_CACHED_LOD) return null;
@@ -889,17 +650,9 @@ export class Chunk {
 		this.pruneDistantLODCaches(lod);
 	}
 
-	// MEMORY: each cached entry holds full MeshData buffers (transferred
-	// worker arrays). Chunks streaming outward through LOD bands used to
-	// accumulate one entry per band ever rendered and kept them all until
-	// unload — unbounded heap growth proportional to explored world area.
-	// Keep only entries near the chunk's CURRENT lod (±1 covers the deliberate
-	// "cache result for a neighbouring band" path in ChunkWorkerPool); distant
-	// bands re-mesh from voxel data on the rare switch-back.
 	private pruneDistantLODCaches(justStoredLod: number): void {
 		const cache = this._cachedLODMeshes;
 		if (!cache) return;
-		// Count live entries — skip if ≤3 to avoid scanning.
 		let live = 0;
 		for (let i = 0; i < cache.length; i++) if (cache[i] !== null) live++;
 		if (live <= 3) return;
@@ -917,8 +670,6 @@ export class Chunk {
 		this._cachedLODMeshes = null;
 	}
 
-	// Diagnostics: live-chunk census for the memory HUD. Implementation lives
-	// in Runtime/ChunkCensus (structural interface — no private access needed).
 	public static getCensus(): ChunkCensus {
 		return getChunkCensus(Chunk.loadedChunks, Chunk.LOD_CACHE_SIZE);
 	}
@@ -985,9 +736,6 @@ export class Chunk {
 		}
 	}
 
-	// =========================================================================
-	// Sunlight initialisation
-	// =========================================================================
 
 	public initializeSunlight(): void {
 		const aboveChunk = this.getNeighbor(0, 1, 0);
@@ -1025,9 +773,6 @@ export class Chunk {
 			pool.enqueueDeferredLightFromSunlightInit?.(this, seeds, seedLength);
 		}
 	}
-	// =========================================================================
-	// Light accessors
-	// =========================================================================
 
 	public getBlockLight(lx: number, ly: number, lz: number): number {
 		if (!this.isLoaded) return 0;
@@ -1071,8 +816,6 @@ export class Chunk {
 		const len = la.length;
 		const wordCount = len >>> 2;
 
-		// PERF: _la32 is maintained eagerly by updateLightView() at every
-		// light_array assignment site — no per-call helper/validation here.
 		const la32 = this._la32;
 
 		if (la32 && la32.length === wordCount) {
@@ -1104,12 +847,6 @@ export class Chunk {
 		this._isDarkCached = true;
 	}
 
-	/**
-	 * Lazily computed dark-cache answer for the occlusion culler. The scan is
-	 * only run when a chunk's state is unknown (undefined) — loadFromStorage
-	 * and light mutations leave it undefined, so the 32 KB light scan is paid
-	 * once per invalidation and only for chunks the culler actually touches.
-	 */
 	public isDarkCached(): boolean {
 		if (this._isDarkCached === undefined) {
 			this.recomputeDarkCache();
@@ -1137,9 +874,6 @@ export class Chunk {
 		);
 	}
 
-	// =========================================================================
-	// Block accessors
-	// =========================================================================
 
 	public getBlock(lx: number, ly: number, lz: number): number {
 		return unpackBlockId(this.getBlockPacked(lx, ly, lz));
@@ -1155,9 +889,6 @@ export class Chunk {
 		return this._block_array![index];
 	}
 
-	/**
-	 * Precompute opacity for each palette entry.
-	 */
 	private _rebuildPaletteOpacity(): void {
 		const pal = this._palette;
 		if (!pal) {
@@ -1195,8 +926,6 @@ export class Chunk {
 			return;
 		}
 
-		// A LOD-only chunk has no usable voxel payload. Expanding its uniform
-		// sentinel would incorrectly reconstruct the missing volume as air.
 		if (!this._hasVoxelData) {
 			if (import.meta.env?.DEV) {
 				console.warn(
@@ -1229,11 +958,6 @@ export class Chunk {
 			palette[0] = oldPacked;
 			palette[1] = packedBlock;
 
-			/*
-			 * New typed-array memory is zero-filled, so every voxel initially
-			 * references palette entry 0. Only the edited voxel must be changed
-			 * to palette entry 1.
-			 */
 			const packedIndices = makeSharedUint8(Chunk.SIZE3 >>> 1);
 			const byteIndex = index >>> 1;
 
@@ -1262,11 +986,6 @@ export class Chunk {
 					return;
 				}
 
-				/*
-				 * A palette holds at most 16 entries, so a linear scan beats a
-				 * Map lookup — and removes the per-chunk Map allocation and the
-				 * map-sync bookkeeping entirely.
-				 */
 				let newPaletteIndex = -1;
 
 				for (let i = 0; i < palette.length; i++) {
@@ -1302,17 +1021,12 @@ export class Chunk {
 
 					paletteChanged = true;
 				} else {
-					/*
-					 * A nibble can address only 16 palette entries. Convert the
-					 * packed palette indices directly to dense Uint16 values.
-					 */
 					const dense = makeSharedUint16(Chunk.SIZE3);
 					const denseLength = dense.length;
 
 					let denseIndex = 0;
 					let sourceIndex = 0;
 
-					// Each source byte contains two palette indices.
 					while (denseIndex + 1 < denseLength) {
 						const packedIndicesByte = packedIndices[sourceIndex++];
 
@@ -1321,10 +1035,6 @@ export class Chunk {
 						dense[denseIndex++] = palette[packedIndicesByte >>> 4];
 					}
 
-					/*
-					 * Chunk.SIZE3 is currently even, but retain a safe tail for
-					 * configurations where the voxel count is odd.
-					 */
 					if (denseIndex < denseLength) {
 						dense[denseIndex] = palette[packedIndices[sourceIndex] & 0x0f];
 					}
@@ -1340,10 +1050,6 @@ export class Chunk {
 			} else {
 				let blockArray = this._block_array!;
 
-				/*
-				 * Uint8 dense storage cannot represent this packed value.
-				 * Promote the complete volume to Uint16 before writing it.
-				 */
 				if (packedBlock > 0xff && blockArray instanceof Uint8Array) {
 					const dense = makeSharedUint16(Chunk.SIZE3);
 					dense.set(blockArray);
@@ -1392,10 +1098,6 @@ export class Chunk {
 
 		queueConnectivityRecompute(this);
 
-		/*
-		 * Fences and other dynamic shapes depend on adjacent blocks. Record the
-		 * connectivity change at the point where the mutation is known.
-		 */
 		noteMutationConnectivityChanged();
 
 		markChunkDirtyForRemesh(this);
@@ -1411,10 +1113,6 @@ export class Chunk {
 		const onMinZ = localZ === 0;
 		const onMaxZ = localZ === last;
 
-		/*
-		 * Preserve the original semantics: a corner mutation reports one lighting
-		 * change per boundary axis and dirties each affected face neighbour.
-		 */
 		if (onMinX || onMaxX) {
 			noteMutationLightingChanged();
 
@@ -1446,11 +1144,6 @@ export class Chunk {
 		}
 	}
 
-	/**
-	 * Set by ChunkWorkerPool.getInstance() once the pool is alive.
-	 * Resolved lazily inside dispatchLightMutate so importing order
-	 * doesn't matter.
-	 */
 	public static _lightPool:
 		| (ChunkLightPool & {
 				postLightAddEmission(request: any): void;
@@ -1466,20 +1159,12 @@ export class Chunk {
 		this.setBlock(localX, localY, localZ, 0);
 	}
 
-	// =========================================================================
-	// Remesh scheduling
-	// =========================================================================
 
 	public scheduleRemesh(priority = false, includeNeighbors = false): void {
 		if (!this.isLoaded) {
 			return;
 		}
 
-		// Route through the owner: markDirty owns the isDirty write and
-		// latches the rerun synchronously when a build is in flight
-		// (Building → Superseded). Previously the latch was only set later via
-		// the pool callback, so a Building chunk edited here — where the
-		// remeshQueued early-return below skips the callback — lost its rerun.
 		ChunkLifecycle.markDirty(this);
 
 		if (includeNeighbors) {
@@ -1498,21 +1183,12 @@ export class Chunk {
 		}
 
 		this.meshRevision++;
-		// queueRemesh owns the isDirty + remeshQueued writes. The pool
-		// callback below (bound with bumpRevision=false) only refreshes its
-		// own pending entry — it cannot double-bump because remeshQueued is
-		// already set, same coalescing contract as before.
 		ChunkLifecycle.queueRemesh(this);
 		Chunk.onRequestRemesh?.(this, priority);
 	}
 
-	// =========================================================================
-	// Neighbour / coordinate helpers
-	// =========================================================================
 
 	public getNeighbor(dx: number, dy: number, dz: number): Chunk | undefined {
-		// PERF: direct array access into eagerly-maintained neighborRefs —
-		// no coordinate math, no Map hash lookup on this hot path.
 		if (dx === 1) return this.neighborRefs[0] ?? undefined;
 		if (dx === -1) return this.neighborRefs[1] ?? undefined;
 		if (dy === 1) return this.neighborRefs[2] ?? undefined;
@@ -1522,23 +1198,13 @@ export class Chunk {
 		return undefined;
 	}
 
-	// Face-order layout matching neighborRefs / the culler's face constants:
-	// [0]=+X  [1]=-X  [2]=+Y  [3]=-Y  [4]=+Z  [5]=-Z
 	public getNeighborChunk(faceIdx: number): Chunk | undefined {
 		return this.neighborRefs[faceIdx] ?? undefined;
 	}
 
-	/**
-	 * Eagerly link face-adjacent neighbours (both directions) from
-	 * chunkInstances so getNeighbor/getNeighborChunk never touch a Map.
-	 * Called on construction and after each load path; idempotent.
-	 */
 	private linkNeighbors(): void {
 		const refs = this.neighborRefs;
 
-		// peekChunk, not getChunkFast: these six lookups are mostly misses at
-		// the edge of the loaded area, run once per chunk lifetime, and a
-		// getChunkFast miss would evict a hot entry.
 		let nbr = peekChunk(this.chunkX + 1, this.chunkY, this.chunkZ);
 		if (nbr) {
 			refs[0] = nbr;
@@ -1578,18 +1244,9 @@ export class Chunk {
 		return this.isModified || this.isLightDirty;
 	}
 
-	// =========================================================================
-	// Face connectivity for occlusion BFS
-	// =========================================================================
 
 	public computeFaceConnectivity(): number {
 		if (!this._hasVoxelData || this._isUniform) {
-			// Liquids are transparent: BFS must flood through open water (and
-			// any other liquid) exactly like air. (Mixed liquid already
-			// traverses via the flood-fill below; this just removes the
-			// uniform-vs-mixed inconsistency that collapsed reachability —
-			// and hid the ocean floor — as soon as the camera sat inside a
-			// uniform-water chunk while diving.)
 			const mask =
 				this._isUniform &&
 				(this._uniformBlockId === 0 || isLiquidBlockId(this._uniformBlockId))
@@ -1610,12 +1267,6 @@ export class Chunk {
 		return connectivity;
 	}
 
-	/**
-	 * Rebuild the cached Uint32Array word view over light_array.  Called
-	 * eagerly at every light_array assignment site (constructor, load paths,
-	 * ensureSharedBacking, initializeSunlight, dispose) so hot scans can use
-	 * this._la32 directly with zero per-call validation.
-	 */
 	private updateLightView(): void {
 		const light = this.light_array;
 		const wordLength = light.length >>> 2;
@@ -1637,14 +1288,9 @@ export class Chunk {
 		this._la32 = new Uint32Array(light.buffer, light.byteOffset, wordLength);
 	}
 
-	// =========================================================================
-	// Dispose
-	// =========================================================================
 
 	public dispose(): void {
 		discardChunkEditState(this);
-		// The fast cache is invalidated by unregisterChunk below; a second
-		// invalidateFastChunkCache here was a duplicate.
 
 		const refs = this.neighborRefs;
 

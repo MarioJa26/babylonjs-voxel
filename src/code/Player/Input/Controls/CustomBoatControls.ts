@@ -28,7 +28,6 @@ export class CustomBoatControls implements IControls<BoatControlEntity> {
 
 	#player: Player;
 
-	// Scratch vectors for per-frame #tick (avoids allocation)
 	readonly #_angularLeft = vec3Zero();
 	readonly #_angularRight = vec3Zero();
 	readonly #_forward = vec3Zero();
@@ -65,23 +64,17 @@ export class CustomBoatControls implements IControls<BoatControlEntity> {
 		-this.#angularRotationStrength,
 	);
 
-	// Reusable rotation matrix — built from currentYaw each tick, never from the mesh
 	static readonly #rotationMatrix = new Matrix();
 	static readonly #_localForward = vec3(0, 0, 1);
 
 	constructor(paddleBoat: BoatControlEntity, player: Player) {
 		this.#controlledEntity = paddleBoat;
-		// Share the same inputDirection Vector3 as WalkingControls so the motor
-		// always reads the current control state regardless of which is active.
 		const legacy = player as unknown as {
 			playerVehicle: { inputDirection: Vec3 };
 		};
 		this.#inputDirection = legacy.playerVehicle.inputDirection;
 		this.#player = player;
 
-		// Clear all axes on entry so stale values from WalkingControls don't
-		// persist into boat mode (WalkingControls uses .x and .z; we use the
-		// same axes so there is no cross-pollution).
 		setVec3(this.#inputDirection, 0, 0, 0);
 	}
 
@@ -127,14 +120,6 @@ export class CustomBoatControls implements IControls<BoatControlEntity> {
 		this.#updateMovementAxesFromPressedKeys();
 	}
 
-	/**
-	 * Mirror WalkingControls convention exactly:
-	 *   inputDirection.z  = forward/back  (+1 = forward / W, -1 = back / S)
-	 *   inputDirection.x  = strafe        (+1 = right  / D, -1 = left / A)
-	 *
-	 * This means PlayerVehicleMotor.getInputVelocity() works identically on the
-	 * boat deck and on terrain — no special-case rotation needed.
-	 */
 	#updateMovementAxesFromPressedKeys() {
 		const forward = this.#pressedKeysHas(CustomBoatControls.KEY_UP);
 		const backward = this.#pressedKeysHas(CustomBoatControls.KEY_DOWN);
@@ -153,8 +138,6 @@ export class CustomBoatControls implements IControls<BoatControlEntity> {
 		this.#controlledEntity.getBoatPositionToRef(this.#_position);
 		const position = this.#_position;
 
-		// Build rotation matrix from currentYaw — the hull mesh is always identity
-		// so we can never use boatMesh.rotationQuaternion or boatMesh.forward here.
 		Matrix.RotationYToRef(
 			this.#controlledEntity.currentYaw,
 			CustomBoatControls.#rotationMatrix,
@@ -171,7 +154,6 @@ export class CustomBoatControls implements IControls<BoatControlEntity> {
 			this.#_angularRight,
 		);
 
-		// Forward is +Z in local space, rotated by current yaw.
 		transformNormalVec3ToRef(
 			CustomBoatControls.#_localForward,
 			CustomBoatControls.#rotationMatrix,
@@ -179,7 +161,6 @@ export class CustomBoatControls implements IControls<BoatControlEntity> {
 		);
 		scaleVec3InPlace(this.#_forward, this.#pushStrength);
 
-		// Sprint or crouch cancels forward push (brake / hold position).
 		if (
 			this.#pressedKeysHas(CustomBoatControls.KEY_SPRINT) ||
 			this.#pressedKeysHas(CustomBoatControls.KEY_CROUCH)
@@ -206,10 +187,6 @@ export class CustomBoatControls implements IControls<BoatControlEntity> {
 		);
 	}
 
-	/**
-	 * W (z=1) = push boat forward/up, S (z=-1) = push boat back/down.
-	 * Previously used inputDirection.y; now uses .z to match WalkingControls.
-	 */
 	#handleForwardBack(forward: Vec3, position: Vec3) {
 		if (this.#inputDirection.z > 0) {
 			scaleVec3InPlace(forward, 0.4);

@@ -64,14 +64,8 @@ let lastChunkX: number = Number.NaN;
 let lastChunkZ: number = Number.NaN;
 let lastRenderDistance: number = Number.NaN;
 
-// Chunk radius of the close-up hole cut out of the clip meshes. Real
-// chunk/LOD geometry covers this region, so the clipmap neither shades nor
-// rasterizes it there. Rebuilt only when the effective render distance
-// changes — never per frame, never per vertex.
 let holeHalfChunks = -1;
 
-// Last applied terrain origin, so rebuilt meshes can re-upload the most
-// recent worker data immediately instead of flashing empty for a roundtrip.
 let lastWorldX = 0;
 let lastWorldZ = 0;
 let hasTerrainData = false;
@@ -83,19 +77,11 @@ let initialized = false;
 
 const gridOriginScratch = new Float32Array(2);
 function setUniformBoth(name: string, value: number | Float32Array): void {
-	// Avoid `for (const mat of [material, waterMaterial])`, which allocates
-	// a new array every time uniforms change.
 	setShaderUniform(material, name, value);
 	setShaderUniform(waterMaterial, name, value);
 }
 
-// =====================================================================
-// Grid mesh construction
-// =====================================================================
 
-// The impostor dips below every real-geometry LOD band (INSIDE_CLIP_Y), so
-// the hole radius must cover the OUTERMOST per-chunk LOD ring — not just the
-// near bands. Mirrors the worker's clip test (DistantTerrainGenerator).
 function effectiveClipRadius(): number {
 	return (
 		SETTING_PARAMS.RENDER_DISTANCE +
@@ -109,15 +95,10 @@ function effectiveClipRadius(): number {
 	);
 }
 
-// Grid cell (x, z) maps to chunk offset (x * gridStep - radius) because the
-// grid snaps to the center chunk (gridStep = 1 ⇒ grid center == center
-// chunk), so hole membership per cell is STATIC under sliding-window moves:
-// the hole never needs per-frame or per-vertex updates.
 function buildTerrainIndices(holeRd: number): Uint32Array {
 	const res = gridResolution;
 	const cellResolution = res - 1;
 
-	// X and Z use the same coordinate mapping, so one lookup is sufficient.
 	const inside = new Uint8Array(res);
 
 	for (let i = 0; i < res; i++) {
@@ -125,7 +106,6 @@ function buildTerrainIndices(holeRd: number): Uint32Array {
 		inside[i] = offset > -holeRd && offset <= holeRd ? 1 : 0;
 	}
 
-	// First pass: determine the exact output size.
 	let visibleQuadCount = 0;
 
 	for (let z = 0; z < cellResolution; z++) {
@@ -141,11 +121,9 @@ function buildTerrainIndices(holeRd: number): Uint32Array {
 		}
 	}
 
-	// Six indices per visible quad.
 	const indices = new Uint32Array(visibleQuadCount * 6);
 	let writeIndex = 0;
 
-	// Second pass: fill the final typed array directly.
 	for (let z = 0; z < cellResolution; z++) {
 		const row = z * res;
 		const nextRow = row + res;
@@ -176,50 +154,45 @@ function buildTerrainIndices(holeRd: number): Uint32Array {
 function createDistantWaterMesh(): Mesh {
 	const cs = Chunk.SIZE;
 	const outer = radius * cs;
-	// Clamp the hole inside the plane so a huge render distance can never
-	// invert the ring into bow-tie (degenerate) triangles.
 	const inner = Math.min(Math.max(holeHalfChunks, 0) * cs, outer);
 
-	// Square frame with a rectangular hole: full-width north/south strips
-	// plus middle west/east strips. Same (i0,i1,i2)/(i1,i3,i2) winding pattern
-	// as the terrain grid (up-facing with backface culling on).
 	const positions = new Float32Array([
 		-outer,
 		0,
-		-outer, // 0 N-strip
+		-outer,
 		outer,
 		0,
-		-outer, // 1
+		-outer,
 		-outer,
 		0,
-		-inner, // 2
+		-inner,
 		outer,
 		0,
-		-inner, // 3
+		-inner,
 		-outer,
 		0,
-		inner, // 4 S-strip
+		inner,
 		outer,
 		0,
-		inner, // 5
+		inner,
 		-outer,
 		0,
-		outer, // 6
+		outer,
 		outer,
 		0,
-		outer, // 7
+		outer,
 		-inner,
 		0,
-		-inner, // 8 W-strip
+		-inner,
 		-inner,
 		0,
-		inner, // 9
+		inner,
 		inner,
 		0,
-		-inner, // 10 E-strip
+		-inner,
 		inner,
 		0,
-		inner, // 11
+		inner,
 	]);
 
 	const normals = new Float32Array(12 * 3);
@@ -234,25 +207,25 @@ function createDistantWaterMesh(): Mesh {
 		2,
 		1,
 		3,
-		2, // north
+		2,
 		4,
 		5,
 		6,
 		5,
 		7,
-		6, // south
+		6,
 		2,
 		8,
 		4,
 		8,
 		9,
-		4, // west
+		4,
 		10,
 		3,
 		11,
 		3,
 		5,
-		11, // east
+		11,
 	]);
 
 	const m = createMeshFromData(
@@ -266,10 +239,6 @@ function createDistantWaterMesh(): Mesh {
 	return m;
 }
 
-// Recreate both clip meshes so their index buffers match a new hole size.
-// Runs only when the effective render distance changes. Old GPU buffers are
-// retired after the in-flight frames finish (same pattern as the face-arena
-// growth path) so a rebuild can never destroy a buffer mid-submit.
 function rebuildClipMeshes(): void {
 	const oldTerrain = mesh;
 	mesh = createEmptyGridMesh(engine, "distantTerrain");
@@ -307,8 +276,6 @@ function rebuildClipMeshes(): void {
 		);
 	}
 
-	// Newly built meshes start with no gate state — carry the underwater
-	// decision onto them before the next frame renders.
 	applyDistantTerrainVisibility();
 }
 
@@ -327,13 +294,7 @@ function createEmptyGridMesh(engine: EngineContext, name: string): Mesh {
 	return m;
 }
 
-// =====================================================================
-// Per-frame uniforms (Lite has no onBind — drive from onBeforeRender)
-// =====================================================================
 
-// Scratch arrays + change caches: the sun is static while timeScale === 0 and
-// fog only changes on underwater transitions/overrides, so steady-state
-// frames skip every setShaderUniform (and the material-UBO writeBuffer).
 const lightDirScratch = new Float32Array(3);
 const fogInfosScratch = new Float32Array(4);
 const fogColorScratch = new Float32Array(3);
@@ -344,13 +305,6 @@ let lastSunIntensity = Number.NaN;
 let lastBrightness = Number.NaN;
 let lastUnderWater: boolean | null = null;
 
-/**
- * Draw-only underwater gate. Distant terrain and its water sheet are hundreds
- * of blocks out, while underwater fog is fully opaque at
- * `MapFog.fogEndUnderWater` (100) — every fragment they would shade is fog
- * colour, so the whole class of draw is skipped while the eye is submerged.
- * Geometry/streaming is untouched, so surfacing shows the horizon at once.
- */
 let distantUnderwater = false;
 
 function applyDistantTerrainVisibility(): void {
@@ -387,9 +341,6 @@ function updateUniforms() {
 	const sunLightIntensity =
 		rawIntensity < 0 ? 0 : rawIntensity > 1 ? 1 : rawIntensity;
 
-	// Quantize to 1/256 steps — the sun drifts continuously through the day
-	// cycle, and exact floats would re-write both UBOs every frame for
-	// imperceptible deltas (writeBuffer was a top render-loop cost).
 	const q = (v: number): number => Math.round(v * 256) / 256;
 	const lxQ = q(lx);
 	const lyQ = q(ly);
@@ -406,8 +357,6 @@ function updateUniforms() {
 		applyDistantTerrainVisibility();
 	}
 
-	// Water keeps the MapFog values (including dev overrides); lava and oil
-	// use their registry fog so distant geometry matches the dense overlay.
 	const liquidFog: LiquidDefinition | null =
 		liquid !== null && liquid !== WATER_LIQUID ? liquid : null;
 	const start = liquidFog
@@ -481,9 +430,6 @@ function updateUniforms() {
 	}
 }
 
-// =====================================================================
-// Terrain data application
-// =====================================================================
 
 function applyTerrainData(
 	pos: Float32Array,
@@ -492,13 +438,10 @@ function applyTerrainData(
 	worldX: number,
 	worldZ: number,
 ) {
-	// Positions/normals are Float32 SABs — direct upload, no Int→Float mirror.
 	updateMeshPositions(engine, mesh, pos);
 	updateMeshNormals(engine, mesh, nrm);
 
 	mesh.position.set(worldX, -2, worldZ);
-	// Sit the flat clip-map water a few blocks below sea level so it can
-	// never z-fight with far-tile water tops (which draw AT sea level).
 	waterMesh.position.set(worldX, GenerationParams.SEA_LEVEL - 3, worldZ);
 
 	lastWorldX = worldX;
@@ -514,7 +457,6 @@ function applyTerrainData(
 	gridOriginScratch[1] = originZ;
 	setShaderUniform(material, "gridOriginWorld", gridOriginScratch);
 
-	// Tiles are now RGBA (4 bytes/vert) — direct upload, no LA→RGBA expand.
 	surfaceTileLookupData.set(tiles.subarray(0, surfaceTileLookupData.length));
 
 	updateTexture2DFromPixels(
@@ -528,9 +470,6 @@ function applyTerrainData(
 	);
 }
 
-// =====================================================================
-// Public API
-// =====================================================================
 
 export async function initDistantTerrain(): Promise<void> {
 	if (initialized) return;
@@ -544,8 +483,6 @@ export async function initDistantTerrain(): Promise<void> {
 	vertexCount = gridResolution * gridResolution;
 	holeHalfChunks = effectiveClipRadius();
 
-	// The app boots behind a central crossOriginIsolated guard (main.ts); this
-	// only defends against constructing DistantTerrain in isolation.
 	if (typeof SharedArrayBuffer === "undefined") {
 		throw new Error(
 			"DistantTerrain requires SharedArrayBuffer. " +
@@ -579,15 +516,6 @@ export async function initDistantTerrain(): Promise<void> {
 
 	mesh = createEmptyGridMesh(engine, "distantTerrain");
 
-	// PERF: the flat water plane used to span the FULL far-tile horizon
-	// (512 chunks) as a placeholder while far tiles streamed in. At steady
-	// state far-tile geometry + water completely cover it, so nearly every
-	// fragment it shaded was overdrawn — a full-horizon blended pass wasted
-	// every frame. Keep it at the clip-map radius only: it still fills the
-	// ocean inside the streaming underlay, and beyond that edge far tiles
-	// render the horizon themselves. The plane is a square frame with a
-	// close-up hole (same skip as the terrain grid): real chunk water covers
-	// the middle, so those fragments are never shaded at all.
 	waterMesh = createDistantWaterMesh();
 
 	surfaceTileLookupData = new Uint8Array(vertexCount * 4);
@@ -633,21 +561,11 @@ export async function initDistantTerrain(): Promise<void> {
 		gridWorldStep: Chunk.SIZE * gridStep,
 	});
 	mesh.material = material;
-	// Draw the distant terrain as a pure background layer: render it BEFORE the
-	// chunk meshes (renderOrder 0) so every chunk drawn afterwards paints on top
-	// of it. The terrain keeps depthTest/depthWrite on for correct self-occlusion
-	// of its own hills, but because chunks are drawn after it, the clipmap is
-	// always rendered behind the real chunks regardless of depth-buffer state.
 	mesh.renderOrder = 0;
 	addToScene(scene, mesh);
 
 	waterMaterial = createDistantWaterMaterial();
 	waterMesh.material = waterMaterial;
-	// Draw the distant water as part of the background layer, just after the
-	// terrain (renderOrder 0) and before the chunk meshes (renderOrder 0). With
-	// chunks drawn afterwards it is always painted over by real terrain/water, so
-	// the flat clipmap plane can never appear in front of chunks. depthWrite is
-	// off so it never occludes anything itself.
 	waterMesh.renderOrder = 0;
 	addToScene(scene, waterMesh);
 
@@ -660,11 +578,6 @@ export function isInitialized(): boolean {
 	return initialized;
 }
 
-/**
- * Force full clip map regeneration on the next update() call.
- * Used after the server sends a new seed so the distant terrain
- * is rebuilt from scratch instead of sliding stale data.
- */
 export function resetDistantTerrain(): void {
 	ChunkWorkerPool.getInstance().invalidateDistantTerrain();
 	lastChunkX = Number.NaN;
@@ -675,18 +588,12 @@ export function resetDistantTerrain(): void {
 export function update(worldX: number, worldZ: number) {
 	const cx = worldToChunkCoord(worldX);
 	const cz = worldToChunkCoord(worldZ);
-	// The impostor dips below every real-geometry LOD band (INSIDE_CLIP_Y),
-	// so the clip radius must cover the OUTERMOST per-chunk LOD ring — not
-	// just the near bands.
 	const effectiveRenderDistance = effectiveClipRadius();
 	const renderDistanceChanged = effectiveRenderDistance !== lastRenderDistance;
 	if (cx === lastChunkX && cz === lastChunkZ && !renderDistanceChanged) return;
 	lastChunkX = cx;
 	lastChunkZ = cz;
 	lastRenderDistance = effectiveRenderDistance;
-	// The hole rect is static under player movement (grid snaps to the center
-	// chunk), so the index buffers only need a rebuild when the clip radius
-	// itself changes — i.e. on render-distance settings changes, not per frame.
 	if (
 		renderDistanceChanged &&
 		initialized &&

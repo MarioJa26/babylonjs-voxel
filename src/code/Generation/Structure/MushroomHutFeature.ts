@@ -20,11 +20,6 @@ const GEOLOGICAL_BIOMES = new Set([
 
 const DOORS: DoorSide[] = ["x+", "x-", "z+", "z-"];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const MUSHROOM_HUT_REGION: RegionConfig = {
 	regionSize: 15,
 	magicA: 515253001,
@@ -99,7 +94,6 @@ export class MushroomHutFeature implements IWorldFeature {
 			foundation: BlockType.MushroomStem,
 			doorSide: door,
 		});
-		// wide cap overhang
 		b.disc(cx, baseY + 5, cz, hx + 1, BlockType.MushroomAmanitacap);
 	}
 }

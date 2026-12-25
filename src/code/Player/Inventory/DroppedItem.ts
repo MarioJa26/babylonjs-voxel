@@ -60,7 +60,7 @@ import type { Player } from "../Player";
 import { REACH_AURA } from "../State/PlayerStats";
 import type { Item } from "./Item";
 
-const droppedItemVertexWGSL = /* wgsl */ `
+const droppedItemVertexWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -80,7 +80,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const droppedItemFragmentWGSL = /* wgsl */ `
+const droppedItemFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -117,17 +117,9 @@ function createDroppedItemMaterial(): ShaderMaterial {
 	});
 }
 
-// PERF: ShaderMaterials are pooled per blockId instead of built per item.
-// uScale/uOffset are fixed by blockId, so a pooled instance only needs the
-// tint refresh it gets on every light crossing anyway. Pooling removes
-// pipeline/bind-group churn per spawn AND fixes the old leak where _dispose
-// never released the material at all. Cap bounds worst-case VRAM; overflow
-// materials are disposed outright.
 const MATERIAL_POOL_MAX = 64;
 const droppedItemMaterialPool = new Map<number, ShaderMaterial[]>();
 
-// Lite's ShaderMaterial type exposes no dispose — call it structurally
-// (same pattern as MaterialFactory's local dispose? interface).
 function disposeItemMaterial(mat: ShaderMaterial): void {
 	(mat as unknown as { dispose?: () => void }).dispose?.();
 }
@@ -169,10 +161,6 @@ function disposeAllPooledItemMaterials(): void {
 	spriteMaterialPool.clear();
 }
 
-// ─── Billboard sprites (non-block items) ──────────────────────────────────────
-// Items without a block shape (tools, ingots, eggs, ...) drop as a single
-// camera-facing quad textured with the item's icon PNG — far cheaper than a
-// textured cube and visually correct for flat item art.
 
 const spriteMaterialPool = new Map<string, ShaderMaterial[]>();
 const spriteTextureCache = new Map<string, Promise<Texture2D | null>>();
@@ -201,7 +189,6 @@ export function releaseSpriteMaterial(
 	pool.push(mat);
 }
 
-/** Fallback sprite when an item icon PNG is missing (art not created yet). */
 export const PLACEHOLDER_ICON_URL = "/texture/placeholder.png";
 
 export function getIconTexture(url: string): Promise<Texture2D | null> {
@@ -217,10 +204,6 @@ export function getIconTexture(url: string): Promise<Texture2D | null> {
 	return promise;
 }
 
-// --------------------------------------------------------------------------
-// OPTIMIZATION: Cache geometry arrays globally. Creating these arrays on
-// every DroppedItem instance causes massive GC spikes in dense worlds.
-// --------------------------------------------------------------------------
 let unitCubeGeometryCache: {
 	positions: Float32Array;
 	normals: Float32Array;
@@ -335,9 +318,6 @@ export function getBlockItemGeometry(
 	};
 
 	if (shape.name === "cross_diagonal") {
-		// Cross-diagonal foliage is intentionally represented by two diagonal
-		// planes rather than box faces. Add both windings because the shared
-		// dropped-item material keeps back-face culling enabled.
 		const a: Array<[number, number, number]> = [
 			[0, 0, 0],
 			[1, 0, 1],
@@ -376,8 +356,6 @@ export function getBlockItemGeometry(
 	return geometry;
 }
 
-// Exported for PrimedTnt: same cached unit cube (full 0-1 face UVs) so the
-// primed entity renders the TNT atlas tile with zero extra geometry cost.
 export function getUnitCubeGeometry() {
 	if (unitCubeGeometryCache) return unitCubeGeometryCache;
 
@@ -390,7 +368,6 @@ export function getUnitCubeGeometry() {
 		normal: [number, number, number];
 		verts: Array<[number, number, number]>;
 	}> = [
-		// East: +X
 		{
 			normal: [1, 0, 0],
 			verts: [
@@ -401,7 +378,6 @@ export function getUnitCubeGeometry() {
 			],
 		},
 
-		// West: -X
 		{
 			normal: [-1, 0, 0],
 			verts: [
@@ -412,7 +388,6 @@ export function getUnitCubeGeometry() {
 			],
 		},
 
-		// Top: +Y
 		{
 			normal: [0, 1, 0],
 			verts: [
@@ -423,7 +398,6 @@ export function getUnitCubeGeometry() {
 			],
 		},
 
-		// Bottom: -Y
 		{
 			normal: [0, -1, 0],
 			verts: [
@@ -434,7 +408,6 @@ export function getUnitCubeGeometry() {
 			],
 		},
 
-		// South/front: +Z — already correct
 		{
 			normal: [0, 0, 1],
 			verts: [
@@ -445,7 +418,6 @@ export function getUnitCubeGeometry() {
 			],
 		},
 
-		// North/back: -Z — already correct
 		{
 			normal: [0, 0, -1],
 			verts: [
@@ -484,9 +456,6 @@ export function getUnitCubeGeometry() {
 	return unitCubeGeometryCache;
 }
 
-// Single +Z-facing quad (same winding/UV layout as the cube's front face, so
-// the shared shader + texture-v convention apply unchanged). Billboarding is
-// yaw-only: _faceCamera rotates the mesh toward the camera every frame.
 let billboardQuadGeometryCache: {
 	positions: Float32Array;
 	normals: Float32Array;
@@ -511,18 +480,10 @@ export function getBillboardQuadGeometry() {
 const ITEM_NAME: string = "droppedItem";
 const ITEM_NAME_AABB: string = "droppedItemAABB";
 
-// Pre-compute constants
 const REACH_DISTANCE_SQ = REACH_AURA;
 
-// OPTIMIZATION: Share a single block sampler to prevent function closures per item
 const SHARED_BLOCK_SAMPLER = createVoxelColliderBlockSampler(
 	(x, y, z) => {
-		// Mirrors PlayerVehicleMotor: when the chunk under a probe is still
-		// streaming in (missing / not loaded / no voxel data) we hold the
-		// item up on a solid cobble sentinel instead of letting it fall
-		// through into the void. Without this, dropped items fall
-		// indefinitely at the render-distance edge and at every newly
-		// discovered chunk seam.
 		resolveBlockAtWorldCoordsInto(x, y, z, _voxelResolveScratch);
 		if (_voxelResolveScratch.unloaded) return UNLOADED_SOLID_RESOLVE;
 		if (!isCollidableBlock(_voxelResolveScratch.blockId)) return null;
@@ -539,11 +500,8 @@ const SHARED_BLOCK_SAMPLER = createVoxelColliderBlockSampler(
 export class DroppedItem implements IUsable {
 	private _boxMesh: Mesh;
 	private _material: ShaderMaterial;
-	/** Bumped whenever the material leaves this item (dispose→pool) so the
-	 *  async atlas-bind callback can detect a stale acquisition. */
 	private _materialEpoch = 0;
 	private _item: Item;
-	// Non-block items render as a camera-facing icon sprite instead of a cube.
 	private _isSprite = false;
 	private _velocity = vec3Zero();
 	private _position: Vec3;
@@ -552,42 +510,26 @@ export class DroppedItem implements IUsable {
 	private _disposed = false;
 	private _itemIndex = -1;
 
-	// Only update lighting when item crosses a voxel boundary.
 	private _lastLightX = Number.NaN;
 	private _lastLightY = Number.NaN;
 	private _lastLightZ = Number.NaN;
 
-	// Reused tint tuple to avoid per-frame/per-light allocations.
 	private _tint: [number, number, number] = [1, 1, 1];
 
-	// Track last synced position.
 	private _oldPositionX = Number.NaN;
 	private _oldPositionY = Number.NaN;
 	private _oldPositionZ = Number.NaN;
 
-	// Grounded is inferred from Y collision.
 	_grounded = false;
 
-	// PERF: settled items do not need physics every frame.
 	private _sleeping = false;
 
-	// Sprite bob phase (radians) — randomized per item so stacked drops
-	// don't pulse in sync. Visual-only; physics position is untouched.
 	private _bobPhase = Math.random() * Math.PI * 2;
-	// Seconds since spawn — the bob amplitude ramps in over the first
-	// second so the mesh eases out of its rest position instead of
-	// jumping mid-swing on the first frame.
 	private _bobAge = 0;
 
-	// Remote (server-authoritative) items: the server owns position +
-	// lifetime. The client only renders + interpolates, so local physics is
-	// disabled (kept "sleeping") and position is driven via setRemotePosition().
 	private _remoteInstanceId: number | null = null;
 	private _remotePickup: ((instanceId: number) => void) | null = null;
 
-	// Optimistic pickup bookkeeping: what was granted locally while waiting
-	// for the server's despawn/rejection. Cleared on success (despawn) or
-	// rolled back on ItemPickupRejected.
 	private _remotePendingPickup: {
 		player: Player;
 		itemId: number;
@@ -605,7 +547,6 @@ export class DroppedItem implements IUsable {
 			const dt = deltaMs * 0.001;
 			if (dt <= 0) return;
 
-			// PERF: skip item physics while any UI overlay owns the mouse.
 			if (isUiOpen(UiFocus.pauseMenu)) return;
 
 			const items = DroppedItem._allItems;
@@ -614,8 +555,6 @@ export class DroppedItem implements IUsable {
 				if (!item._sleeping) {
 					item._updatePhysics(dt);
 				}
-				// Sprites keep facing the camera and bob gently even while
-				// settled, like XP orbs (visual-only: physics stays asleep).
 				if (item._isSprite) {
 					item._faceCamera();
 					item._applyBob(dt);
@@ -627,9 +566,7 @@ export class DroppedItem implements IUsable {
 	static readonly GRAVITY = -18;
 	static readonly STEP_SIZE = 0.2;
 	static readonly EPSILON = 0.001;
-	/** Sprite bob amplitude in blocks (visual-only, matches XpOrb). */
 	static readonly SPRITE_BOB_AMPLITUDE = 0.05;
-	/** Sprite bob angular speed in radians per second (matches XpOrb). */
 	static readonly SPRITE_BOB_SPEED = 3.0;
 	static readonly AIR_DAMPING_PER_SEC = 1.8;
 	static readonly GROUND_DAMPING_PER_SEC = 8.0;
@@ -664,8 +601,6 @@ export class DroppedItem implements IUsable {
 	constructor(item: Item, x: number, y: number, z: number) {
 		this._item = item;
 
-		// Items without a block shape drop as a cheap billboard sprite of
-		// their icon; block items use their registered voxel shape.
 		this._isSprite = !isRegisteredBlockId(item.blockId) && item.icon !== "";
 
 		const geometry = this._isSprite
@@ -713,7 +648,6 @@ export class DroppedItem implements IUsable {
 		);
 
 		if (this._isSprite) {
-			// Full-texture quad: uScale/uOffset are the identity transform.
 			setShaderUniform(this._material, "uScale", 1);
 			setShaderUniform(this._material, "uOffset", [0, 0]);
 			this._bindIconTexture(item.icon);
@@ -725,9 +659,6 @@ export class DroppedItem implements IUsable {
 				setMeshVisible(this._boxMesh, true);
 				this._ensureAddedToScene();
 			} else {
-				// Capture the material identity: if this item is disposed before
-				// the atlas resolves, its material returns to the pool and may be
-				// reacquired by another item — a late bind must not retarget it.
 				const mat = this._material;
 				const epoch = this._materialEpoch;
 				void DroppedItem._getAtlasTexture().then((atlas) => {
@@ -755,14 +686,6 @@ export class DroppedItem implements IUsable {
 		this._syncTransformAndLightingIfMoved();
 	}
 
-	/**
-	 * Bind this sprite's icon PNG to its material (async, epoch-guarded so a
-	 * disposed/recycled item never receives a late bind).
-	 *
-	 * If the icon is missing (e.g. art not created yet), fall back to the
-	 * placeholder texture so the drop is still visible and pickable instead
-	 * of silently never entering the scene.
-	 */
 	private _bindIconTexture(iconUrl: string): void {
 		const mat = this._material;
 		const epoch = this._materialEpoch;
@@ -783,20 +706,11 @@ export class DroppedItem implements IUsable {
 
 				setShaderTexture(this._material, "diffuseTexture", tex);
 				this._ensureAddedToScene();
-				// Restart the bob ramp on first show: the icon may have
-				// loaded long after spawn, so the swing could otherwise
-				// reveal the sprite mid-bob instead of at rest.
 				this._bobAge = 0;
 				setMeshVisible(this._boxMesh, true);
 			});
 	}
 
-	/**
-	 * Add the mesh to the scene only AFTER its material's sampler has a bound
-	 * texture. Lite builds the shader bind group whenever a mesh (re)enters a
-	 * material group, and an unbound sampler throws (_241) — so the previous
-	 * add-early/bind-later order crashed on every first-of-a-kind drop.
-	 */
 	private _sceneAdded = false;
 	private _ensureAddedToScene(): void {
 		if (this._sceneAdded) return;
@@ -804,13 +718,10 @@ export class DroppedItem implements IUsable {
 		addToScene(Map1.mainScene, this._boxMesh);
 	}
 
-	/** Yaw-only billboarding: keep the sprite quad facing the camera. */
 	private _faceCamera(): void {
 		const cam = Map1.mainScene.camera;
 		if (!cam) return;
 
-		// The lite Camera type exposes no position — read the translation
-		// column of its world matrix instead.
 		const m = cam.worldMatrix;
 		this._boxMesh.rotation.y = Math.atan2(
 			m[12] - this._position.x,
@@ -818,13 +729,6 @@ export class DroppedItem implements IUsable {
 		);
 	}
 
-	/**
-	 * Gentle vertical bob for 2D sprite drops (tools, food, eggs, ...),
-	 * matching the XP orb motion. Writes the mesh transform only — the
-	 * physics position, pickup checks, and lighting stay on the true
-	 * resting spot, and the ±0.05 amplitude never leaves the voxel the
-	 * light was sampled from.
-	 */
 	private _applyBob(dt: number): void {
 		this._bobPhase += dt * DroppedItem.SPRITE_BOB_SPEED;
 		this._bobAge += dt;
@@ -848,20 +752,11 @@ export class DroppedItem implements IUsable {
 	}
 
 	use = (player: Player): void => {
-		// Remote (server-authoritative) items: optimistically add the stack to
-		// the inventory and keep the mesh until the server confirms. The
-		// server broadcasts ItemDespawn on success (RemoteItemManager then
-		// disposes us) or ItemPickupRejected on failure (rollbackRemotePickup
-		// removes the phantom stack again).
 		if (this._remoteInstanceId !== null && this._remotePickup) {
-			// A pickup is already in flight for this item — ignore repeats
-			// so a double-click cannot grant two phantom stacks.
 			if (this._remotePendingPickup) return;
 
 			this._remotePickup(this._remoteInstanceId);
 
-			// addItem() drains item.stackSize into existing stacks, so the
-			// granted amount is captured BEFORE the call.
 			const requestedCount = this._item.stackSize;
 			const remainder = player.playerInventory.addItem(this._item);
 			this._remotePendingPickup = {
@@ -895,9 +790,6 @@ export class DroppedItem implements IUsable {
 		if (this._disposed) return;
 		this._disposed = true;
 
-		// If we vanish while a pickup is in flight (ItemDespawn arrived =
-		// success, or scene teardown), cancel rollback bookkeeping so a late
-		// rejection can never remove stacks the server actually confirmed.
 		this._remotePendingPickup = null;
 
 		const items = DroppedItem._allItems;
@@ -913,9 +805,6 @@ export class DroppedItem implements IUsable {
 			removeFromScene(Map1.mainScene, this._boxMesh);
 		}
 
-		// PERF/LEAKFIX: return the material to its pool instead of leaking
-		// one ShaderMaterial (pipeline + bind groups) per despawn. The epoch
-		// bump invalidates any in-flight texture bind for this item.
 		this._materialEpoch++;
 		if (this._isSprite) {
 			releaseSpriteMaterial(this._item.icon, this._material);
@@ -976,7 +865,6 @@ export class DroppedItem implements IUsable {
 
 		this._syncTransformAndLightingIfMoved();
 
-		// PERF: once settled on the ground, stop spending collision/light work every frame.
 		if (
 			this._grounded &&
 			this._velocity.x === 0 &&
@@ -1047,19 +935,10 @@ export class DroppedItem implements IUsable {
 		);
 	}
 
-	/**
-	 * One-shot tint from a pre-sampled packed light value.
-	 * Does not touch the per-voxel cache.
-	 */
 	public setInitialLight(packedLight: number): void {
 		this._applyTintFromPackedLight(packedLight);
 	}
 
-	/**
-	 * Mark this item as server-authoritative. Disables local physics (the
-	 * global observer skips sleeping items) and registers the pickup callback
-	 * invoked when the local player interacts with it.
-	 */
 	public setRemote(
 		instanceId: number,
 		onPickup: (instanceId: number) => void,
@@ -1073,12 +952,6 @@ export class DroppedItem implements IUsable {
 		return this._remoteInstanceId !== null;
 	}
 
-	/**
-	 * The server rejected our optimistic pickup (ItemPickupRejected). Undo
-	 * the local inventory grant so no phantom stack lingers. The mesh stays
-	 * visible and pickable — for TooFar rejections the player can simply walk
-	 * closer and try again.
-	 */
 	public rollbackRemotePickup(instanceId: number): void {
 		if (this._remoteInstanceId !== instanceId) return;
 
@@ -1094,11 +967,6 @@ export class DroppedItem implements IUsable {
 		}
 	}
 
-	/**
-	 * Drive the rendered position from the server's authoritative state.
-	 * Reused transform + lighting sync keeps the item lit correctly as it
-	 * moves between voxels.
-	 */
 	public setRemotePosition(x: number, y: number, z: number): void {
 		this._position.x = x;
 		this._position.y = y;
@@ -1106,7 +974,6 @@ export class DroppedItem implements IUsable {
 		this._syncTransformAndLightingIfMoved();
 	}
 
-	/** Public dispose (idempotent) for the RemoteItemManager. */
 	public dispose(): void {
 		this._dispose();
 	}

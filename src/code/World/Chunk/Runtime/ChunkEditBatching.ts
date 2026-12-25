@@ -79,47 +79,12 @@ let dirtyChunks = new Set<Chunk>();
 let pendingMutations = new Map<Chunk, LightMutationBuffer>();
 let batchDepth = 0;
 
-/*
- * Packed-coord keys of every chunk dirtied since the last drain, in insertion
- * order. Parallel to `dirtyChunks` but keyed by chunk id so callers can act on
- * a batch's footprint without holding Chunk references.
- */
 let dirtyChunkIds: bigint[] = [];
 
-/**
- * What one block mutation (or a batch of them) actually dirtied.
- *
- * PERF/RATIONALE: a mutation used to return nothing, so the only way to learn
- * its footprint was to observe which chunks later got remeshed — by which time
- * the information is useless for deciding HOW to remesh them. A consumer that
- * wants to schedule one remesh per merged group, or request ranged GPU
- * updates, has to rediscover the affected set itself.
- *
- * `connectivityChanged` matters because fences and other dynamic shapes need
- * their neighbour recomputed; a mutation that cannot affect connectivity can
- * skip that queue entirely.
- */
 export interface BlockMutationResult {
-	/**
-	 * Packed coords of every dirtied chunk, deduplicated, including
-	 * face-adjacent neighbours across chunk borders.
-	 *
-	 * Empty unless `beginMutationScope()` was active, which is what makes this
-	 * allocation-free in the common single-edit case.
-	 */
 	affectedChunks: readonly bigint[];
-	/** The mutation crossed a chunk border or triggered a light propagation. */
 	lightingChanged: boolean;
-	/** Dynamic connected geometry (fences, etc.) may have changed. */
 	connectivityChanged: boolean;
-	/**
-	 * The caller cannot be told to rebuild everything.
-	 *
-	 * Reserved for the case where the mutation invalidates geometry that cannot
-	 * be expressed as a bounded dirty range — currently never set, because the
-	 * mesher always regenerates the whole group and only the UPLOAD is ranged.
-	 * Kept so the shape is stable if that changes.
-	 */
 	fullRemeshRequired: boolean;
 }
 
@@ -136,23 +101,10 @@ let mutationScopeDepth = 0;
 let scopeLightingChanged = false;
 let scopeConnectivityChanged = false;
 
-/**
- * Begin collecting the dirty footprint of subsequent mutations.
- *
- * Nestable. Only the outermost scope produces a result. Without an active
- * scope, {@link markChunkDirtyForRemesh} returns the shared EMPTY_RESULT — so
- * the per-edit hot path allocates nothing.
- */
 export function beginMutationScope(): void {
 	mutationScopeDepth++;
 }
 
-/**
- * End a mutation scope and report what it dirtied.
- *
- * @returns The accumulated footprint, or the shared empty result when no scope
- *   was active.
- */
 export function endMutationScope(): BlockMutationResult {
 	if (mutationScopeDepth === 0) return EMPTY_RESULT;
 
@@ -164,8 +116,6 @@ export function endMutationScope(): BlockMutationResult {
 	const lightingChanged = scopeLightingChanged;
 	const connectivityChanged = scopeConnectivityChanged;
 
-	// Detach before returning: the caller receives ownership of this array, and
-	// a later mutation must not append into memory the caller still holds.
 	dirtyChunkIds = [];
 	scopeLightingChanged = false;
 	scopeConnectivityChanged = false;
@@ -178,12 +128,10 @@ export function endMutationScope(): BlockMutationResult {
 	};
 }
 
-/** Record that the mutation in progress crossed a chunk border. */
 export function noteMutationLightingChanged(): void {
 	if (mutationScopeDepth !== 0) scopeLightingChanged = true;
 }
 
-/** Record that the mutation in progress may have changed dynamic connectivity. */
 export function noteMutationConnectivityChanged(): void {
 	if (mutationScopeDepth !== 0) scopeConnectivityChanged = true;
 }
@@ -191,8 +139,6 @@ export function noteMutationConnectivityChanged(): void {
 function flushPendingMutations(pool: ChunkLightPool | null): void {
 	if (pendingMutations.size === 0) return;
 
-	// Detach the current work before invoking external methods. Reentrant
-	// mutations are collected in the new map for the next batch.
 	const mutationsToFlush = pendingMutations;
 	pendingMutations = new Map();
 
@@ -211,8 +157,6 @@ function flushPendingMutations(pool: ChunkLightPool | null): void {
 function remeshDirtyChunks(): void {
 	if (dirtyChunks.size === 0) return;
 
-	// Detach before calling chunk methods because they may synchronously mark
-	// other chunks dirty.
 	const chunksToRemesh = dirtyChunks;
 	dirtyChunks = new Set();
 
@@ -229,8 +173,6 @@ export function beginChunkEditBatch(): void {
 }
 
 export function endChunkEditBatch(pool: ChunkLightPool | null): void {
-	// Preserve the original underflow behavior without temporarily making
-	// batchDepth negative.
 	if (batchDepth === 0) return;
 
 	batchDepth--;
@@ -249,10 +191,6 @@ export function markChunkDirtyForRemesh(
 	if (batchDepth !== 0) {
 		dirtyChunks.add(chunk);
 
-		// Packed COORDS, not `chunk.id`. The id is a pool identity that is
-		// reused across chunk generations, so two different chunks in the same
-		// batch could collide, and a consumer keying resident state by id would
-		// read another chunk's tier.
 		if (mutationScopeDepth !== 0) {
 			dirtyChunkIds.push(packCoords(chunk.chunkX, chunk.chunkY, chunk.chunkZ));
 		}
@@ -305,7 +243,5 @@ export function discardChunkEditState(chunk: Chunk): void {
 	pendingMutations.delete(chunk);
 	dirtyChunks.delete(chunk);
 
-	// Drop any in-flight latency pairing too. A chunk unloaded before it was
-	// ever meshed would otherwise hold its entry until the stale reaper runs.
 	forgetChunkRequest(packCoords(chunk.chunkX, chunk.chunkY, chunk.chunkZ));
 }

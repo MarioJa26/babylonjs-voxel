@@ -19,11 +19,6 @@ const COLD_BIOMES = new Set([
 
 const GATES: DoorSide[] = ["x+", "x-", "z+", "z-"];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const SNOW_FORT_REGION: RegionConfig = {
 	regionSize: 12,
 	magicA: 6089012345,
@@ -85,7 +80,6 @@ export class SnowFortFeature implements IWorldFeature {
 		const baseY = b.footprintGround(fx, fz, hx, hz).min;
 		const gate = GATES[Math.abs(getPRNGBySeed(regionHash, seed)) % 4];
 
-		// perimeter wall with gate
 		b.foundation(fx, fz, hx, hz, baseY, BlockType.SaltBlock);
 		b.shell(
 			fx - hx,
@@ -101,7 +95,6 @@ export class SnowFortFeature implements IWorldFeature {
 				height: 3,
 			},
 		);
-		// crenellations
 		b.shell(
 			fx - hx,
 			baseY + 5,
@@ -112,7 +105,6 @@ export class SnowFortFeature implements IWorldFeature {
 			BlockType.SaltBlock,
 		);
 
-		// corner towers
 		for (const [dx, dz] of [
 			[-hx, -hz],
 			[hx, -hz],
@@ -130,7 +122,6 @@ export class SnowFortFeature implements IWorldFeature {
 			);
 		}
 
-		// central keep
 		b.box(
 			fx - 1,
 			baseY + 1,

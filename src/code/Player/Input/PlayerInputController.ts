@@ -35,17 +35,12 @@ export class PlayerInputController {
 			this.onKeyEvent(event.key.toLowerCase(), false);
 		};
 		this.#onCanvasClick = () => {
-			// Touch devices have no pointer lock: the touch overlay drives
-			// looking and actions instead.
 			if (isTouchDevice()) return;
 			if (document.pointerLockElement !== this.canvas) {
 				this.canvas.requestPointerLock();
 			}
 		};
 		this.#onPointerLockChange = () => {
-			// Only treat a lost pointer lock as a pause request when NO UI surface
-			// is open. Menus (inventory, mason table) release the lock themselves;
-			// those must NOT trigger the pause menu.
 			if (document.pointerLockElement !== this.canvas && !isUiOpen()) {
 				this.onPauseRequested();
 			}
@@ -55,10 +50,6 @@ export class PlayerInputController {
 			if (controls.controlType === "inventory") {
 				(controls as InventoryControls).handleMouseEvent(event);
 			} else if (controls.controlType === "walking") {
-				// World interactions (break/place) only apply when the canvas owns
-				// the pointer. While an overlay (inventory/mason) is open the pointer
-				// is unlocked, so these clicks must be ignored — otherwise the player
-				// could break/place blocks through the menu.
 				if (document.pointerLockElement !== this.canvas) return;
 				(controls as WalkingControls).handleMouseEvent(event, true);
 			}

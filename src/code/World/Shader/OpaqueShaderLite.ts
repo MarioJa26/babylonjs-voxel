@@ -1,32 +1,3 @@
-/**
- * Babylon Lite (native) port of the chunk shaders (opaque / water / cutout).
- *
- * Attribute repacking (no storage buffers needed):
- *   position : baked local vertex position (center + corner + chunk offset)
- *   normal   : axis-aligned face normal
- *   uv       : quad corner UV within the tile (0..1)
- *   uv2      : base atlas UV  = (tileX, atlasMaxTiles-1-tileY) * atlasTileSize (+ sub-tile frac)
- *   tangent  : face tangent T (vec3)
- *   color    : (packedAO, light, meta, 0)
- *
- * Lite ShaderMaterial contract (verified from package source):
- *   entry points: mainVertex / mainFragment
- *   inputs via auto struct `VertexInput` (@location(i) = attribute order)
- *   system uniforms:  shaderSystem.<name>   (group1 binding0)
- *   custom uniforms:  shaderUniforms.<name> (group1 binding1)
- *   sampler "X":      X (texture_2d<f32>) + XSampler (sampler)
- *
- * Optimization notes (fragment side):
- *   - Everything that depends on the sun is multiplied by (sunIntensity * skyLight).
- *     When that product is 0 (night, caves, underground water) the normal-map
- *     fetch (opaque) or the whole wave/specular block (water) is skipped. The
- *     result is bit-for-bit the same as before, only cheaper.
- *   - Scalar factors (wetness, AO, brightness, direct light) are folded into one
- *     scalar before touching vec3 math.
- *   - Water waves use an analytic value-noise gradient (4 hashes) instead of
- *     three full noise evaluations (12 hashes).
- *   - The light-mix formula lives in one shared WGSL helper.
- */
 import {
 	createShaderMaterial,
 	type EngineContext,
@@ -47,11 +18,7 @@ const DEFAULT_LIGHT_DIRECTION = new Float32Array([0, 1, 0]);
 const DEFAULT_FOG_INFOS = new Float32Array([0, 140, 2600, 0]);
 const DEFAULT_FOG_COLOR = new Float32Array([0.6, 0.7, 0.9]);
 
-/**
- * Shared sky/block light combiner. `minLight` is the per-material floor
- * (opaque 0.2, cutout 0.02, water 0.0).
- */
-const LIGHT_MIX_WGSL = /* wgsl */ `
+const LIGHT_MIX_WGSL = `
 fn chunkLightMix(skyLight : f32, blockLight : f32, sunIntensity : f32, minLight : f32) -> vec3<f32> {
   let skyScale = skyLight * 0.8 * (sunIntensity + 0.2);
   return clamp(
@@ -62,16 +29,11 @@ fn chunkLightMix(skyLight : f32, blockLight : f32, sunIntensity : f32, minLight 
 }
 `;
 
-/**
- * Tangent-space normal used when normal maps are disabled: the geometric
- * face normal. Keeps the lighting math identical to the normal-mapped path
- * without the extra texture fetch.
- */
-const FLAT_NORMAL_WGSL = /* wgsl */ `
+const FLAT_NORMAL_WGSL = `
   let normalTS = vec3<f32>(0.0, 0.0, 1.0);
 `;
 
-const SAMPLE_NORMAL_MAP_WGSL = /* wgsl */ `
+const SAMPLE_NORMAL_MAP_WGSL = `
   let sampledNormal = textureSampleGrad(
     normalTexture,
     normalTextureSampler,
@@ -84,7 +46,7 @@ const SAMPLE_NORMAL_MAP_WGSL = /* wgsl */ `
   let normalTS = normalize(sampledNormal * 2.0 - 1.0);
 `;
 
-const OPAQUE_REFLECTION_WGSL = /* wgsl */ `
+const OPAQUE_REFLECTION_WGSL = `
     let viewDirectionTS = normalize(in.vViewDirTS);
     let halfwayDirectionTS = normalize(viewDirectionTS + lightDirectionTS);
     let normalHalf = max(dot(normalTS, halfwayDirectionTS), 0.0);
@@ -96,18 +58,10 @@ const OPAQUE_REFLECTION_WGSL = /* wgsl */ `
     specular = specularIntensity * specularPower;
 `;
 
-/**
- * Opaque chunk fragment stage.
- *
- * `useDetailedLighting` selects the normal-mapped + reflective or the
- * flat-normal, reflection-free variant when the shader is built, so the
- * choice is baked into the pipeline rather than evaluated per fragment or
- * per frame.
- */
 export function buildOpaqueChunkFragmentWGSL(
 	useDetailedLighting: boolean,
 ): string {
-	return /* wgsl */ `
+	return `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -178,14 +132,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 `;
 }
 
-/**
- * Water-only transparent fragment shader. The transparent bucket carries only
- * water faces: scroll, procedural waves, specular, fog and blended alpha.
- *
- * Wave normals only feed the diffuse/specular terms, which are both scaled by
- * sunIntensity * skyLight, so the whole wave block is skipped when that is 0.
- */
-export const transparentChunkFragmentWGSL = /* wgsl */ `
+export const transparentChunkFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -293,16 +240,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/**
- * Cheap alpha-test cutout shader for glass, grass leaves and other fully-
- * transparent-texel materials. One diffuse sample, alpha-test, simple world-
- * space lighting; wetness is cheap diffuse darkening only (no normal map, no
- * specular). The `time` uniform only advances animated atlas tiles.
- * The surface is drawn in the opaque pass (no blending, no deferred sort);
- * fragments below the alphaCutoff system uniform are discarded and survivors
- * write alpha 1.
- */
-export const cutoutChunkFragmentWGSL = /* wgsl */ `
+export const cutoutChunkFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -376,7 +314,6 @@ const OPAQUE_VERTEX_OPTIONS: VertexShaderOptions = {
 	bakeShade: false,
 	brightness: true,
 
-	// No fragment stage here reads vNormal; do not compute/export it.
 	normal: false,
 };
 
@@ -396,7 +333,6 @@ const TRANSPARENT_VERTEX_OPTIONS: VertexShaderOptions = {
 	bakeShade: false,
 	brightness: true,
 
-	// No fragment stage here reads vNormal; do not compute/export it.
 	normal: false,
 };
 
@@ -409,7 +345,6 @@ const CUTOUT_VERTEX_OPTIONS: VertexShaderOptions = {
 	viewDir: false,
 	tangentSpaceLighting: false,
 
-	// Exact result for flat quad normals.
 	vertexDiffuse: true,
 
 	rawUnits: false,
@@ -419,7 +354,6 @@ const CUTOUT_VERTEX_OPTIONS: VertexShaderOptions = {
 	bakeShade: false,
 	brightness: true,
 
-	// No fragment stage here reads vNormal; do not compute/export it.
 	normal: false,
 };
 
@@ -470,7 +404,6 @@ function buildMaterialUniforms(
 		);
 	}
 
-	// Animated atlas tiles (cutout) and water scroll/waves (transparent).
 	if (kind !== "opaque") {
 		uniforms.push({ name: "time", type: "f32" });
 	}
@@ -516,24 +449,12 @@ function buildChunkMaterial(
 				: DIFFUSE_ONLY_SAMPLERS,
 		storageBuffers,
 
-		// Only opaque culls back faces. Cutout stays double-sided for
-		// grass/cross-plane vegetation; transparent needs both sides too
-		// (water is viewed from under the surface).
 		backFaceCulling: isOpaque,
 
-		// Cutout is alpha-tested, not alpha-blended, so it draws in the opaque
-		// pass and keeps depth writes.
 		needAlphaBlending: isTransparent,
 		needAlphaTesting: isCutout,
 		blendMode: isTransparent ? "alpha" : undefined,
 
-		// Water faces share one unsorted buffer (X/Z sides + Y tops). With the
-		// default depthWrite:false for blended materials, deep side faces at
-		// ocean-bottom cave openings composite OVER the surface when viewed
-		// from above (buffer order is draw order). Explicit depthWrite:true
-		// makes water self-occluding: nearest wins regardless of emission
-		// order. Opaque already drew first (renderOrder 0 vs 1), so this only
-		// affects water-vs-water.
 		depthWrite: isTransparent ? true : undefined,
 	});
 
@@ -549,7 +470,6 @@ function buildChunkMaterial(
 	}
 
 	setShaderUniform(material, "atlasMaxTilesU32", opts.atlasMaxTiles | 0);
-	// Copies, so no material can mutate the shared defaults.
 	setShaderUniform(material, "lightDirection", DEFAULT_LIGHT_DIRECTION.slice());
 	setShaderUniform(material, "sunLightIntensity", 1);
 	setShaderUniform(material, "brightness", 1);
@@ -595,14 +515,6 @@ export function createChunkTransparentMaterial(
 	);
 }
 
-/**
- * Cheap alpha-test material for the cutout bucket (glass, grass leaves).
- * One diffuse sample + simple world-space lighting; wetness is cheap diffuse
- * darkening via cutoutWetDiffuseMul (no normal map, no specular). The `time`
- * uniform only drives animated atlas tiles. No worldPosition/meta/fog/viewDir
- * varyings, no blending: drawn in the opaque pass ahead of the deferred
- * blended water mesh, double-sided for grass.
- */
 export function createChunkCutoutMaterial(
 	opts: ChunkMaterialOptions,
 ): ShaderMaterial {

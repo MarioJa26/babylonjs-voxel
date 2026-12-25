@@ -44,20 +44,14 @@ function ensureTextureCache(): Map<number, CachedTextureInfo> {
 	return textureInfoById;
 }
 
-// Resolves an icon source for a given item id. Blocks render from the baked
-// atlas via applyBlockIcon (their `def.path` source PNGs are pruned from
-// dist). Items without a block counterpart (tools, gear) fall back to the
-// item registry's own icon path.
 function resolveIconSource(itemId: number): string | null | true {
 	const textureInfo = ensureTextureCache().get(itemId);
-	if (textureInfo) return true; // `true` = use the atlas tile for this block
+	if (textureInfo) return true;
 
 	const itemDef = getRegisteredItemById(itemId);
 	return itemDef?.icon ?? null;
 }
 
-// Routes an item/block id to its icon: blocks pull their tile from the baked
-// atlas; non-block items use the registry icon path.
 function applyIconTo(img: HTMLImageElement, itemId: number): void {
 	const source = resolveIconSource(itemId);
 	if (source === true) {
@@ -82,8 +76,6 @@ function isFiniteItemId(value: string): number | null {
 	return Number.isFinite(id) ? id : null;
 }
 
-// Tracks the item id currently being dragged from a recipe-search slot, so we
-// can tell a swap, slot -> slot, apart from a new drop, e.g. inventory -> slot.
 let draggedSearchItemId: number | null = null;
 let draggedSearchSlotIndex: number | null = null;
 
@@ -119,12 +111,6 @@ function ensureRecipeSearchIndex(): RecipeSearchIndexEntry[] {
 	return recipeSearchIndex;
 }
 
-/**
- * The nearest station of a given kind within reach, or null.
- *
- * Scanned on demand rather than cached: the crafting menu is opened and closed
- * constantly, and a 5-radius walk is a few hundred cheap block reads.
- */
 export function findNearbyStation(
 	player: Player,
 	kind: string,
@@ -162,13 +148,8 @@ export class CraftMenu {
 		this.#inventory = inventory;
 	}
 
-	/** Builds the full crafting menu (view switcher + search panel + recipe
-	 *  list) into the given container. */
 	async build(container: HTMLDivElement): Promise<void> {
 		await TextureDefinitionsReady;
-		// Tool definitions live in items.json, not the block textures. Building
-		// before the registry finishes resolves every tool name/icon to
-		// "Unknown" and misses the procedurally registered tool recipes.
 		await ensureItemRegistryLoaded();
 		ensureTextureCache();
 		this.createCraftingUI(container);
@@ -228,13 +209,6 @@ export class CraftMenu {
 		this.updateCraftingAvailability();
 	}
 
-	/**
-	 * Whether the player may perform this recipe right now: has the ingredients,
-	 * and is standing near the station it needs.
-	 *
-	 * Checked twice — once to grey the card out, once inside `craftRecipe` —
-	 * because the player can walk away from a furnace between the two.
-	 */
 	#canPerform(recipe: Recipe, player: Player | null): boolean {
 		for (const ing of recipe.ingredients) {
 			if (!this.#inventory.hasItem(ing.itemId, ing.count)) return false;
@@ -246,7 +220,6 @@ export class CraftMenu {
 		const nearby = findNearbyStation(player, recipe.station);
 		if (nearby === null) return false;
 
-		// A station at the right tier, or the recipe is out of reach for now.
 		if (
 			recipe.minTier !== undefined &&
 			!this.#stationCapIsEnough(nearby, recipe.minTier)
@@ -256,18 +229,10 @@ export class CraftMenu {
 		return true;
 	}
 
-	/** Station tier check. Tools do not exist yet, so any placed station qualifies. */
 	#stationCapIsEnough(_kind: StationKind, _minTier: number): boolean {
 		return true;
 	}
 
-	/**
-	 * The local player, or null before the scene is ready.
-	 *
-	 * `CraftMenu` is constructed with only an inventory, so this reaches through
-	 * `Map1.mainPlayer` rather than a constructor argument — which also keeps the
-	 * menu usable from tests without standing up a whole scene.
-	 */
 	#player(): Player | null {
 		return Map1.mainPlayer ?? null;
 	}
@@ -287,8 +252,6 @@ export class CraftMenu {
 
 		this.#inventory.createAndAddItem(recipe.resultId, recipe.resultCount);
 
-		// Craft XP is survival-only, like harvest XP. player is non-null here
-		// for hand recipes; station recipes already required it in #canPerform.
 		if (player !== null && player.stats.gamemode === Gamemodes.Survival) {
 			player.stats.addXp(XP_PER_CRAFT);
 		}
@@ -363,7 +326,6 @@ export class CraftMenu {
 		return recipeDiv;
 	}
 
-	/** Builds the "what can I make?" semantic search panel. */
 	private createRecipeSearchPanel(): HTMLDivElement {
 		const panel = document.createElement("div");
 		panel.classList.add("recipe-search-panel");
@@ -390,7 +352,6 @@ export class CraftMenu {
 			slot.draggable = true;
 
 			slot.onclick = () => {
-				// Don't open picker if a drag just finished on this slot.
 				if (this.#recipeSearchDragJustDropped) {
 					this.#recipeSearchDragJustDropped = false;
 					return;
@@ -534,8 +495,6 @@ export class CraftMenu {
 		slotDiv.appendChild(remove);
 	}
 
-	/** Drops an item id into the first empty search slot, or replaces the
-	 *  first slot if all are full. Used by double-click on an inventory slot. */
 	addItemToFirstFreeSearchSlot(itemId: number): void {
 		let target = this.#recipeSearchSlots.indexOf(null);
 		if (target === -1) target = 0;
@@ -635,9 +594,6 @@ export class CraftMenu {
 		this.#recipePickerOverlay = null;
 	}
 
-	/** Reads an item id dropped onto a search slot. Supports drops from the
-	 *  inventory, dataTransfer carries "inv:<id>", and from other search slots,
-	 *  dataTransfer carries the raw id, mirrored by `draggedSearchItemId`. */
 	private readDroppedItemId(e: DragEvent): number | null {
 		const raw = e.dataTransfer?.getData("text/plain") ?? "";
 
@@ -648,8 +604,6 @@ export class CraftMenu {
 		return isFiniteItemId(raw) ?? draggedSearchItemId;
 	}
 
-	/** Scores every recipe against the selected search items and renders
-	 * the best matches, highest ingredient overlap, at the top. */
 	private updateRecipeSearchResults(): void {
 		const resultsDiv = this.#recipeSearchResultsDiv;
 		if (!resultsDiv) return;
@@ -722,8 +676,6 @@ export class CraftMenu {
 				card.classList.add("recipe-search-exact");
 			}
 
-			// Mirror the main list: results that cannot be crafted right now
-			// are greyed out instead of looking available.
 			if (!this.#canPerform(recipe, player)) {
 				card.classList.add("not-craftable");
 			}
@@ -735,13 +687,6 @@ export class CraftMenu {
 		resultsDiv.appendChild(fragment);
 	}
 
-	/**
-	 * Updates the "craftable" styling of the static recipe list.
-	 *
-	 * Uses the same `#canPerform` the click handler uses, so a card is never lit
-	 * up for a recipe the click would refuse — which is what happens if the player
-	 * has the ingredients but is standing nowhere near a crucible.
-	 */
 	updateCraftingAvailability(): void {
 		if (!this.#craftingListDiv) return;
 
@@ -762,9 +707,6 @@ export class CraftMenu {
 			}
 		}
 
-		// Craftable recipes always come before uncraftable ones, preserving the
-		// original recipe order inside each group. Only re-append when the
-		// order actually changed so the list does not churn on every update.
 		const ordered = [...craftable, ...uncraftable];
 		let needsReorder = false;
 
@@ -782,13 +724,11 @@ export class CraftMenu {
 		}
 	}
 
-	/** Re-renders search results after the inventory changed. */
 	refreshAvailability(): void {
 		this.updateCraftingAvailability();
 		this.updateRecipeSearchResults();
 	}
 
-	/** Closes any open picker, e.g. when the inventory overlay is hidden. */
 	closePicker(): void {
 		this.closeRecipeSearchPicker();
 	}

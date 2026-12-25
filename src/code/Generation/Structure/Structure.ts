@@ -26,7 +26,6 @@ export class Structure {
 		this.height = data.height;
 		this.depth = data.depth;
 
-		// Map the palette indices from the file to the actual block IDs
 		this.blocks = new Uint8Array(data.blocks.length);
 		for (let i = 0; i < data.blocks.length; i++) {
 			const paletteIndex = data.blocks[i].toString();
@@ -34,13 +33,6 @@ export class Structure {
 		}
 	}
 
-	/**
-	 * Places the structure into the world.
-	 * @param originX The world X coordinate of the structure's corner.
-	 * @param originY The world Y coordinate of the structure's corner.
-	 * @param originZ The world Z coordinate of the structure's corner.
-	 * @param placeBlock The function to call to place a block in the world.
-	 */
 	public place(
 		originX: number,
 		originY: number,

@@ -5,15 +5,9 @@ export type SavedChunkData = {
 	isUniform?: boolean;
 	lightArray?: Uint8Array;
 	compressed?: boolean;
-	/** Server chunk version, embedded in the blob so cache reads skip a meta lookup. */
 	version?: number;
 };
 
-/**
- * Structured SAB-backed result returned by readVoxelDecompressed.
- * Blocks/palette/light are already in SharedArrayBuffers so the main
- * thread skips both the deserialize round-trip and ensureSharedBacking.
- */
 export interface HydratedVoxelData {
 	blocksSAB: SharedArrayBuffer | null;
 	paletteSAB: SharedArrayBuffer | null;
@@ -40,20 +34,12 @@ const UINT16_BLOCK_BYTE_LENGTH = 65_536;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
-/**
- * Creates a byte-level view without copying the underlying typed-array data.
- * The returned object is only a lightweight view.
- */
 function asBytes(value: Uint8Array | Uint16Array): Uint8Array {
 	return value instanceof Uint8Array
 		? value
 		: new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
 }
 
-/**
- * Copies a byte range from the serialized input directly into a destination.
- * Uses subarray view (no intermediate ArrayBuffer slice) — one memcpy.
- */
 function copyBytes(
 	source: Uint8Array,
 	sourceOffset: number,
@@ -64,7 +50,6 @@ function copyBytes(
 	);
 }
 
-// P0-2: DataView-free LE readers to avoid per-chunk DataView allocation (GC).
 function readU16LE(data: Uint8Array, offset: number): number {
 	return data[offset] | (data[offset + 1] << 8);
 }
@@ -88,7 +73,6 @@ function writeU32LE(data: Uint8Array, offset: number, value: number): void {
 	data[offset + 3] = (value >>> 24) & 0xff;
 }
 
-/** Serialize voxel data to a compact binary blob for OPFS storage. */
 export function serializeVoxelData(
 	blocks: Uint8Array | Uint16Array | null,
 	palette: Uint16Array | null | undefined,
@@ -154,7 +138,6 @@ export function serializeVoxelData(
 	if (palette) {
 		const byteLength = palette.byteLength;
 
-		// Palette stores its element count, not its byte length.
 		writeU32LE(result, offset, palette.length);
 		offset += 4;
 
@@ -174,7 +157,6 @@ export function serializeVoxelData(
 	return result;
 }
 
-/** Deserialize voxel data from an OPFS binary blob. */
 export function deserializeVoxelData(data: Uint8Array): SavedChunkData {
 	if (data.byteLength < HEADER_SIZE) {
 		return {
@@ -208,11 +190,8 @@ export function deserializeVoxelData(data: Uint8Array): SavedChunkData {
 
 		if (!compressed && byteLength === UINT16_BLOCK_BYTE_LENGTH) {
 			if ((absoluteOffset & 1) === 0) {
-				// Preserve the original zero-copy behavior when aligned.
 				blocks = new Uint16Array(data.buffer, absoluteOffset, byteLength >>> 1);
 			} else {
-				// Allocate only the final backing store instead of first
-				// allocating an alignment-fixing Uint8Array.
 				const copiedBlocks = new Uint16Array(byteLength >>> 1);
 
 				copyBytes(
@@ -228,10 +207,6 @@ export function deserializeVoxelData(data: Uint8Array): SavedChunkData {
 				blocks = copiedBlocks;
 			}
 		} else {
-			// Hot-path win (#1): byte-blocks are allocation-free views into the
-			// blob, matching lightArray's existing zero-copy behavior.
-			// Caller must not retain view beyond blob lifetime; if pinning is a
-			// concern the SAB path (deserializeVoxelDataShared) copies instead.
 			blocks = new Uint8Array(
 				data.buffer,
 				data.byteOffset + offset,
@@ -252,10 +227,8 @@ export function deserializeVoxelData(data: Uint8Array): SavedChunkData {
 		const absoluteOffset = data.byteOffset + offset;
 
 		if ((absoluteOffset & 1) === 0) {
-			// Preserve the original zero-copy behavior when aligned.
 			palette = new Uint16Array(data.buffer, absoluteOffset, count);
 		} else {
-			// Allocate only the final aligned palette backing store.
 			const copiedPalette = new Uint16Array(count);
 
 			copyBytes(
@@ -280,7 +253,6 @@ export function deserializeVoxelData(data: Uint8Array): SavedChunkData {
 		const byteLength = readU32LE(data, offset);
 		offset += 4;
 
-		// Preserve the original zero-copy view into the serialized blob.
 		lightArray = new Uint8Array(
 			data.buffer,
 			data.byteOffset + offset,
@@ -299,10 +271,6 @@ export function deserializeVoxelData(data: Uint8Array): SavedChunkData {
 	};
 }
 
-/**
- * Deserialize voxel data while allocating block, palette, and light storage
- * directly in SharedArrayBuffers.
- */
 export function deserializeVoxelDataShared(data: Uint8Array): SavedChunkData {
 	if (data.byteLength < HEADER_SIZE) {
 		return {
@@ -339,8 +307,6 @@ export function deserializeVoxelDataShared(data: Uint8Array): SavedChunkData {
 			!compressed && byteLength === UINT16_BLOCK_BYTE_LENGTH;
 
 		if (sourceIsShared && (!usesUint16Blocks || (absoluteOffset & 1) === 0)) {
-			// Uint8Array has no alignment requirement. Uint16Array requires
-			// a two-byte-aligned absolute offset.
 			blocks = usesUint16Blocks
 				? new Uint16Array(sourceBuffer, absoluteOffset, byteLength >>> 1)
 				: new Uint8Array(sourceBuffer, absoluteOffset, byteLength);
@@ -408,14 +374,12 @@ export function deserializeVoxelDataShared(data: Uint8Array): SavedChunkData {
 	};
 }
 
-/** Serialize chunk entities to a JSON Uint8Array. */
 export function serializeEntities(
 	entities: SavedChunkEntityData[],
 ): Uint8Array {
 	return textEncoder.encode(JSON.stringify(entities));
 }
 
-/** Deserialize chunk entities from a JSON Uint8Array. */
 export function deserializeEntities(data: Uint8Array): SavedChunkEntityData[] {
 	try {
 		const parsed: unknown = JSON.parse(textDecoder.decode(data));

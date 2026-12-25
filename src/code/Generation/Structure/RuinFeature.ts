@@ -21,11 +21,6 @@ const EXOTIC_BIOMES = new Set([
 
 const DOORS: DoorSide[] = ["x+", "x-", "z+", "z-"];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const RUIN_REGION: RegionConfig = {
 	regionSize: 12,
 	magicA: 5656789012,
@@ -102,7 +97,6 @@ export class RuinFeature implements IWorldFeature {
 			},
 		);
 
-		// broken top edge: randomly knock out upper blocks
 		for (let dx = -hx; dx <= hx; dx++) {
 			for (let dz = -hz; dz <= hz; dz++) {
 				const edge = Math.abs(dx) === hx || Math.abs(dz) === hz;
@@ -113,7 +107,6 @@ export class RuinFeature implements IWorldFeature {
 			}
 		}
 
-		// central altar
 		b.box(
 			rx - 1,
 			baseY,

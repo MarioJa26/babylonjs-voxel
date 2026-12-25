@@ -124,9 +124,6 @@ export class Fish extends AquaticMob {
 	readonly CHUNK_ENTITY_TYPE = FISH_CHUNK_ENTITY_TYPE;
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 	#color: Color3;
 
@@ -141,9 +138,6 @@ export class Fish extends AquaticMob {
 		super(hp ?? FISH_DEFAULT_HP, scene, FISH_BODY_HALF_SIZE);
 		this.#color = color ?? randomFishColor();
 		this.setPosition(x, y, z);
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(
@@ -216,7 +210,7 @@ export class Fish extends AquaticMob {
 	}
 
 	protected override getWaterSearchBias(): number {
-		return 0.3; // shallow-mid: uniform with slight down tendency
+		return 0.3;
 	}
 
 	protected override getIdleChance(): number {
@@ -235,7 +229,6 @@ export class Fish extends AquaticMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

@@ -66,7 +66,6 @@ function buildSeamlessNoise(context: BaseAudioContext): AudioBuffer {
 	const buffer = context.createBuffer(1, length, sampleRate);
 	const data = buffer.getChannelData(0);
 
-	// Deterministic Mulberry32-style generator, isolated from game RNG state.
 	let rng = 0x6d2b79f5;
 
 	const random = (): number => {
@@ -78,12 +77,6 @@ function buildSeamlessNoise(context: BaseAudioContext): AudioBuffer {
 		return ((value ^ (value >>> 14)) >>> 0) * RANDOM_SCALE;
 	};
 
-	/*
-	 * Continuous rain bed.
-	 *
-	 * Separate random samples keep the low and mid components decorrelated,
-	 * preventing synchronized transients from emphasizing clicks.
-	 */
 	let low = 0;
 	let mid = 0;
 	let gust = 0;
@@ -98,9 +91,6 @@ function buildSeamlessNoise(context: BaseAudioContext): AudioBuffer {
 		data[i] = (low * 0.72 + mid * 0.52) * (0.78 + limitedGust);
 	}
 
-	/*
-	 * Add diffuse, filtered surface splashes.
-	 */
 	const dropCount = Math.floor(RAIN_NOISE_SECONDS * 80);
 	const startRange = Math.max(1, length - 1);
 
@@ -155,7 +145,6 @@ function buildSeamlessNoise(context: BaseAudioContext): AudioBuffer {
 		}
 	}
 
-	// Soft limiting avoids sharp high-frequency edges from hard clipping.
 	for (let i = 0; i < length; i++) {
 		data[i] = Math.tanh(data[i] * 1.15) / 1.15;
 	}
@@ -181,7 +170,6 @@ function safeDisconnect(node: AudioNode): void {
 	try {
 		node.disconnect();
 	} catch {
-		// Best-effort cleanup.
 	}
 }
 
@@ -189,7 +177,6 @@ function destroyGraph(currentGraph: RainGraph): void {
 	try {
 		currentGraph.source.stop();
 	} catch {
-		// The source may not have started or may already be stopped.
 	}
 
 	safeDisconnect(currentGraph.source);
@@ -298,7 +285,6 @@ function createGraph(
 		try {
 			source?.stop();
 		} catch {
-			// The source may not have started.
 		}
 
 		for (const node of createdNodes) {
@@ -356,12 +342,6 @@ function scheduleTarget(
 	return value;
 }
 
-/**
- * Update the procedural rain bed.
- *
- * @param intensity Rain intensity in the range 0..1.
- * @param exposure Amount of rain reaching the listener in the range 0..1.
- */
 export function updateRainAudio(intensity: number, exposure: number): void {
 	const mix = computeRainMix(intensity, exposure);
 
@@ -369,7 +349,6 @@ export function updateRainAudio(intensity: number, exposure: number): void {
 		mix.exposureGain > 0 &&
 		(mix.bodyGain > 0 || mix.hissGain > 0 || mix.patterGain > 0);
 
-	// Do not allocate the buffer until rain first becomes audible.
 	if (!audible && graph === null) {
 		return;
 	}
@@ -418,12 +397,8 @@ export function updateRainAudio(intensity: number, exposure: number): void {
 	);
 }
 
-/**
- * Stop the rain bed and release all associated audio nodes.
- */
 export function disposeRainAudio(): void {
 	clearGraph();
 
-	// Explicit disposal permits a retry using the same context.
 	failedContext = null;
 }

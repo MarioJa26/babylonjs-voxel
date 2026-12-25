@@ -1,17 +1,3 @@
-/**
- * NetworkManager � high-level multiplayer coordinator.
- *
- * Integrates with the existing game:
- * - Sends local player position at fixed rate
- * - Receives remote player positions and renders them
- * - Relays block edits (place/break) to other clients
- * - Handles chat
- *
- * Usage:
- *   const net = new NetworkManager(player);
- *   await net.connect("PlayerName", "worldName");
- *   // In game loop: net.tick(deltaMs);
- */
 
 import { playExplosionSound } from "@/code/Audio/TntAudio";
 import type { Vec3 } from "@/code/Engine";
@@ -84,34 +70,15 @@ const SEND_INTERVAL_MS = 1000 / SEND_RATE;
 
 const NET_DEBUG = false;
 
-// Server-generated liquid changes use this reserved edit origin so clients do
-// not enqueue a second, non-authoritative liquid simulation.
 const WATER_EDIT_SESSION_ID = "water";
 
-/**
- * Loudness for a remote explosion, from distance.
- *
- * Falls off to a floor rather than to silence: an explosion the player cannot
- * see is still a world event, and cutting it off entirely makes distant fights
- * feel like they are not happening.
- */
 function audioIntensity(distanceSq: number): number {
 	const distance = Math.sqrt(distanceSq);
 	return Math.max(0.25, 1 - distance / 256);
 }
 
-/**
- * Most particle bursts one batched edit may emit, regardless of how many edits
- * it contains.
- *
- * A break burst is ~198 particles, so this caps a batch at roughly 5k particles
- * against an 8192-slot pool � the rest of the pool stays available for ambient
- * effects. Bursts are spread across the batch rather than taken from its
- * prefix, so the visual still covers the whole edited region.
- */
 const MAX_PARTICLE_BURSTS_PER_BATCH = 24;
 
-/** Upper bound on light samples held per batch. Matches the wire count cap. */
 const MAX_BLOCK_EDIT_BATCH_LIGHTS = 4096;
 
 const BREAK_LIGHT_OFFSET_X = [0.5, -0.5, 0, 0, 0, 0];
@@ -169,71 +136,36 @@ export class NetworkManager {
 	private renderer: RemotePlayerRenderer;
 	private hud: MultiplayerHUD;
 	private chunkProvider: RemoteChunkProvider;
-	/** Server-authoritative crate sync (owned here so the HUD can reach it). */
 	readonly containers: RemoteContainerManager;
 	readonly stations: RemoteStationManager;
 	private player: Player;
 	private sendAccum = 0;
 	private lastSentHeldItemId = -1;
 	private lastSentHeldItemBlockState = -1;
-	// Last state actually sent to the server, quantized to wire values. The
-	// idle-skip compares against this so identical bytes are never re-sent.
 	private hasLastSentState = false;
 	private lastSentX = 0;
 	private lastSentY = 0;
 	private lastSentZ = 0;
 	private lastSentYawByte = 0;
 	private lastSentPitchByte = 0;
-	// Wrapping counter mirrored into the animation byte of PlayerState. Any
-	// change tells remote clients "a punch started", so consecutive punches
-	// stay distinct without a one-shot flag that could be lost.
 	private punchSequence = 0;
 	private lastSentAnimation = 0;
 	private _scratchVec: Vec3 = vec3Zero();
 
-	/**
-	 * Reused light samples for one block edit batch, indexed by edit.
-	 *
-	 * Sized for the worst case the server can legally send (a uint16 count).
-	 * Allocated once per NetworkManager, not once per batch.
-	 */
 	private readonly _batchLightScratch = new Uint8Array(
 		MAX_BLOCK_EDIT_BATCH_LIGHTS,
 	);
 
-	/** Emission position for one batched burst. Kept separate from the camera scratch. */
 	private readonly _batchVecScratch: Vec3 = vec3Zero();
-	/**
-	 * Visual block IDs for particle effects, captured before mutations.
-	 *
-	 * Break messages may contain air or another post-edit value, so break effects
-	 * prefer the locally resident pre-edit block. Uint16Array assumes protocol
-	 * block IDs are unsigned 16-bit values.
-	 */
 	private readonly _batchVisualBlockScratch = new Uint16Array(
 		MAX_BLOCK_EDIT_BATCH_LIGHTS,
 	);
-	/**
-	 * Dirty footprint of the most recent remote block edit batch.
-	 *
-	 * Retained rather than consumed because the batch handler and the particle
-	 * pass are separate concerns, and because retaining it lets the HUD and any
-	 * future ranged-upload scheduler observe the same result without having to
-	 * wrap the whole handler in a scope.
-	 */
 	private lastBatchMutation: BlockMutationResult | null = null;
 
-	/**
-	 * Dirty footprint of the most recent remote block edit batch, or null if no
-	 * batch has arrived. For diagnostics: a 2048-edit join snapshot reports how
-	 * many DISTINCT chunks it actually dirtied, which is the number that decides
-	 * whether the batch path is paying for itself.
-	 */
 	getBatchMutationResult(): BlockMutationResult | null {
 		return this.lastBatchMutation;
 	}
 
-	/** Camera snapshot for distance classification of batched effects. */
 	private readonly _batchCamScratch: CameraFrameState = {
 		x: 0,
 		y: 0,
@@ -247,8 +179,6 @@ export class NetworkManager {
 	private serverSeed: string | null = null;
 	private disposed = false;
 	private _canvas: HTMLCanvasElement | null = null;
-	// Canvas size cache � reading clientWidth/clientHeight forces layout, so
-	// they are sampled once per resize instead of on every frame.
 	private _canvasWidth = 0;
 	private _canvasHeight = 0;
 	private readonly _onCanvasResize = (): void => {
@@ -273,9 +203,6 @@ export class NetworkManager {
 		this.chunkProvider = new RemoteChunkProvider(this.client);
 		this.containers = new RemoteContainerManager(this.client);
 		this.stations = new RemoteStationManager(this.client);
-		// Belts/machines run client-side even here, but crates are
-		// server-owned: route their inserts to the server instead of the
-		// local block-inventory store (which made stored items vanish).
 		setRemoteCrateInsertHandler((x, y, z, itemId) =>
 			this.containers.sendInsert(x, y, z, itemId),
 		);
@@ -344,13 +271,6 @@ export class NetworkManager {
 				}
 			},
 			onPlayerStates: () => {
-				/*
-				 * Positions themselves are applied by the renderer, from its own
-				 * timestamped sample buffer. This notification exists only to tell
-				 * it that NEW samples arrived, which is when it must push them
-				 * into that buffer � without it the buffer stays empty and every
-				 * remote player renders at its last-known coordinates.
-				 */
 				this.renderer.notifyPlayerStatesChanged();
 			},
 			onBlockEdit: (edit) => {
@@ -388,8 +308,6 @@ export class NetworkManager {
 			},
 			onWorldTime: (timeOfDay, rainIntensity) => {
 				Map1.environment?.syncWithServer(timeOfDay);
-				// The server owns the weather in multiplayer � this hands
-				// the rain over from the local cycle to the server value.
 				Map1.setServerRain(rainIntensity);
 			},
 			onWorldConfig: (config) => {
@@ -419,18 +337,12 @@ export class NetworkManager {
 		const workerPool = ChunkWorkerPool.getInstance();
 		workerPool?.enableRemoteMode();
 
-		// The batch handler's dedup history belongs to the old room's ids.
 		resetExplosionDedup();
 		resetChunkResidency();
 
 		const t0 = performance.now();
 		console.log(`[MP-connect] enableRemoteMode @ ${t0.toFixed(0)}ms`);
 
-		/*
-		 * Keep the per-server chunk cache across sessions so it keeps
-		 * expanding: only in-memory session state is reset here, never the
-		 * stored chunks.
-		 */
 		this.chunkProvider.resetSession();
 
 		console.log(
@@ -454,11 +366,6 @@ export class NetworkManager {
 		const client = this.client;
 
 		if (!client.isConnected) {
-			/*
-			 * Avoid repeatedly writing the same reset values on every disconnected
-			 * frame. Any non-default state means a session boundary still needs to
-			 * be recorded.
-			 */
 			if (
 				this.hasLastSentState ||
 				this.lastSentHeldItemId !== -1 ||
@@ -473,23 +380,6 @@ export class NetworkManager {
 			return;
 		}
 
-		/*
-		 * Remote player smoothing deliberately does NOT happen here.
-		 *
-		 * It used to: `updateRemotePlayerInterpolation(dt)` chased each player
-		 * toward its latest packet target with a coefficient derived from the
-		 * RENDER frame delta. That made transport state advance at the render
-		 * rate � a dropped frame moved remote players further � and it gave the
-		 * renderer nothing but an already-chased value to draw.
-		 *
-		 * The renderer now owns a timestamped two-sample buffer per player and
-		 * resolves its own snapshot from the shared frame clock, which is
-		 * frame-rate independent and interpolates along real velocity instead of
-		 * toward a discarded target. See Network/RemotePlayerInterpolation.ts.
-		 *
-		 * `updateRemotePlayerInterpolation` is retained on NetClient only for
-		 * callers that have not migrated, and is NOT called on this path.
-		 */
 
 		const camera = this.player.playerCamera.playerCamera;
 
@@ -506,11 +396,6 @@ export class NetworkManager {
 
 		this.renderer.update(camera, viewportWidth, viewportHeight);
 
-		/*
-		 * Keep at most one unsent interval. Subtracting only one interval from a
-		 * large accumulated value causes a state packet on several consecutive
-		 * frames after a stall, even though only the newest state is useful.
-		 */
 		const accumulated = this.sendAccum + deltaMs;
 
 		if (accumulated >= SEND_INTERVAL_MS) {
@@ -536,9 +421,6 @@ export class NetworkManager {
 		this.hud.setPlayerNames(names);
 	}
 
-	/**
-	 * Toggle chat input, called by the 'T' key handler.
-	 */
 	toggleChat(): void {
 		this.hud.openChat();
 	}
@@ -548,21 +430,12 @@ export class NetworkManager {
 		else closeUi(UiFocus.chat);
 	}
 
-	/**
-	 * Call this when the selected hotbar slot, selected stack size, selected item,
-	 * or selected block state changes.
-	 */
 	onSelectedHeldItemChanged(): void {
 		if (this.client.isConnected) {
 			this.sendHeldItemSelection();
 		}
 	}
 
-	/**
-	 * Call when the local player starts a punch so remote clients replay the
-	 * swing. The next PlayerState packet carries the new counter value and is
-	 * forced out even while standing still (the idle-skip compares it).
-	 */
 	onLocalPunch(): void {
 		this.punchSequence = (this.punchSequence + 1) & 0xff;
 	}
@@ -617,10 +490,6 @@ export class NetworkManager {
 		this.client.sendPlayerState(pos.x, pos.y, pos.z, yaw, pitch, animation);
 	}
 
-	/**
-	 * Called when the local player places a block.
-	 * Sends the edit to the server for broadcast.
-	 */
 	onBlockPlaced = (
 		x: number,
 		y: number,
@@ -638,28 +507,14 @@ export class NetworkManager {
 		);
 	};
 
-	/**
-	 * Called when the local player breaks a block.
-	 * Sends the edit to the server for broadcast.
-	 */
 	onBlockBroken = (x: number, y: number, z: number, blockId: number): void => {
 		this.client.sendBlockEdit(x, y, z, blockId, BlockActionType.Break, 0);
 	};
 
-	/**
-	 * Called when a local primed TNT detonates. The crater blocks were
-	 * already removed locally; the server re-applies them authoritatively
-	 * from a single message so far-away blocks are not rejected as TooFar.
-	 */
 	onExplosion = (x: number, y: number, z: number, radius: number): void => {
 		this.client.sendExplosion(x, y, z, radius);
 	};
 
-	/**
-	 * Called when the local player ignites TNT. Relays the ignition so other
-	 * clients spawn the primed entity (the separate Break edit only removes
-	 * the block for them).
-	 */
 	onTntIgnite = (
 		x: number,
 		y: number,
@@ -670,16 +525,6 @@ export class NetworkManager {
 		this.client.sendTntIgnite(x, y, z, fuse, radius);
 	};
 
-	/**
-	 * Apply a batch of remote block edits within one lighting/remesh transaction.
-	 *
-	 * All mutation-sensitive visual data is captured before the first edit:
-	 * - light samples must observe the pre-edit world;
-	 * - break particle IDs must observe the block before it is deleted.
-	 *
-	 * The mutation and block-edit scopes are closed independently so an exception
-	 * in one cleanup operation cannot leave the other global scope active.
-	 */
 	private applyRemoteBlockEdits(view: BlockEditBatchView): void {
 		const count = view.count;
 
@@ -690,11 +535,6 @@ export class NetworkManager {
 		const lights = this._batchLightScratch;
 		const visualBlockIds = this._batchVisualBlockScratch;
 
-		/*
-		 * Guard against malformed or future protocol batches exceeding the
-		 * preallocated scratch capacity. Silently writing past a TypedArray does
-		 * not extend it, which would otherwise produce missing lights and block IDs.
-		 */
 		if (count > lights.length || count > visualBlockIds.length) {
 			console.error(
 				`[NetworkManager] Ignoring oversized block-edit batch: ` +
@@ -714,13 +554,6 @@ export class NetworkManager {
 		const blockStates = view.blockState;
 		const actions = view.action;
 
-		/*
-		 * Capture everything that depends on the pre-mutation world in one pass.
-		 *
-		 * This also removes getBlockByWorldCoords from the particle-emission pass,
-		 * where it previously ran after deletions and therefore usually observed
-		 * air rather than the broken block.
-		 */
 		for (let i = 0; i < count; i++) {
 			const x = xs[i];
 			const y = ys[i];
@@ -764,11 +597,6 @@ export class NetworkManager {
 				}
 			}
 		} finally {
-			/*
-			 * Close both global scopes even if mutation finalization throws.
-			 * Leaving either scope open would cause later unrelated edits to be
-			 * accumulated into this batch indefinitely.
-			 */
 			try {
 				mutation = Chunk.endMutationScope();
 			} finally {
@@ -790,12 +618,6 @@ export class NetworkManager {
 		this.emitBlockEditParticles(view, lights, visualBlockIds);
 	}
 
-	/**
-	 * Emit representative break/place effects for a batch under a fixed budget.
-	 *
-	 * Light and visual block IDs were captured before mutation, so this pass does
-	 * not query the chunk system and is independent of the resulting world state.
-	 */
 	private emitBlockEditParticles(
 		view: BlockEditBatchView,
 		lights: Uint8Array,
@@ -809,11 +631,6 @@ export class NetworkManager {
 
 		const budget = Math.min(count, MAX_PARTICLE_BURSTS_PER_BATCH);
 
-		/*
-		 * Equivalent to floor(burst * count / budget), but expressed directly to
-		 * avoid maintaining a floating-point stride and the redundant upper clamp.
-		 * For burst < budget, the result is always below count.
-		 */
 		const playerCamera = this.player.playerCamera;
 		const camera = this._batchCamScratch;
 
@@ -877,17 +694,6 @@ export class NetworkManager {
 		}
 	}
 
-	/**
-	 * Handle the server's authoritative explosion record.
-	 *
-	 * The crater's block edits arrive SEPARATELY as a `BlockEditBatch`, and are
-	 * applied by the normal path. This handler is responsible only for the
-	 * effects that are not implied by the block state: sound, screen flash, and
-	 * the seeded particle burst.
-	 *
-	 * Deduplicated by `eventId`, so a redelivered explosion costs one comparison
-	 * rather than a full replay of every effect.
-	 */
 	private onRemoteExplosion(explosion: ExplosionData): void {
 		if (!claimExplosionEvent(explosion.eventId ?? 0)) {
 			if (NET_DEBUG) {
@@ -913,34 +719,22 @@ export class NetworkManager {
 
 		const tier = explosionVisualTier(distanceSq);
 
-		// Out of visual range but still audible � a distant explosion that is
-		// completely silent reads as a bug rather than as distance.
 		if (tier === ExplosionVisualTier.Offscreen) {
 			playExplosionSound(audioIntensity(distanceSq));
 			return;
 		}
 
-		// Light is sampled at the blast, but the crater's block edits may have
-		// already landed and removed the blocks that carried it. Message order
-		// is not guaranteed, so this deliberately does not depend on it � an
-		// explosion is emissive anyway, so a dark sample only dims the tint.
 		const packedLight = getLightByWorldCoords(px, py, pz);
 
 		if (tier === ExplosionVisualTier.Near) {
 			playExplosion(px, py, pz, explosion.radius, packedLight);
 		} else {
-			// Distant: the same explosion at reduced fidelity. Recognisably the
-			// same event, at a fraction of the ~350 particles.
 			playExplosion(px, py, pz, explosion.radius, packedLight, 0.35);
 		}
 
 		playExplosionSound(audioIntensity(distanceSq));
 	}
 
-	/**
-	 * Apply a block edit received from another client.
-	 * Particles are emitted locally, never transmitted over the network.
-	 */
 	private applyRemoteBlockEdit(
 		x: number,
 		y: number,
@@ -962,10 +756,6 @@ export class NetworkManager {
 		}
 
 		if (action === BlockActionType.Place) {
-			// Sample light BEFORE setBlock: the placed voxel is solid
-			// afterwards and stores no light (same reason local placement in
-			// Item.place samples first). Fall back to the brightest neighbor
-			// when the target voxel itself reads dark (e.g. replacing water).
 			const px = x + 0.5;
 			const py = y + 0.5;
 			const pz = z + 0.5;
@@ -977,10 +767,6 @@ export class NetworkManager {
 
 		if (action !== BlockActionType.Break) return;
 
-		// The local chunk still holds the PRE-break block here � trust it over
-		// the wire id for visuals. Relayed Break edits have been observed to
-		// carry the post-edit state (air = 0), which made every remote break
-		// emit particles for frame 0 (cobblestone) instead of the real block.
 		const localBlockId = getBlockByWorldCoords(x, y, z);
 		const visualBlockId =
 			localBlockId !== 0 && localBlockId !== undefined ? localBlockId : blockId;
@@ -996,10 +782,6 @@ export class NetworkManager {
 		playDebris(px, py, pz, visualBlockId, packedLight);
 	}
 
-	/**
-	 * The server rejected one of our own block edits.
-	 * Revert the optimistic local change so client and server stay in sync.
-	 */
 	private revertRejectedBlockEdit(rejection: {
 		x: number;
 		y: number;
@@ -1061,9 +843,6 @@ export class NetworkManager {
 			const raw = message.slice(1).trim();
 			const cmd = raw.split(/\s+/)[0]?.toLowerCase();
 
-			// Time and weather commands are server-authoritative in
-			// multiplayer: forward the raw text so the server updates the
-			// world and broadcasts the new state to every client.
 			if (cmd === "time" || cmd === "weather") {
 				this.client.sendChat(message);
 				return;
@@ -1118,12 +897,10 @@ export class NetworkManager {
 			}
 
 			case "time": {
-				// Server-authoritative: forwarded to the server in sendChat().
 				break;
 			}
 
 			case "weather": {
-				// Server-authoritative: forwarded to the server in sendChat().
 				break;
 			}
 
@@ -1131,11 +908,6 @@ export class NetworkManager {
 			case "find": {
 				const pos = this.player.position;
 
-				// Read-only search, answered locally from the server's seed: the
-				// world is generated by the server, so folding the client's
-				// URL-derived seed would search a region grid that does not
-				// exist here. Teleporting mutates the local player position,
-				// the same as !tp above.
 				runLocateCommand(args, {
 					originX: Math.floor(pos.x),
 					originZ: Math.floor(pos.z),
@@ -1252,13 +1024,10 @@ export class NetworkManager {
 		this.sendAccum = 0;
 	}
 
-	/** Show a transient system line in the multiplayer chat HUD. */
 	notifySystemMessage(text: string): void {
 		this.hud.addSystemMessage(text);
 	}
 
-	/** Expose the underlying NetClient so subsystems (e.g. RemoteMobManager)
-	 * can register binary handlers without NetworkManager owning them. */
 	get netClient(): NetClient {
 		return this.client;
 	}

@@ -1,13 +1,3 @@
-/**
- * BrowserChunkPool — Web Worker implementation of the server's
- * ChunkGenerationPool interface for the integrated in-tab server.
- *
- * Deliberately simpler than the Node pool (no column grouping, no queue
- * caps, no crash respawn): a solo tab server generates for one nearby
- * player, and a crashed worker fails its in-flight task loudly instead
- * of silently degrading. Priority tiers still order the queue so
- * interactive chunks beat background warming.
- */
 
 import { TaskPriority } from "../../../../server/src/workers/workerProtocol";
 import type { ChunkGenerationPool } from "../../../../server/src/world/ChunkGenerationService";
@@ -47,7 +37,6 @@ interface QueuedTask {
 
 export class BrowserChunkPool implements ChunkGenerationPool {
 	private workers: PoolWorker[] = [];
-	/** Indexed by TaskPriority tier; FIFO within a tier. */
 	private readonly queues: QueuedTask[][] = [[], [], []];
 	private readonly pending = new Map<number, Pending>();
 	private nextId = 1;
@@ -63,8 +52,6 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 
 		const requested = Math.floor(poolSizeOverride);
 		const cores = navigator.hardwareConcurrency ?? 4;
-		// Cap below the core count: the renderer and the in-tab room tick
-		// share this machine, unlike a dedicated server box.
 		const count =
 			Number.isFinite(requested) && requested > 0
 				? Math.max(1, requested)
@@ -99,12 +86,6 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 							worker.removeEventListener("message", wait);
 							resolve();
 						} else if (event.data.type === "error") {
-							/*
-							 * A failed init must reject the wait; otherwise the
-							 * pool waits for init-done forever and every
-							 * dispatched task hangs silently behind the dead
-							 * init promise.
-							 */
 							clearTimeout(timer);
 							worker.removeEventListener("message", wait);
 							reject(new Error(event.data.error));
@@ -256,8 +237,6 @@ export class BrowserChunkPool implements ChunkGenerationPool {
 
 	private failWorker(state: PoolWorker, error: Error): void {
 		state.busy = false;
-		// Reject everything queued/in-flight rather than guess which task
-		// the dead worker owned — the requesters retry via the service.
 		for (const pending of this.pending.values()) pending.reject(error);
 		this.pending.clear();
 		for (const queue of this.queues) queue.length = 0;

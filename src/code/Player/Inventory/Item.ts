@@ -44,23 +44,15 @@ import { ItemUseActions } from "./ItemUseActions";
 import { getToolMaxDurability } from "./ProceduralTools";
 import type { ItemDefinition } from "./Types/InventoryTypes";
 
-// ─── Module-level constants (V8 inlines as immediates, zero memory per instance) ───
 const QUARTER_TURN = Math.PI * 0.5;
 const TWO_PI = Math.PI * 2;
 const HALF_QUARTER = QUARTER_TURN * 0.5;
 const INV_QUARTER = 1 / QUARTER_TURN;
 const CANVAS_SIZE = 64;
 
-/** CSS class marking a spent (durability 0) item. Styled in style/Item.css. */
 const DEPLETED_ITEM_CLASS = "inventory-item--depleted";
-// ─── Rotation policy: flat lookup (avoids Map.get overhead for 2 entries) ───
-// Only "cube" and "slab" return true; everything else defaults to true.
-// Since the default is true, we only need to track exceptions (none currently).
-// This eliminates the Map entirely.
 const SLICE_ROTATE_VERTICAL_DEFAULT = true;
 
-// ─── Boat context: reusable scratch (zero allocation per placement) ───
-// V8 hidden class is stable: always same 7 properties in same order.
 interface BoatCtx {
 	boatChunk: BoatChunk;
 	localX: number;
@@ -73,7 +65,6 @@ interface BoatCtx {
 
 let _boatCtx: BoatCtx | null = null;
 
-// Multiplayer callback: called when a block is placed locally
 let _onBlockPlaced:
 	| ((
 			x: number,
@@ -96,14 +87,6 @@ export function setOnBlockPlaced(
 	_onBlockPlaced = callback;
 }
 
-/**
- * Facing for a belt about to be placed.
- *
- * The look direction wins, so a belt placed in front of a line can branch
- * left or right. The one exception is a belt that would push items back into
- * the belt feeding this cell: then continue that line instead of making a
- * U-turn.
- */
 function beltFacingForPlacement(
 	x: number,
 	y: number,
@@ -119,19 +102,12 @@ function beltFacingForPlacement(
 			beltFacingForBlock(behindId) === facing ||
 			splitterFacingForBlock(behindId) === facing
 		) {
-			// Only snap when the chosen direction points back at the feeder.
 			if (desired === (((facing + 2) & 3) as Facing)) return facing as Facing;
 		}
 	}
 	return desired;
 }
 
-/**
- * Facing for a splitter about to be placed at (x, z) (its anchor cell).
- * Like belts, the look direction wins so the splitter can branch left or
- * right; it only snaps to continue an incoming line when the chosen
- * direction would push items back into the belt (or splitter) feeding it.
- */
 function splitterFacingForPlacement(
 	x: number,
 	y: number,
@@ -151,7 +127,6 @@ function splitterFacingForPlacement(
 				beltFacingForBlock(behindId) === facing ||
 				splitterFacingForBlock(behindId) === facing
 			) {
-				// Only snap when the chosen direction points back at the feeder.
 				if (desired === (((facing + 2) & 3) as Facing)) {
 					return facing as Facing;
 				}
@@ -162,7 +137,6 @@ function splitterFacingForPlacement(
 }
 
 export class Item implements IUsable {
-	// ─── Public fields (ordered for V8 hidden class stability) ───
 	name: string;
 	description: string;
 	icon: string;
@@ -173,15 +147,9 @@ export class Item implements IUsable {
 	blockState = 0;
 	row: number;
 	col: number;
-	// ─── Durability (Phase 1) ───
-	// maxDurability is the material's budget (0 = indestructible). `durability`
-	// is per-instance and only meaningful when maxDurability > 0, which is why it
-	// must survive a save/load round-trip rather than being derived from itemId.
 	durability = 0;
 	maxDurability = 0;
 
-	// ─── Private fields (underscore convention: V8 optimises better than #private
-	//     when mixed with prototype method access) ───
 	private _maxStack = 64;
 	private _stackSize = 1;
 	private _div: HTMLDivElement | null = null;
@@ -209,7 +177,6 @@ export class Item implements IUsable {
 		}
 	}
 
-	// ─── Lazy DOM (deferred to first visual access) ───
 	get div(): HTMLDivElement {
 		if (this._div === null) this._initDom();
 		return this._div!;
@@ -240,18 +207,12 @@ export class Item implements IUsable {
 		this._applyDepletedStyle();
 	}
 
-	/**
-	 * Visually mark a spent item. Uses a CSS class rather than an inline filter
-	 * so the appearance lives in the stylesheet with the rest of the HUD skin.
-	 * No-op while the item still has budget, so the common path touches nothing.
-	 */
 	private _applyDepletedStyle(): void {
 		const div = this._div;
 		if (div === null) return;
 		div.classList.toggle(DEPLETED_ITEM_CLASS, this.isSpent);
 	}
 
-	// ─── Bound handler (single allocation per instance, not per drag) ───
 	private _onDragStart = (e: DragEvent): void => {
 		const dt = e.dataTransfer;
 		if (dt) {
@@ -260,7 +221,6 @@ export class Item implements IUsable {
 		}
 	};
 
-	// ─── Factory: single-pass, no redundant style refresh ───
 	private static _fromDef(def: ItemDefinition, row: number, col: number): Item {
 		const item = new Item(
 			def.name,
@@ -276,7 +236,6 @@ export class Item implements IUsable {
 		item.maxDurability = def.maxDurability ?? getToolMaxDurability(def.id);
 		item.durability = item.maxDurability;
 
-		// Resolve use action once at creation (not per-use)
 		if (def.useAction === "place_block") {
 			item._useAction = Item._placeAction;
 		} else if (def.useAction) {
@@ -293,7 +252,6 @@ export class Item implements IUsable {
 		const def = getRegisteredItemById(itemId);
 		if (def !== null && def !== undefined) return Item._fromDef(def, row, col);
 
-		// Fallback: linear scan (small array, cache-friendly)
 		const len = TextureDefinitions.length;
 		for (let i = 0; i < len; i++) {
 			if (TextureDefinitions[i].id === itemId) {
@@ -308,13 +266,6 @@ export class Item implements IUsable {
 		throw new Error("Item not found");
 	}
 
-	/**
-	 * Make an independent copy of an item with a different stack size.
-	 *
-	 * Used by cursor-driven inventory moves that split a stack (right-click
-	 * takes half, right-drag places one per slot). Returns null when the item
-	 * registry cannot resolve the id.
-	 */
 	public static clone(
 		source: Item,
 		stackSize: number,
@@ -335,14 +286,6 @@ export class Item implements IUsable {
 		}
 	}
 
-	/**
-	 * Whether using this item has an effect of its own: a registered use
-	 * action, or placement as a registered block.
-	 *
-	 * Used by the input layer to decide whether right-click should consume
-	 * the click or fall through to block interaction (e.g. fueling a machine
-	 * with coal).
-	 */
 	get hasUseAction(): boolean {
 		return (
 			this._useAction !== null ||
@@ -357,9 +300,6 @@ export class Item implements IUsable {
 			return;
 		}
 
-		// Only items backed by a REGISTERED BLOCK are placeable. Everything
-		// else (arrows, tools, materials without a use action) does nothing on
-		// right-click instead of placing an unregistered garbage block id.
 		if (this.blockId !== null && isRegisteredBlockId(this.blockId)) {
 			Item._placeAction(player);
 		}
@@ -382,8 +322,6 @@ export class Item implements IUsable {
 		if (item === null || item === undefined) return;
 
 		const blockId = item.blockId ?? item.itemId;
-		// Liquids always place as full source blocks; flowing levels are
-		// simulation-only states.
 		let blockState = isLiquidBlockId(blockId) ? 0 : (item.blockState ?? 0);
 
 		const shape = getShapeForBlockId(blockId);
@@ -487,9 +425,6 @@ export class Item implements IUsable {
 					worldCenter.y,
 					worldCenter.z,
 				);
-				// Belts place as their directional variant (the top arrow is
-				// baked per direction); the boat's machine host registers the
-				// factory record from the block change.
 				let placedBoatBlockId = blockId;
 				let placedBoatState = blockState;
 				if (
@@ -524,13 +459,8 @@ export class Item implements IUsable {
 			}
 		}
 
-		// Universal belts place as the directional variant: continue the line
-		// if a belt behind already points into this block, else face the look
-		// direction. The top arrow is then correct from the first block.
 		let placedBlockId = blockId;
 		let placedState = blockState;
-		// A splitter is two cells: anchor here, partner one step right of
-		// facing. Both cells are written (and reported) for one item.
 		let splitterPartner: { x: number; z: number } | null = null;
 		if (blockId === BlockType.WoodenBelt || blockId === BlockType.IronBelt) {
 			placedBlockId = beltBlockFor(
@@ -544,13 +474,10 @@ export class Item implements IUsable {
 			placedState = 0;
 			const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
 			const partnerId = getBlockByWorldCoords(x + rdx, y, z + rdz);
-			// Partner cell must be free (0 = air); refuse without consuming.
 			if (partnerId === undefined || partnerId !== 0) return;
 			splitterPartner = { x: x + rdx, z: z + rdz };
 		}
 
-		// Sample light BEFORE setBlock: the placed voxel is solid afterwards
-		// and stores no light, so particles sampled after would come out black.
 		const packedLight = getLightByWorldCoords(x + 0.5, y + 0.5, z + 0.5);
 		setBlock(x, y, z, placedBlockId, placedState);
 		playPlace(x + 0.5, y + 0.5, z + 0.5, blockId, packedLight);
@@ -571,7 +498,6 @@ export class Item implements IUsable {
 		}
 	}
 
-	// ─── Zero-allocation boat context extraction ───
 	private static _extractBoatCtx(context: unknown): BoatCtx | null {
 		if (context === null || typeof context !== "object") return null;
 
@@ -634,8 +560,6 @@ export class Item implements IUsable {
 	private static _wallRotFromYaw(yaw: number): number {
 		const qi = Item._yawQuarter(yaw);
 
-		// Keep wall-slice rotations on the two horizontal wall axes.
-		// The previous implementation returned 0 or 1 while the comment said 1 or 2.
 		return (qi & 1) !== 0 ? 1 : 2;
 	}
 	private static _yawQuarter(yaw: number): number {
@@ -644,14 +568,10 @@ export class Item implements IUsable {
 		return (((normalized + HALF_QUARTER) * INV_QUARTER) | 0) & 3;
 	}
 
-	// ─── Icon rendering ───
 	private _refreshIcon(): void {
 		if (isRegisteredBlockId(this.blockId)) {
 			if (this._cubeCanvas !== null) this._cubeCanvas.style.display = "";
 			if (!this._iconReadyDrawn) {
-				// First draw: wait for the shading atlases so the icon renders
-				// with lighting in a single pass. Shapes are already
-				// initialized whenever isRegisteredBlockId is true.
 				this._iconReadyDrawn = true;
 				iconAtlasesReadyPromise.then(() => this._drawCube());
 				return;
@@ -659,7 +579,6 @@ export class Item implements IUsable {
 			this._drawCube();
 			return;
 		}
-		// Non-block: hide canvas, use background image
 		if (this._cubeCanvas !== null) this._cubeCanvas.style.display = "none";
 		const div = this._div;
 		if (div !== null) {
@@ -683,36 +602,19 @@ export class Item implements IUsable {
 		drawCubeIcon(ctx, this.blockId);
 	}
 
-	// ─── Durability ───
 
-	/** Whether this item has a durability budget at all. */
 	public get isDurable(): boolean {
 		return this.maxDurability > 0;
 	}
 
-	/** Whether this item has spent all of its durability. */
 	public get isSpent(): boolean {
 		return isDepleted(this.durability, this.maxDurability);
 	}
 
-	/**
-	 * The id to hand to id-based tool lookups (`getToolMiningLevel`,
-	 * `getToolSpeedMultiplier`, `getToolKind`, `getMeleeDamage`,
-	 * `getMeleeRange`).
-	 *
-	 * A spent tool reports id 0, which every one of those already treats as bare
-	 * hands. That single indirection is what makes a depleted pickaxe mine at
-	 * hand pace and a depleted sword hit like a fist, with no branching at the
-	 * call sites.
-	 */
 	public getToolLookupId(): number {
 		return toolLookupId(this.itemId, this.durability, this.maxDurability);
 	}
 
-	/**
-	 * Spend durability. No-op unless the item is durable, the amount is
-	 * positive, and there is budget left to spend. Returns true if it wore.
-	 */
 	public wearDurability(amount: number): boolean {
 		if (amount <= 0 || this.maxDurability <= 0) return false;
 		if (this.durability <= 0) return false;
@@ -721,7 +623,6 @@ export class Item implements IUsable {
 		return true;
 	}
 
-	/** Restore durability, clamped to the budget. Returns the amount restored. */
 	public repairDurability(amount: number): number {
 		const restored = repairAmount(this.durability, this.maxDurability, amount);
 
@@ -730,8 +631,6 @@ export class Item implements IUsable {
 		const wasSpent = this.durability <= 0;
 		this.durability += restored;
 
-		// Update the DOM after changing durability so `isSpent` observes the
-		// repaired value and removes the depleted class correctly.
 		if (wasSpent) {
 			this._applyDepletedStyle();
 		}
@@ -739,25 +638,17 @@ export class Item implements IUsable {
 		return restored;
 	}
 
-	/** Fully restore durability. Returns the amount restored. */
 	public repairFully(): number {
 		return this.repairDurability(this.maxDurability);
 	}
 
-	/** Durability as a 0..1 fraction, for durability bars. 1 when indestructible. */
 	public getDurabilityFraction(): number {
 		if (this.maxDurability <= 0) return 1;
 		return this.durability / this.maxDurability;
 	}
 
-	// ─── Stack operations (hot path: inventory drag/drop) ───
 	public static stackItemAtoB(itemA: Item, itemB: Item): number {
 		if (itemA.itemId !== itemB.itemId) return itemA._stackSize;
-		// Never fold a worn item into a pristine one (or two differently-worn
-		// ones together). Without this the weaker half's durability is silently
-		// overwritten by the survivor's, which is a free repair — or worse, a
-		// free downgrade. Durable items are maxStack 1 anyway, so in practice
-		// this only guards against a mis-authored definition.
 		if (!canStackTogether(itemA, itemB)) return itemA._stackSize;
 		const combined = itemA._stackSize + itemB._stackSize;
 		const bMax = itemB._maxStack;
@@ -795,7 +686,6 @@ export class Item implements IUsable {
 		return this._stackSize;
 	}
 
-	/** Maximum number of items this item type fits in one slot. */
 	public get maxStack(): number {
 		return this._maxStack;
 	}

@@ -18,8 +18,6 @@ const MAX_SPIRE_HEIGHT = 600;
 const SUPERELLIPSE_EXP = 2.8;
 const SPIRE_FOOTPRINT = 64;
 
-// PERF: constant — hoisted out of generate(), which ran once per badlands
-// chunk-layer × neighbor dispatch and allocated a fresh literal each time.
 const EDGE_OFFSETS: readonly (readonly [number, number])[] = [
 	[-SPIRE_FOOTPRINT, 0],
 	[SPIRE_FOOTPRINT, 0],
@@ -41,14 +39,11 @@ const GRID_SIZE = 4;
 const GRID_SIZE_1 = GRID_SIZE - 1;
 const GRID_CELLS = GRID_SIZE * GRID_SIZE;
 
-// Cave grid — 8×8 bilinear
 const CAVE_GRID = 8;
 
-// Reusable flat arrays for bilinear lookups
 const _shapeGrid = new Float32Array(GRID_CELLS);
 const _caveGrid = new Float32Array(CAVE_GRID * CAVE_GRID);
 
-// ── Noise instances ──────────────────────────────────────────────────────────
 
 const shapeNoiseResult = createFastNoise3DWithInstance({
 	seed: 42,
@@ -66,7 +61,6 @@ const caveNoiseResult = createFastNoise3DWithInstance({
 caveNoiseResult.instance.SetFractalOctaves(CAVE_OCTAVES);
 const caveNoise = caveNoiseResult.fn;
 
-// ── Layer palette ────────────────────────────────────────────────────────────
 
 const LAYERS: readonly number[] = [
 	BlockType.TerracottaBlock,
@@ -74,11 +68,6 @@ const LAYERS: readonly number[] = [
 	BlockType.Cobble,
 ];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const BADLANDS_SPIRE_REGION: RegionConfig = {
 	regionSize: 4,
 	magicA: 1457932807,
@@ -94,26 +83,8 @@ export class BadlandsSpireFeature implements IWorldFeature {
 	};
 	public readonly maxAboveSurface = MAX_SPIRE_HEIGHT + 20;
 
-	/**
-	 * Column-top cache for the streaming controller's sky guard.
-	 *
-	 * Keyed by the spire's origin (plus the seed): the height belongs to the
-	 * spire, and so does the biome gate (which is evaluated on the spire's
-	 * centre, not on the queried column). Only the footprint test depends
-	 * on the query, and that one is cheap.
-	 */
 	private static columnTopCache = new Map<string, number>();
 
-	/**
-	 * Highest world Y the spire reaches in the chunk containing
-	 * (worldX, worldZ), or -1 when there is no spire here.
-	 *
-	 * A spire is up to 600 blocks tall, so its upper chunks live far above
-	 * the terrain. Without this the streaming controller's sky guard treats
-	 * them as empty sky: they are never created once the player moves, and
-	 * the ones that do exist are never re-evaluated, so the spire is
-	 * truncated and its LOD freezes.
-	 */
 	public columnTopHeight(worldX: number, worldZ: number, seed: number): number {
 		const chunkSize = 32;
 		const chunkX = Math.floor(worldX / chunkSize);
@@ -145,7 +116,6 @@ export class BadlandsSpireFeature implements IWorldFeature {
 
 		if (top < 0) return -1;
 
-		// Footprint: the spire's square must intersect the queried chunk.
 		const minX = chunkX * chunkSize;
 		const minZ = chunkZ * chunkSize;
 		const maxX = minX + chunkSize - 1;
@@ -159,12 +129,6 @@ export class BadlandsSpireFeature implements IWorldFeature {
 		return overlapsFootprint ? top : -1;
 	}
 
-	/**
-	 * The spire's top height, or -1 when no spire exists here.
-	 *
-	 * Applies the same gates the generator applies: the badlands biome at
-	 * the spire's centre and at its four edge probes.
-	 */
 	private spireTop(spireX: number, spireZ: number, seed: number): number {
 		const halfFp = SPIRE_FOOTPRINT / 2;
 		const cx = spireX + halfFp;
@@ -352,7 +316,6 @@ export class BadlandsSpireFeature implements IWorldFeature {
 		const gridSpan = maxR * 2;
 		const gridStep = gridSpan / GRID_SIZE_1;
 
-		// ── Hoist: Shape & Cave Grids (Only 16 noise calls each per slice!) ──
 		for (let gy = 0; gy < GRID_SIZE; gy++) {
 			const sampleZ = centerZ + gridMin + gy * gridStep + noiseOffZ;
 			const rowOffset = gy * GRID_SIZE;
@@ -361,15 +324,12 @@ export class BadlandsSpireFeature implements IWorldFeature {
 				const sampleX = centerX + gridMin + gx * gridStep + noiseOffX;
 				const idx = rowOffset + gx;
 
-				// Shape Noise Grid
 				_shapeGrid[idx] = shapeNoise(sampleX * 0.01, worldY, sampleZ * 0.01);
 
-				// Cave Noise Grid
 				_caveGrid[idx] = caveNoise(sampleX, worldY * 0.8, sampleZ);
 			}
 		}
 
-		// ── Inner Loop: Zero Noise Calls, Zero Trigonometry ──────────────────
 		const invGridSpan = 1.0 / gridSpan;
 
 		for (let dx = -maxR; dx <= maxR; dx++) {
@@ -377,7 +337,6 @@ export class BadlandsSpireFeature implements IWorldFeature {
 			const nx = Math.abs(dxTier) / adjA;
 			const nxExp = nx ** SUPERELLIPSE_EXP;
 
-			// Pre-calculate horizontal grid interpolation weights
 			const gx = (dx - gridMin) * invGridSpan * GRID_SIZE_1;
 			const gxi = gx | 0;
 			const gxf = gx - gxi;
@@ -391,7 +350,6 @@ export class BadlandsSpireFeature implements IWorldFeature {
 				const nz = Math.abs(dzTier) / adjB;
 				const dist = nxExp + nz ** SUPERELLIPSE_EXP;
 
-				// Vertical grid interpolation weights
 				const gz = (dz - gridMin) * invGridSpan * GRID_SIZE_1;
 				const gzi = gz | 0;
 				const gzf = gz - gzi;
@@ -400,7 +358,6 @@ export class BadlandsSpireFeature implements IWorldFeature {
 				const wZ0 = 1 - gzf;
 				const wZ1 = gzf;
 
-				// Fast Bilinear Lookup for Shape Noise
 				const r0 = gzi * GRID_SIZE;
 				const r1 = gzi1 * GRID_SIZE;
 
@@ -410,7 +367,6 @@ export class BadlandsSpireFeature implements IWorldFeature {
 
 				if (dist > 1.0 + shapeN * NOISE_AMPLITUDE) continue;
 
-				// Fast Bilinear Lookup for Cave Noise
 				const caveN =
 					(_caveGrid[r0 + gxi] * wX0 + _caveGrid[r0 + gxi1] * wX1) * wZ0 +
 					(_caveGrid[r1 + gxi] * wX0 + _caveGrid[r1 + gxi1] * wX1) * wZ1;

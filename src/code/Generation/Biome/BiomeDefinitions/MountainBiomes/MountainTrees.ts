@@ -1,4 +1,3 @@
-// MountainTrees.ts
 
 import {
 	getPositionPRNG,
@@ -8,8 +7,8 @@ import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 
 export const CONIFER_TREE: TreeDefinition = {
-	woodId: 87, // SierranConiferBark
-	leavesId: 88, // SierranConiferLeaves
+	woodId: 87,
+	leavesId: 88,
 	baseHeight: 6,
 	heightVariance: 4,
 
@@ -61,8 +60,8 @@ export const CONIFER_TREE: TreeDefinition = {
 };
 
 export const DEAD_TREE: TreeDefinition = {
-	woodId: 39, // RoughWood
-	leavesId: 0, // Air (dead tree, no leaves)
+	woodId: 39,
+	leavesId: 0,
 	baseHeight: 5,
 	heightVariance: 3,
 

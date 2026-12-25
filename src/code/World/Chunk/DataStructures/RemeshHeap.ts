@@ -1,11 +1,3 @@
-// ---------------------------------------------------------------------------
-// RemeshHeap: binary min-heap over remesh priority (extracted from
-// ChunkWorkerPool — Step 1 of the God-class split).
-//
-// Owns the heap array + position index + priority flags. The pool keeps its
-// separate `pendingRemeshMap` staging buffer; this class only stores entries
-// that have been flushed into the dispatchable queue.
-// ---------------------------------------------------------------------------
 import type { Chunk } from "../Chunk";
 
 export class RemeshHeap {
@@ -105,15 +97,9 @@ export class RemeshHeap {
 		return top;
 	}
 
-	// O(log n) removal of an arbitrary chunk (used by chunk disposal so a
-	// disposed chunk's reference is dropped immediately instead of lingering
-	// as a tombstone until it's naturally dequeued). Also drops the priority
-	// flag so `has()` goes false in one call.
 	remove(chunk: Chunk): void {
 		const idx = this.positions.get(chunk);
 		if (idx === undefined) {
-			// Still drop a stale priority flag if the heap entry is gone but
-			// the flag lingered (defensive; callers historically deleted both).
 			this.priorities.delete(chunk);
 			return;
 		}
@@ -123,8 +109,6 @@ export class RemeshHeap {
 		if (idx < this.heap.length) {
 			this.heap[idx] = last;
 			this.positions.set(last, idx);
-			// The replacement could violate the heap property in either
-			// direction relative to its new position, so try both.
 			this.siftDown(idx);
 			this.siftUp(idx);
 		}
@@ -136,8 +120,6 @@ export class RemeshHeap {
 			if (priority && !existing) {
 				this.priorities.set(chunk, true);
 				const idx = this.positions.get(chunk);
-				// Priority went false -> true, which can only move the chunk
-				// closer to the root, so sift-up alone suffices.
 				if (idx !== undefined) this.siftUp(idx);
 			}
 			return;

@@ -1,10 +1,3 @@
-/**
- * Babylon Lite (native) port of the DistantTerrain + DistantWater shaders.
- *
- * Uses the same repacked/standard-attribute contract as the chunk shaders.
- * The terrain grid mesh carries `position` + `normal`; the water plane carries
- * only `position`.
- */
 import {
 	createShaderMaterial,
 	type EngineContext,
@@ -15,32 +8,17 @@ import {
 	type Texture2D,
 } from "@/code/Engine";
 
-// ---------------------------------------------------------------------------
-// Shader constants
-// ---------------------------------------------------------------------------
 
-const DEEP_BLUE = /* wgsl */ `vec3<f32>(0.1, 0.2, 0.4)`;
-const LIGHT_BLUE = /* wgsl */ `vec3<f32>(0.6, 0.75, 0.95)`;
-const MID_SKY = /* wgsl */ `vec3<f32>(0.5, 0.7, 0.9)`;
-const DAY_SKY = /* wgsl */ `vec3<f32>(0.1, 0.3, 0.6)`;
-const BLACK = /* wgsl */ `vec3<f32>(0.0)`;
+const DEEP_BLUE = `vec3<f32>(0.1, 0.2, 0.4)`;
+const LIGHT_BLUE = `vec3<f32>(0.6, 0.75, 0.95)`;
+const MID_SKY = `vec3<f32>(0.5, 0.7, 0.9)`;
+const DAY_SKY = `vec3<f32>(0.1, 0.3, 0.6)`;
+const BLACK = `vec3<f32>(0.0)`;
 
-// Same gray used by the sky shader during rain.
-const OVERCAST_DAY_COLOR = /* wgsl */ `vec3<f32>(0.46, 0.49, 0.54)`;
+const OVERCAST_DAY_COLOR = `vec3<f32>(0.46, 0.49, 0.54)`;
 
-// ---------------------------------------------------------------------------
-// Shared fog helpers
-// ---------------------------------------------------------------------------
 
-/**
- * The Lite port's updateUniforms() remaps lightDirection, so its sign is
- * inverted relative to the old implementation. Here, lightDirection.y < 0
- * means the sun is below the horizon.
- *
- * Weather is applied before night darkening. This prevents rain from replacing
- * an already-darkened night sky with the light-gray overcast color.
- */
-const FOG_HELPER_WGSL = /* wgsl */ `
+const FOG_HELPER_WGSL = `
 fn getAtmosphereColor(heightFactor : f32) -> vec3<f32> {
   let sun = shaderUniforms.sunLightIntensity;
 
@@ -78,11 +56,8 @@ fn getSkyboxColor(viewDirY : f32, nightAmount : f32) -> vec3<f32> {
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Distant terrain shaders
-// ---------------------------------------------------------------------------
 
-const terrainVertexWGSL = /* wgsl */ `
+const terrainVertexWGSL = `
 ${FOG_HELPER_WGSL}
 
 struct VSOut {
@@ -201,7 +176,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const terrainFragmentWGSL = /* wgsl */ `
+const terrainFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vShade : f32,
@@ -294,11 +269,8 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Distant water shaders
-// ---------------------------------------------------------------------------
 
-const waterVertexWGSL = /* wgsl */ `
+const waterVertexWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vPositionW : vec3<f32>,
@@ -320,7 +292,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const waterFragmentWGSL = /* wgsl */ `
+const waterFragmentWGSL = `
 ${FOG_HELPER_WGSL}
 
 struct VSOut {
@@ -460,14 +432,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Material configuration
-// ---------------------------------------------------------------------------
 
-/*
- * Full descriptors are required by ShaderUniformOption. String shorthand such
- * as "world" is not accepted by the installed @babylonjs/lite declarations.
- */
 const TERRAIN_UNIFORMS = [
 	{ name: "world", type: "mat4x4<f32>" },
 	{ name: "worldViewProjection", type: "mat4x4<f32>" },
@@ -510,9 +475,6 @@ const DEFAULT_FOG_COLOR: readonly [number, number, number] = [0.6, 0.7, 0.9];
 
 const DEFAULT_FOG_INV_RANGE = 1 / 1000;
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 export interface DistantTerrainMaterialOptions {
 	engine: EngineContext;
@@ -586,13 +548,6 @@ export function createDistantWaterMaterial(): ShaderMaterial {
 		samplers: [],
 		backFaceCulling: true,
 
-		/*
-		 * The distant water is a flat sea-level plane spanning the whole view.
-		 * Writing depth would allow its nearer fragments to hide chunk and terrain
-		 * geometry behind it.
-		 *
-		 * Depth testing remains enabled, so chunks can still occlude the water.
-		 */
 		depthWrite: false,
 	});
 

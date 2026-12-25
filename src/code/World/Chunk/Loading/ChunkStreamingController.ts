@@ -48,21 +48,11 @@ import {
 	setChunkResidency,
 } from "./ChunkResidency";
 
-/** Underground (cave) chunks never coarsen: clamp any desired LOD. */
 function clampLodForY(chunkY: number, lod: number): number {
 	const max = maxLodForChunkY(chunkY);
 	return lod > max ? max : lod;
 }
 
-/**
- * Engine perf: streaming path only (per candidate chunk, not per voxel).
- * Shared LOD decision for processTarget / initial-shell / loaded-refresh.
- * Returns -1 when the coordinate must be skipped (matches the
- * getCachedDecisionLod miss sentinel). `enforceCreation` gates on
- * `allowsChunkCreation` — true for load paths, false for loaded-refresh
- * (the chunk already exists, creation is moot). The clamp is identity for
- * y >= 0 (maxLodForChunkY), so all three call sites share one shape.
- */
 function resolveDesiredLod(
 	chunkX: number,
 	chunkY: number,
@@ -88,11 +78,6 @@ function resolveDesiredLod(
 	return clampLodForY(chunkY, decision.lodLevel);
 }
 
-/**
- * Engine perf: streaming loops only. Branchless-abs + Chebyshev helpers for
- * the relX/relY/relZ distance boilerplate (7 sites). Trivially inlineable,
- * zero allocation — same ops as the inline ternaries.
- */
 function absI(n: number): number {
 	return n < 0 ? -n : n;
 }
@@ -103,11 +88,6 @@ function chebyH(x: number, z: number): number {
 	return ax > az ? ax : az;
 }
 
-/**
- * Engine perf: unload hot loop only. Shared burial predicate for the two
- * unload branches. `caveState` is threaded in so `isInCave()` is not called
- * per chunk. Zero allocation, same ops as the inline version.
- */
 function isBuriedCullable(
 	chunkX: number,
 	chunkY: number,
@@ -122,19 +102,7 @@ function isBuriedCullable(
 	);
 }
 
-/**
-Whether an underground coordinate should currently have a chunk. Horizontal
-bands decide (vertical distance must not gate caves); depth is bounded by the
-rule set's underground vertical cap (CAVE_VERTICAL_RENDER_DISTANCE outdoors,
-widened while in a cave).
 
-Fully-buried chunks beyond a small exempt core around the player are culled
-at every horizontal distance: below the heightmap surface they can only
-contain sealed cave interiors, which are invisible from outside at that
-distance (DistantHorizons-style surface-only far terrain). Without this,
-climbing tall mountains renders their entire buried cave systems. Cave mode
-bypasses the cull so the surrounding tunnels keep rendering.
- */
 function undergroundDesired(
 	chunkX: number,
 	chunkY: number,
@@ -151,11 +119,6 @@ function undergroundDesired(
 		return false;
 	}
 
-	// Open water columns are visible from the sky, not sealed caves: the
-	// solid band from the seabed chunk up to y=-1 (slopes included) is judged
-	// by the surface vertical window instead of the cave cap. Rock below the
-	// seabed chunk keeps the culls above. (Burial can never fire inside the
-	// band — its boundary sits 1+ chunks below the seabed by construction.)
 	let verticalCap = undergroundVerticalRange(lodRuleSet);
 	if (isOceanFloorBandChunk(chunkX, chunkY, chunkZ)) {
 		const surfaceWindow = lodRuleSet.verticalRadiusFor(0);
@@ -175,12 +138,6 @@ function undergroundVerticalRange(lodRuleSet: ChunkLodRuleSet): number {
 	);
 }
 
-/**
- * Range needed when scanning underground columns. Ocean-floor chunks use the
- * surface window (they are exposed below open water), but the scan does not
- * know the column's floor until it visits each Y. Include that wider window so
- * `undergroundDesired()` gets a chance to keep those chunks.
- */
 function undergroundScanVerticalRange(lodRuleSet: ChunkLodRuleSet): number {
 	const undergroundRange = undergroundVerticalRange(lodRuleSet);
 	const surfaceRange = lodRuleSet.verticalRadiusFor(0);
@@ -193,7 +150,6 @@ export type QueuedChunkRequest = {
 	revision: number;
 	includeVoxelData: boolean;
 	priority: number;
-	/** Tombstone: dropped from the load path; reconcile/PrepareLoadBatch skip + pool it. */
 	cancelled?: boolean;
 };
 
@@ -204,26 +160,12 @@ function compareQueuedChunkRequestPriority(
 	return a.priority - b.priority;
 }
 
-// Scratch array for LoadedChunkIndex.queryCollect, avoids generator overhead.
 const _queryScratch: Chunk[] = [];
-// Separate scratch for the unload scan (trailing-slab vs full).
 const _unloadScratch: Chunk[] = [];
-// Scratch for verifyUnloadSlab (A2).
 const _verifyScratch: Chunk[] = [];
 
-// Scratch list for sweepOrphanedChunks: candidates that were inspected and found
-// healthy (or no longer wanting loading) and so should leave the candidate set.
-// Reused across passes so the sweep allocates nothing. See sweepOrphanedChunks.
 const _orphanSweepResolved: Chunk[] = [];
 
-// PERF: relative-offset key for the refresh decision cache.
-// Multiplicative fields stay float-exact (< 2^53) while widening the ranges:
-// rx/rz hold ±2047 (render radii beyond that are unrealistic), ry ±127, and
-// prevLod 0..7 (DISTANT_LOD_LEVEL = 6). The absolute-y sign bit exists
-// because decisions are not purely player-relative: y < 0 routes through
-// clampLodForY's LOD-1 cap, so a cached surface-band LOD must never be
-// served to an underground coordinate sharing the same relative offsets
-// (and vice versa).
 function packOffsetKey(
 	rx: number,
 	ry: number,
@@ -240,8 +182,6 @@ function packOffsetKey(
 	);
 }
 
-// Use arithmetic packing instead of revision << 3.
-// Bitwise shifts coerce to signed 32-bit numbers and eventually overflow.
 function packLodRevision(lod: number, revision: number): number {
 	return lod + revision * 8;
 }
@@ -253,42 +193,15 @@ function unpackRevision(packed: number): number {
 export interface ChunkStreamingControllerAdapter {
 	getLoadQueue(): QueuedChunkRequest[];
 	getUnloadQueueSet(): Set<Chunk>;
-	/**
-	 * Whether the chunk sits in the scheduler's unprocessed unload batch.
-	 * The scheduler dequeues unload entries into its batch (removing them
-	 * from the set), but they are still Unloading — without this the owner
-	 * would derive Loaded at dispose time and reject completeUnload.
-	 */
 	isInUnloadBatch?(chunk: Chunk): boolean;
 	onQueueSnapshotChanged?(): void;
 }
 
-// One cached profile per (x,z) column. Previously this was two independent
-// caches (column top + burial boundary) with copy-pasted lookup/eviction
-// code; they derive from the same heightfield, so one entry serves every
-// consumer (sky guard, burial cull, unload symmetry).
 export interface ColumnProfile {
-	// Exclusive top: first chunk fully above the surface (water-aware).
 	topY: number;
-	// Largest chunkY whose entire volume lies below the true surface; a
-	// target chunk is fully buried when chunkY < buriedTopY.
 	buriedTopY: number;
 }
 
-/*
- * Direct-mapped column profile cache.
- *
- * Replaces the old Map<number, ColumnProfile> (boxed >2^31 keys, plus a
- * 4096-entry eviction sweep whenever it overflowed). A fixed power-of-two slot
- * table is indexed by a hash of (x, z); the stored coordinates are compared to
- * detect collisions, and a colliding column simply overwrites the slot. A slot
- * is REPLACED with a fresh object, never mutated, so a caller still holding an
- * earlier ColumnProfile (scanUndergroundColumn / processInitialColumnRange pass
- * one down through nested lookups) never sees it change underneath it.
- *
- * 65536 slots covers a ±127 column radius collision-free-ish and costs ~0.5 MB
- * of table plus the lazily allocated profiles.
- */
 const COLUMN_CACHE_BITS = 16;
 const COLUMN_CACHE_SIZE = 1 << COLUMN_CACHE_BITS;
 const COLUMN_CACHE_MASK = COLUMN_CACHE_SIZE - 1;
@@ -298,7 +211,6 @@ const columnCacheSlots: (ColumnProfile | null)[] = new Array(
 ).fill(null);
 const columnCacheX = new Int32Array(COLUMN_CACHE_SIZE);
 const columnCacheZ = new Int32Array(COLUMN_CACHE_SIZE);
-/** World seed the cached profiles were built for (see columnProfile). */
 let columnProfileSeed = -1;
 
 function columnSlot(x: number, z: number): number {
@@ -312,33 +224,13 @@ function columnSlot(x: number, z: number): number {
 let frameInCaveCache = false;
 let frameCacheActive = false;
 
-/**
- * Record the residency tier a chunk drops to as it leaves the active set.
- *
- * Called ONLY for chunks actually being unloaded, never for every chunk scanned.
- * `queueUnloading` runs over every loaded chunk on every streaming pass, so
- * computing the packed key eagerly for all of them put a `packCoords` call ahead
- * of the cheap distance comparisons across the entire resident set.
- *
- * A chunk leaving the render distance but whose blob is still cached ends at
- * `Persisted`, not `Absent` — recovery is then a local cache read rather than a
- * network round trip. Buried chunks always end at `Persisted`, since burial is
- * not a distance decision and digging back down should still hit the cache.
- */
 function noteChunkEvicted(chunk: Chunk, buried: boolean): void {
-	// chunk.id is already the packed key; packing again allocates a BigInt.
 	setChunkResidency(
 		chunk.id,
 		buried ? ChunkResidency.Persisted : residencyForLod(chunk.lodLevel),
 	);
 }
 
-// Two allowances on top of the raw 2D heightmap minimum:
-// - half a chunk absorbs terrain dips narrower than the corner sampling grid;
-// - SURFACE_DENSITY_INFLUENCE_RANGE is how far the TRUE surface (3D density
-//   sign flip, see SurfaceGenerator.findTopSurfaceY) can rise above the 2D
-//   heightmap estimate. Without it, tall density-amplified mountains keep
-//   their whole interior rendered.
 const BURIED_SAFETY_MARGIN = Chunk.SIZE / 2 + SURFACE_DENSITY_INFLUENCE_RANGE;
 
 function ensureColumnProfileSeed(): void {
@@ -358,23 +250,16 @@ function columnProfile(x: number, z: number): ColumnProfile {
 
 	const seed = getTerrainSeedAsInt();
 
-	// The center sample doubles as columnMinHeight's mid sample (fhc-cached),
-	// so this costs one sampling pass per column, not two.
 	const centerH = getFinalTerrainHeight(
 		x * Chunk.SIZE + 16,
 		z * Chunk.SIZE + 16,
 	);
 	const minH = columnMinHeight(x, z);
 
-	// STRUCTURE-AWARE SKY BOUND. A tower is a solid cylinder standing on the
-	// ground; its upper chunks live ABOVE the terrain top. Ask the features
-	// how high they reach and use the higher of the two bounds.
 	const structureTop =
 		seed === 0
 			? -1
 			: structureColumnTopY(x * Chunk.SIZE + 16, z * Chunk.SIZE + 16, seed);
-	// Inland lakes can put water above the terrain top; their guard is a cheap
-	// conservative bound (see LakeGeneration), like structureTop above.
 	const lakeTop = getLakeColumnTopY(x * Chunk.SIZE + 16, z * Chunk.SIZE + 16);
 	const surfaceTop = Math.max(
 		structureTop > centerH ? structureTop : centerH,
@@ -393,12 +278,6 @@ function columnProfile(x: number, z: number): ColumnProfile {
 	return profile;
 }
 
-/**
- * True when the coordinate lies fully below the heightmap surface and is far
- * enough from the player that its (necessarily sealed) interior cannot be
- * seen: DistantHorizons-style surface-only culling. Applies at ALL Y —
- * mountain interiors live in positive chunkY, deep caves below y=0.
- */
 function buriedChunkCulled(
 	chunkX: number,
 	chunkY: number,
@@ -416,122 +295,48 @@ function buriedChunkCulled(
 
 export class ChunkStreamingController {
 	private static readonly DESIRED_STATE_REVISION_RETENTION = 8;
-	/** Slots walked per amortized desired-state prune (see pruneDesiredStates). */
 	private static readonly DESIRED_PRUNE_SLICE = 1 << 13;
-	/** Full-band refresh scan runs every Nth player-chunk-move (near window
-	 *  scans every move — see enqueueLoadedChunksForRefresh). */
 	private static readonly OUTER_SCAN_INTERVAL = 4;
 
-	/**
-	 * Wall-clock ceiling for one frame's loaded-refresh drain.
-	 *
-	 * Matches the mesh-ingest budget in ChunkWorkerPool (MESH_INGEST_BUDGET_MS)
-	 * so neither half of the per-frame LOD reconciliation can dominate a frame
-	 * on its own. The count cap (CHUNK_LOAD_BATCH_LIMIT) still applies; this is
-	 * the additional bound that keeps a batch of synchronous mesh applications
-	 * from turning into an arbitrarily long frame.
-	 */
 	private static readonly LOADED_REFRESH_FRAME_BUDGET_MS = 3.5;
 
-	/**
-	 * Upper bound on pooled QueuedChunkRequest objects.
-	 *
-	 * Requests are recycled a whole batch at a time but handed back out one at
-	 * a time, so an uncapped pool grows by ~CHUNK_LOAD_BATCH_LIMIT per
-	 * PrepareLoadBatch pass and never shrinks.
-	 */
 	private static readonly FREE_REQUEST_POOL_MAX = 512;
 
-	/**
-	 * Max orphaned chunks re-queued per orphan sweep (see sweepOrphanedChunks).
-	 */
 	private static readonly ORPHAN_SWEEP_MAX_PER_PASS = 128;
 
-	/** Minimum ms between orphan sweeps — the sweep is a safety net, not a hot path. */
 	private static readonly ORPHAN_SWEEP_INTERVAL_MS = 250;
 
 	private streamRevision = 0;
 
-	// Player chunk coords captured at start of updateChunksAround (for enqueueLoad priority).
 	private _pcx = 0;
 	private _pcy = 0;
 	private _pcz = 0;
 
-	/** Chunk-space movement direction of the last update (for ahead bonus). */
 	private lastMoveDx = 0;
 	private lastMoveDz = 0;
 
-	/** Chunks re-queued by the most recent orphan sweep (see sweepOrphanedChunks). */
 	public getLastOrphanSweepRescued(): number {
 		return this._lastOrphanSweepRescued;
 	}
 
-	/** Total chunks re-queued by orphan sweeps this session. */
 	public getTotalOrphanSweepRescued(): number {
 		return this._totalOrphanSweepRescued;
 	}
 
-	// Packed as desiredLod + revision * 8.
-	// Keyed by chunk.numericId, because number keys avoid BigInt box churn.
-	//
-	// Uint32Array (not Float64Array): the packed value is always a non-negative
-	// integer — 3 bits for the lod (0..7) plus revision * 8. That holds revisions
-	// up to ~536M before the 32 bits overflow, far more than a session reaches
-	// (revision only increments on a player-chunk change). Switching halves the
-	// array's memory and cache footprint (the 1<<24 cap is 64 MB, not 128 MB).
-	// The 0 == empty sentinel and the packed + 1 / v - 1 offset arithmetic below
-	// are unchanged.
 	private _desired = new Uint32Array(1 << 16);
 	private _desiredCount = 0;
 	private readonly _desiredMax = 1 << 24;
 	private _desiredFallback = new Map<number, number>();
-	/** Amortized sweep cursor into `_desired` (see pruneDesiredStates). */
 	private _desiredPruneCursor = 0;
 
 	private loadQueueRequestMap = new Map<number, QueuedChunkRequest>();
 	private readonly _freeRequests: QueuedChunkRequest[] = [];
-	/** A move reprioritized the load queue since the last sort (see ensureLoadQueueSorted). */
 	private _loadQueueSortDirty = true;
 
-	/**
-	 * Numeric ids of chunks whose request the scheduler has dequeued and is
-	 * currently processing (storage read in flight, or awaiting hydration).
-	 *
-	 * Those chunks are in neither `loadQueue` nor the worker pool, so the
-	 * orphan sweep would otherwise mistake them for strays and queue a second
-	 * request, making the chunk load twice per pass. Cleared when the batch is
-	 * recycled, or when recoverProcessState puts it back on `loadQueue`.
-	 */
 	private readonly _loadRequestsInFlight = new Set<number>();
 
-	/**
-	 * Request objects the scheduler has dequeued and is currently processing,
-	 * keyed by chunk numericId. Populated by the host's `moveLoadToInFlight`
-	 * (which runs while the map entry still exists), consumed by
-	 * `moveInFlightToLoad` (abandon + requeue restores the same object),
-	 * `clearInFlight`, and `dropFromLoadPath`.
-	 *
-	 * Lifecycle mirror rule: an entry lives here exactly while its numericId
-	 * lives in `_loadRequestsInFlight`. Every path that deletes from one must
-	 * delete from the other (`onLoadRequestsRecovered`,
-	 * `onLoadRequestsAbandoned`, `recycleQueuedRequests`, `onChunkDisposed`
-	 * all maintain both), or a recycled request object could be resurrected
-	 * onto the queue while also sitting in the free pool.
-	 */
 	private readonly _inFlightRequests = new Map<number, QueuedChunkRequest>();
 
-	/**
-	 * ChunkLifecycle host over this controller's load-path state. The read-only
-	 * queries back the residency-invariant checker; the side effects are what
-	 * the owner performs when a transition is routed through it. Published via
-	 * setChunkLifecycleHost in the constructor.
-	 *
-	 * In-flight requests are retained in `_inFlightRequests` (populated by
-	 * `moveLoadToInFlight`, consumed by `moveInFlightToLoad`/`clearInFlight`/
-	 * `dropFromLoadPath`) so `abandonLoad(requeue)` restores the SAME request
-	 * object — preserving its revision/desiredLod/priority — instead of
-	 * allocating a fresh one the scheduler would treat as a duplicate.
-	 */
 	private readonly _lifecycleHost: ChunkLifecycleHost = {
 		isQueuedForLoad: (view) =>
 			this.loadQueueRequestMap.has((view as Chunk).numericId),
@@ -558,9 +363,6 @@ export class ChunkStreamingController {
 		clearInFlight: (view) => {
 			const numericId = (view as Chunk).numericId;
 			this._loadRequestsInFlight.delete(numericId);
-			// Drop the retention WITHOUT pooling: the request object is still
-			// owned by the scheduler's batch, which recycles it exactly once.
-			// Pooling here would hand the same object out twice.
 			this._inFlightRequests.delete(numericId);
 		},
 		enqueueUnload: (view) => {
@@ -574,12 +376,7 @@ export class ChunkStreamingController {
 			const request = this.loadQueueRequestMap.get(chunk.numericId);
 			this.loadQueueRequestMap.delete(chunk.numericId);
 			this._loadRequestsInFlight.delete(chunk.numericId);
-			// Same no-pool rule as clearInFlight: the scheduler's batch still
-			// references this object and recycles it on its own path.
 			this._inFlightRequests.delete(chunk.numericId);
-			// Tombstone instead of indexOf + splice (O(queue) per evicted chunk).
-			// The reconcile loop + PrepareLoadBatch skip + drop + pool cancelled
-			// requests. requestMap entry removed immediately. Never pools here.
 			if (request) request.cancelled = true;
 		},
 		discardQueuedLoad: (view) => {
@@ -588,17 +385,13 @@ export class ChunkStreamingController {
 			this._orphanCandidates.delete(chunk);
 		},
 		enqueueLoad: (view, request) => {
-			if (!request) return; // no payload → nothing to enqueue (defensive)
+			if (!request) return;
 			const chunk = view as Chunk;
 			const desiredLod = clampLodForY(chunk.chunkY, request.desiredLod);
 			const revision = request.revision;
 			const includeVoxelData =
 				request.includeVoxelData ?? request.desiredLod <= 1;
 
-			// STALLFIX: this is the single choke point through which every load
-			// request enters `loadQueue`, so it is also where the matching desired
-			// state must be published. ChunkProcessScheduler.PrepareLoadBatch drops
-			// any request whose `revision` disagrees with the recorded desired state.
 			this.trackDesiredState(
 				chunk.numericId,
 				packLodRevision(desiredLod, revision),
@@ -661,7 +454,6 @@ export class ChunkStreamingController {
 				unloadSet.delete(chunk);
 			}
 
-			// The chunk has a request again, so it is no longer an orphan.
 			this._orphanCandidates.delete(chunk);
 
 			chunk.isTerrainScheduled = true;
@@ -673,10 +465,6 @@ export class ChunkStreamingController {
 			this._inFlightRequests.delete(numericId);
 			this._loadRequestsInFlight.delete(numericId);
 			if (retained?.chunk) {
-				// Restore the SAME request (revision/desiredLod/priority
-				// intact) so the next scheduler pass adopts it instead of
-				// treating it as a duplicate. Guarded against double-queue:
-				// a newer request may already exist for this chunk.
 				if (!this.loadQueueRequestMap.has(numericId)) {
 					retained.cancelled = false;
 					retained.priority = this.computePriority(
@@ -689,11 +477,8 @@ export class ChunkStreamingController {
 					this.loadQueueRequestMap.set(numericId, retained);
 					this.adapter.getLoadQueue().push(retained);
 				}
-				// Back on loadQueue with a live request — not an orphan.
 				this._orphanCandidates.delete(chunk);
 			} else {
-				// No retained request (recycled/stale): stay visible to the
-				// sweep, which rescues with a freshly tracked desired state.
 				this.markPotentialOrphan(chunk);
 			}
 		},
@@ -703,88 +488,33 @@ export class ChunkStreamingController {
 	private loadedRefreshQueueSet = new Set<number>();
 	private loadedRefreshQueueHead = 0;
 
-	/** Timestamp (performance.now) of the last orphan sweep; see sweepOrphanedChunks. */
 	private _lastOrphanSweepMs = -Infinity;
 
-	/** Chunks rescued by the last orphan sweep pass, and the running total. */
 	private _lastOrphanSweepRescued = 0;
 	private _totalOrphanSweepRescued = 0;
 
-	/**
-	 * Candidates the sweep has inspected and found healthy, cumulative.
-	 *
-	 * Exists to prove the candidate set is doing its job: this number grows by
-	 * roughly the same amount the OLD full-registry scan would have walked, and
-	 * the per-frame cost of the sweep is now bounded by THAT instead of by world
-	 * residency. If this stays at zero the candidates are never being registered
-	 * and orphans would go unnoticed.
-	 */
 	private _totalOrphanCandidatesInspected = 0;
 
-	/** Cumulative count, for HUD diagnostics. */
 	public getTotalOrphanCandidatesInspected(): number {
 		return this._totalOrphanCandidatesInspected;
 	}
 
-	/**
-	 * Chunks that have lost track of their load request.
-	 *
-	 * PERF/RATIONALE: the sweep used to walk every entry in
-	 * `Chunk.chunkInstances`, which holds both loaded and unloaded chunks and
-	 * grows with world residency — tens of thousands under a large render
-	 * distance, all re-examined 4x/second. Orphans are rare by construction, so
-	 * the scan was O(residency) to find O(anomalies).
-	 *
-	 * This set is the fix: every code path that abandons a request marks the
-	 * chunk here, and the sweep inspects only these. Registration is O(1) on a
-	 * path that is already doing work, so marking costs nothing measurable.
-	 *
-	 * Correctness rests on every abandonment path marking, which is why the
-	 * marks live next to the abandon branches rather than being inferred. A
-	 * chunk can only become an orphan by losing a request, and a request is only
-	 * ever removed from `loadQueueRequestMap` in four places, all of which mark.
-	 */
 	private readonly _orphanCandidates = new Set<Chunk>();
 
-	/**
-	 * Flag a chunk whose load request vanished without completing.
-	 *
-	 * Only chunks that still claim to want loading are registered: a chunk with
-	 * `isTerrainScheduled` clear is culled by design, and re-queuing it would
-	 * resurrect dead terrain.
-	 */
 	public markPotentialOrphan(chunk: Chunk): void {
 		if (chunk.isTerrainScheduled) {
 			this._orphanCandidates.add(chunk);
 		}
 	}
 
-	/**
-	 * Clear the orphan flag — the chunk's request is accounted for again
-	 * (queued, in flight, or deliberately given up).
-	 */
 	public clearPotentialOrphan(chunk: Chunk): void {
 		this._orphanCandidates.delete(chunk);
 	}
 
-	/**
-	 * Is this chunk currently registered as an orphan candidate?
-	 *
-	 * Diagnostics only — the sweep reads the set directly. Exists so
-	 * `validateChunksAround` can prove the registry is complete, which is the
-	 * whole safety argument for narrowing the sweep.
-	 */
 	public isOrphanCandidate(chunk: Chunk): boolean {
 		return this._orphanCandidates.has(chunk);
 	}
 
-	/**
-	 * Size of the orphan candidate set.
-	 *
-	 * A count that grows without bound means requests are being lost faster than
-	 * the sweep can rescue them — the "chunk loading stopped" symptom, visible
-	 * here before it shows up as a stalled world.
-	 */
 	public getOrphanCandidateCount(): number {
 		return this._orphanCandidates.size;
 	}
@@ -792,12 +522,6 @@ export class ChunkStreamingController {
 	private _cachedCaveLodRuleSet: ChunkLodRuleSet | null = null;
 	private _cachedOutdoorLodRuleSet: ChunkLodRuleSet | null = null;
 
-	/*
-	 * Per-mode build parameters. Each cached rule set tracks the inputs it was
-	 * built from, so toggling cave <-> outdoor reuses the other mode's cached
-	 * instance instead of rebuilding it (the old single shared `_lastCaveState`
-	 * forced a rebuild on every toggle).
-	 */
 	private _caveRenderDistance = -1;
 	private _caveVerticalRadius = -1;
 	private _caveOffsetsGen = -1;
@@ -805,14 +529,8 @@ export class ChunkStreamingController {
 	private _outdoorVerticalRadius = -1;
 	private _outdoorOffsetsGen = -1;
 
-	/** The rule set the refresh cache's contents were computed against. */
 	private _activeRuleSet: ChunkLodRuleSet | null = null;
 
-	/**
-	 * Last-seen LOD band offsets (parallel to LOD_OFFSET_KEYS) and a generation
-	 * counter bumped when any changes. Replaces the per-call
-	 * `map().join(",")` signature string.
-	 */
 	private readonly _lodOffsets: number[] = new Array(
 		LOD_OFFSET_KEYS.length,
 	).fill(Number.NaN);
@@ -835,10 +553,6 @@ export class ChunkStreamingController {
 	public constructor(
 		private readonly adapter: ChunkStreamingControllerAdapter,
 	) {
-		// Publish the ChunkLifecycle host so the residency-invariant checker runs
-		// against this controller's live load-path state, and so the owner can
-		// drive the transitions routed through it (requestLoad / dispatchLoad /
-		// abandonLoad / requestUnload / completeUnload).
 		setChunkLifecycleHost(this._lifecycleHost);
 	}
 
@@ -865,7 +579,6 @@ export class ChunkStreamingController {
 		return packed;
 	}
 
-	/** Size of the desired-state map; a runaway value means pruning has stalled. */
 	public getDesiredStateCount(): number {
 		return this._desiredCount;
 	}
@@ -877,8 +590,6 @@ export class ChunkStreamingController {
 	): void {
 		this._desiredWrites++;
 		if (numericId >= this._desiredMax) {
-			// Count only NEW keys; overwrites must not inflate the count (it
-			// gates pruning and feeds the diagnostic).
 			if (!this._desiredFallback.has(numericId)) {
 				this._desiredCount++;
 			}
@@ -904,19 +615,6 @@ export class ChunkStreamingController {
 		this._desired[numericId] = packed + 1;
 	}
 
-	/**
-	 * Amortized prune of the desired-state table.
-	 *
-	 * `numericId` is a monotonic session counter that is never reused, so
-	 * without this the `_desired` array only ever doubles (up to 64 MB) and
-	 * `_desiredFallback` only ever grows. getDesiredState already treats
-	 * entries older than the retention window as absent, so dropping them
-	 * here is behavior-preserving.
-	 *
-	 * A bounded slice is swept per call (the caller runs this every
-	 * DESIRED_STATE_REVISION_RETENTION revisions) so the cost stays a few
-	 * thousand reads instead of a 16M-entry pass.
-	 */
 	private pruneDesiredStates(currentRevision: number): void {
 		const staleBefore =
 			currentRevision -
@@ -931,7 +629,6 @@ export class ChunkStreamingController {
 
 		for (let i = start; i < end; i++) {
 			const value = desired[i];
-			// Array slots store packed + 1 (0 is the empty sentinel).
 			if (value === 0 || unpackRevision(value - 1) >= staleBefore) continue;
 			desired[i] = 0;
 			this._desiredCount--;
@@ -944,9 +641,6 @@ export class ChunkStreamingController {
 
 		this._desiredPruneCursor = 0;
 
-		// Fallback entries (ids beyond the array cap) store the packed value
-		// directly. They are rare, so a full sweep whenever the main cursor
-		// wraps is still cheap.
 		if (this._desiredFallback.size === 0) return;
 
 		for (const [id, value] of this._desiredFallback) {
@@ -958,18 +652,10 @@ export class ChunkStreamingController {
 
 	private nextRuleGeneration(): number {
 		this._ruleSetGeneration++;
-		// Invalidate cached decisions on rule-set generation change.
 		this.invalidateRefreshCache();
 		return this._ruleSetGeneration;
 	}
 
-	/**
-	 * Marks `ruleSet` as the one the refresh cache serves. Switching to a
-	 * different cached instance (cave <-> outdoor) invalidates the cache, since
-	 * its contents were computed against the other rule set. A freshly built
-	 * rule set has already invalidated it (nextRuleGeneration), so `justBuilt`
-	 * skips the redundant fill.
-	 */
 	private activateRuleSet(
 		ruleSet: ChunkLodRuleSet,
 		justBuilt: boolean,
@@ -990,10 +676,6 @@ export class ChunkStreamingController {
 		renderDistance: number,
 		verticalRadius: number,
 	): ChunkLodRuleSet {
-		// LOD band offsets are plain SETTING_PARAMS values, so a change must
-		// invalidate the cached rule sets just like a render-distance change.
-		// Compared element-wise against a preallocated array: no per-call
-		// array/string allocation.
 		const keys = LOD_OFFSET_KEYS;
 		const lastOffsets = this._lodOffsets;
 
@@ -1032,8 +714,6 @@ export class ChunkStreamingController {
 				this._caveRenderDistance = renderDistance;
 				this._caveVerticalRadius = verticalRadius;
 				this._caveOffsetsGen = offsetsGen;
-				// The refresh cache was just invalidated by nextRuleGeneration;
-				// make the new instance the active one without a second fill.
 				this._activeRuleSet = this._cachedCaveLodRuleSet;
 				rebuilt = true;
 			}
@@ -1065,8 +745,6 @@ export class ChunkStreamingController {
 		return this.activateRuleSet(this._cachedOutdoorLodRuleSet!, rebuilt);
 	}
 
-	// Rebuild/invalidate the refresh-decision cache. Direct-indexed Int8Array
-	// over (rx, rz, ry, chunkY<0, prevLod); fall back to a Map if too large.
 	private invalidateRefreshCache(): void {
 		if (this._refreshArr !== null) {
 			this._refreshArr.fill(-1);
@@ -1178,14 +856,10 @@ export class ChunkStreamingController {
 		const t0 = performance.now();
 		const revision = ++this.streamRevision;
 
-		// Store player chunk coordinates for enqueueLoad priority computation.
 		this._pcx = chunkX;
 		this._pcy = chunkY;
 		this._pcz = chunkZ;
 
-		// ---------------------------------------------------------------------
-		// Movement direction
-		// ---------------------------------------------------------------------
 
 		if (prevChunkX !== undefined && prevChunkZ !== undefined) {
 			const moveX = chunkX - prevChunkX;
@@ -1248,9 +922,6 @@ export class ChunkStreamingController {
 			const unloadQueueSet = this.adapter.getUnloadQueueSet();
 			const requestMap = this.loadQueueRequestMap;
 
-			// requestMap is maintained incrementally (enqueueLoad /
-			// moveLoadToInFlight / moveInFlightToLoad / dropFromLoadPath /
-			// poolCulledRequest); only compact the queue array here.
 			let writeIndex = 0;
 
 			for (
@@ -1260,7 +931,6 @@ export class ChunkStreamingController {
 			) {
 				const request = loadQueue[readIndex];
 
-				// Tombstoned (dropFromLoadPath): drop + pool, no processing.
 				if (request.cancelled === true) {
 					this.poolCulledRequest(request);
 					continue;
@@ -1294,11 +964,6 @@ export class ChunkStreamingController {
 				const isDirty = chunk.isDirty;
 				let desiredLod = request.desiredLod;
 
-				/*
-				 * Dirty and near-player requests are fully reconciled on every pass.
-				 * Outer clean requests retain their previous LOD until the periodic
-				 * full refresh but still run inexpensive culling checks.
-				 */
 				if (isDirty || (hDist <= nearZoneRadius && vDist <= nearZoneVertical)) {
 					const previousLod = chunk.lodLevel ?? desiredLod;
 					desiredLod = isDirty
@@ -1396,8 +1061,6 @@ export class ChunkStreamingController {
 
 			loadQueue.length = writeIndex;
 
-			// DEBUG: requestMap must mirror loadQueue exactly. Dev builds only,
-			// so a broken invariant cannot spam the console on every move in prod.
 			if (import.meta.env?.DEV && requestMap.size !== loadQueue.length) {
 				// eslint-disable-next-line no-console
 				console.warn(
@@ -1407,9 +1070,6 @@ export class ChunkStreamingController {
 				);
 			}
 
-			// -----------------------------------------------------------------
-			// Cancel unloads for chunks that became desirable again
-			// -----------------------------------------------------------------
 
 			for (const chunk of unloadQueueSet) {
 				const chunkXValue = chunk.chunkX;
@@ -1444,17 +1104,10 @@ export class ChunkStreamingController {
 				}
 
 				if (keep) {
-					/*
-					 * Deleting the current entry during Set iteration is defined:
-					 * the deleted entry is not revisited.
-					 */
 					unloadQueueSet.delete(chunk);
 				}
 			}
 
-			// -----------------------------------------------------------------
-			// Discover newly desired coordinates
-			// -----------------------------------------------------------------
 
 			let canUseDelta = false;
 
@@ -1520,9 +1173,6 @@ export class ChunkStreamingController {
 			this._lastBandGen = lodRuleSet.revision;
 			this._lastBandCave = caveState;
 
-			// -----------------------------------------------------------------
-			// Collect loaded chunks for refresh and unloading
-			// -----------------------------------------------------------------
 
 			const unloadBuffer = SETTING_PARAMS.CHUNK_UNLOAD_DISTANCE_BUFFER + 8;
 
@@ -1543,9 +1193,6 @@ export class ChunkStreamingController {
 			const includeOuterBands =
 				revision % ChunkStreamingController.OUTER_SCAN_INTERVAL === 0;
 
-			// Full scan every OUTER_SCAN_INTERVAL revisions + on any non-delta
-			// update + cave/rule-set change as a safety net; otherwise only a
-			// near window for refresh and a trailing slab for unload.
 			const fullScan =
 				!canUseDelta ||
 				includeOuterBands ||
@@ -1582,14 +1229,8 @@ export class ChunkStreamingController {
 				includeOuterBands,
 			);
 
-			// Defer the sort to the next batch pull: moves reprioritize the
-			// queue far more often than the scheduler consumes it.
 			this._loadQueueSortDirty = true;
 
-			// PERF: on a full scan queryScratch already holds the full-radius
-			// collect above (same radii), so the unload pass reuses it instead
-			// of walking the spatial hash a second time. queueUnloading only
-			// reads the array.
 			const unloadScratch = fullScan ? queryScratch : _unloadScratch;
 
 			if (!fullScan) {
@@ -1602,8 +1243,6 @@ export class ChunkStreamingController {
 				const R0 = operationalRadius + buf;
 				const V0 = operationalVerticalRadius + buf;
 				const R1 = lodRuleSet.undergroundHorizontalRadius();
-				// The scan must include the surface window because an ocean-floor
-				// chunk is recognized only after its column/Y coordinate is tested.
 				const V1 = undergroundScanVerticalRange(lodRuleSet);
 				unloadScratch.length = 0;
 				this.collectTrailing(
@@ -1658,10 +1297,6 @@ export class ChunkStreamingController {
 			);
 
 			if (!caveState) {
-				/*
-				 * Resolve the singleton once for this branch rather than repeatedly
-				 * across helper expressions.
-				 */
 				ChunkWorkerPool.getInstance().scheduleBackgroundLodPrecompute(
 					chunkX,
 					chunkY,
@@ -1691,15 +1326,6 @@ export class ChunkStreamingController {
 		lodRuleSet: ChunkLodRuleSet,
 		includeOuterBands: boolean,
 	): void {
-		// BUGFIX: the refresh window must span EVERY chunk-creating band, not
-		// just LOD0-2. It previously capped at lod2Radius+2, so chunks pushed
-		// beyond it (by walking/sprinting/boating away) kept their near-band
-		// LOD forever — full-detail lod0/1 meshes rendering inside the far
-		// lod3-5 rings until unload. Chunks are collected below out to
-		// unloadScanRadius (operationalRadius+9), so the only limiter needed
-		// here is the rule set's outermost radius (+ hysteresis margin).
-		// PERF: on non-full passes only the near window (LOD0-2 + margin) is
-		// scanned — outer bands are covered by the periodic full scan.
 		const maxH = lodRuleSet.maxHorizontalRadius() + 2;
 		const maxV = lodRuleSet.maxVerticalRadius() + 2;
 		const nearH = lodRuleSet.horizontalRadiusFor(2) + 2;
@@ -1723,9 +1349,6 @@ export class ChunkStreamingController {
 				continue;
 			}
 
-			// Must run before the cached-decision lookup: offsets are
-			// player-relative, so climbing straight up reuses the same keys
-			// and would otherwise keep serving pre-cull desired LODs.
 			if (buriedChunkCulled(chunk.chunkX, chunk.chunkY, chunk.chunkZ, hDist)) {
 				continue;
 			}
@@ -1795,8 +1418,6 @@ export class ChunkStreamingController {
 			verticalRadius,
 		);
 
-		// Per-frame memoization for height queries (independent from
-		// updateChunksAround's frame cache so each phase is self-contained).
 		ensureColumnProfileSeed();
 		const wasActive = frameCacheActive;
 		if (!wasActive) {
@@ -1805,27 +1426,6 @@ export class ChunkStreamingController {
 		frameInCaveCache = caveState;
 		let processed = 0;
 
-		// PERF: this drain runs every frame and, for each queued chunk, may take
-		// a synchronous main-thread path — most expensively
-		// tryApplyCachedLodTransitionMesh -> createMeshFromData, which rekeys
-		// the chunk's merged group and dirties it. A pure count cap therefore
-		// allowed one frame to pay for up to maxChunks full mesh applications
-		// with no upper bound on wall-clock. Bounding by BOTH count and elapsed
-		// time keeps the worst-case frame contribution inside the same budget the
-		// mesh drain already uses. `processed !== 0` keeps a minimum of one chunk
-		// per frame so the queue can never stall on budget alone.
-		//
-		// Two deadlines apply, and both must pass: this drain's own local
-		// ceiling, and the frame-wide aggregate pool every other chunk-pipeline
-		// subsystem also draws from. Checking only the local one is what let a
-		// frame run the loaded refresh AND the mesh ingest AND the orphan sweep
-		// AND a queue slice, each inside its own limit.
-		//
-		// NOTE: elapsed time here uses performance.now(), NOT frameClock.
-		// frameClock is one sample per frame by design, so every read within a
-		// single frame returns the same value and a deadline built on it never
-		// fires. It is for agreeing on "now" across subsystems, not for measuring
-		// duration. See Lib/FrameClock.
 		const startMs = performance.now();
 		const budgetMs = ChunkStreamingController.LOADED_REFRESH_FRAME_BUDGET_MS;
 
@@ -1871,7 +1471,6 @@ export class ChunkStreamingController {
 		}
 	}
 
-	/** Warm columnProfile for columns about to enter the ring (B3). Call from frame loop after streaming. */
 	public prefetchColumnProfiles(
 		pcx: number,
 		pcz: number,
@@ -1917,42 +1516,6 @@ export class ChunkStreamingController {
 		FRAME_WORK_BUDGET.record(FrameWorkKind.Streaming, performance.now() - t0);
 	}
 
-	/**
-	 * Re-queue chunks that want to be loaded but have no outstanding request.
-	 *
-	 * STALLFIX. `updateChunksAround` — the only thing that decides what *should*
-	 * exist — runs exclusively when the player's chunk coordinate changes
-	 * (PlayerLoopController.updateChunksAroundPlayer). Within a run it only
-	 * revisits:
-	 *   - entries already in `loadQueue`          (reconcile)
-	 *   - the leading edge of the movement        (processMovementRings)
-	 *   - chunks that are already loaded          (enqueueLoadedChunksForRefresh)
-	 *
-	 * A chunk that reaches `isTerrainScheduled === true` while NOT loaded and
-	 * NOT in `loadQueue` is therefore invisible to all three, forever:
-	 * PrepareLoadBatch removes a request from `loadQueue` and drops it when its
-	 * revision no longer matches the recorded desired state, without clearing
-	 * the flag. Standing still (or moving through the interior, which only ever
-	 * scans the new edge) never revisits that coordinate again, so the chunk
-	 * stays isTerrainScheduled + !isLoaded forever and its world hole only ever
-	 * heals after a teleport that re-runs the full initial shell.
-	 *
-	 * The second rescued shape is the mirror image: loaded, near LOD, but with
-	 * no voxel data (a hydration request that never landed). Those are normally
-	 * re-detected by enqueueLoadedChunksForRefresh — but that only runs inside
-	 * updateChunksAround, so while the player stands still they are never
-	 * re-examined either.
-	 *
-	 * This is a safety net, not the primary path: it is throttled
-	 * (ORPHAN_SWEEP_INTERVAL_MS), capped per pass (ORPHAN_SWEEP_MAX_PER_PASS),
-	 * and bounded by wall-clock, so it can never dominate a frame.
-	 *
-	 * SCOPE: only chunks in `_orphanCandidates` are examined. See that field for
-	 * why, and {@link markPotentialOrphan} for where candidates come from. A
-	 * candidate that turns out to be healthy, or that no longer wants loading,
-	 * is REMOVED as it is inspected — so the set is a work list, not a
-	 * permanent record, and it self-prunes every pass.
-	 */
 	public sweepOrphanedChunks(): number {
 		ensureColumnProfileSeed();
 		const nowMs = performance.now();
@@ -1966,15 +1529,11 @@ export class ChunkStreamingController {
 
 		const candidates = this._orphanCandidates;
 
-		// Nothing was lost since the last pass — by far the common case, and now
-		// a single size check instead of a walk of the whole chunk registry.
 		if (candidates.size === 0) {
 			this._lastOrphanSweepRescued = 0;
 			return 0;
 		}
 
-		// O(1) membership via the controller's own request map instead of an
-		// O(queue) rebuild per sweep.
 		const requestMap = this.loadQueueRequestMap;
 
 		const pool = ChunkWorkerPool.getInstance();
@@ -1985,20 +1544,12 @@ export class ChunkStreamingController {
 
 		let rescued = 0;
 		let inspected = 0;
-		// Rescued chunks are dropped by ensureChunkQueuedForLoad; every other
-		// outcome means this candidate is healthy or dead, so collect it here and
-		// delete after the walk (deleting during Set iteration is legal in JS but
-		// making it explicit keeps the intent readable).
 		const resolved = _orphanSweepResolved;
 
 		for (const chunk of candidates) {
 			if (rescued >= ChunkStreamingController.ORPHAN_SWEEP_MAX_PER_PASS) {
 				break;
 			}
-			// Same two-deadline rule as the loaded-refresh drain: the sweep's own
-			// 3.5 ms ceiling AND the shared frame pool. This runs on the same frame
-			// as the refresh drain and the queue slice, so leaving it on its local
-			// budget alone lets those three stack.
 			if (
 				rescued !== 0 &&
 				(!FRAME_WORK_BUDGET.canContinue(FrameWorkKind.Streaming, budgetMs) ||
@@ -2007,9 +1558,6 @@ export class ChunkStreamingController {
 				break;
 			}
 
-			// A candidate no longer wanting to load is culled-by-design or already
-			// resolved; drop it rather than re-queuing, which would resurrect dead
-			// terrain.
 			if (!chunk.isTerrainScheduled) {
 				resolved.push(chunk);
 				continue;
@@ -2019,24 +1567,17 @@ export class ChunkStreamingController {
 				continue;
 			}
 
-			// An unload in progress wins: rescuing would pull the chunk straight
-			// back off the dispose queue (ensureChunkQueuedForLoad deletes it from
-			// the unload set), so the chunk could never be freed.
 			if (unloadQueueSet.has(chunk)) {
 				resolved.push(chunk);
 				continue;
 			}
 
-			// The scheduler already dequeued this chunk's request and is awaiting
-			// its storage read — re-queueing now would load it twice per pass.
 			if (this._loadRequestsInFlight.has(chunk.numericId)) {
 				resolved.push(chunk);
 				continue;
 			}
 
 			if (!chunk.isLoaded) {
-				// Already handed to a terrain worker — leave it alone, otherwise
-				// the chunk becomes both a storage load and a generation task.
 				if (pool.isTerrainTaskQueued(chunk)) {
 					resolved.push(chunk);
 					continue;
@@ -2047,14 +1588,12 @@ export class ChunkStreamingController {
 				continue;
 			}
 
-			// Loaded at near LOD with no voxels: the hydration request was lost.
 			if (chunk.lodLevel <= 1 && !chunk.hasVoxelData) {
 				this.rescueChunkLoad(chunk, revision);
 				rescued++;
 				continue;
 			}
 
-			// Loaded, has voxels, wants nothing more — healthy.
 			resolved.push(chunk);
 			inspected++;
 		}
@@ -2075,10 +1614,6 @@ export class ChunkStreamingController {
 		return rescued;
 	}
 
-	/**
-	 * Re-queue a single orphaned chunk, reusing its recorded desired LOD when one
-	 * is still available so the new request is valid on the first attempt.
-	 */
 	private rescueChunkLoad(chunk: Chunk, revision: number): void {
 		const desired = this.getDesiredState(chunk.numericId);
 		const desiredLod = desired !== undefined ? desired & 0b111 : chunk.lodLevel;
@@ -2096,15 +1631,11 @@ export class ChunkStreamingController {
 
 		const chunk = queue[head];
 
-		// Release the consumed slot so a drained (or partially drained) queue
-		// does not keep pinning disposed chunks and their voxel arrays.
 		queue[head] = undefined as unknown as Chunk;
 
 		const nextHead = head + 1;
 
 		if (nextHead >= queue.length) {
-			// Fully drained: reset instead of waiting for the compaction
-			// threshold, which a short queue never reaches.
 			queue.length = 0;
 			this.loadedRefreshQueueHead = 0;
 		} else if (nextHead > 1024 && nextHead * 2 >= queue.length) {
@@ -2135,16 +1666,11 @@ export class ChunkStreamingController {
 		const hDist = chebyH(relX, relZ);
 		const vDist = absI(relY);
 
-		// ALLOCATION GUARD (profile: 45% of heap churn via `new Chunk` for empty
-		// sky cells): skip columns provably above terrain. Reuses per-frame
-		// columnTop cache so the height probe is free after first Y in column.
 		const p = profile ?? columnProfile(x, z);
 		if (y >= 0 && y > p.topY + 1) {
 			return;
 		}
 
-		// Surface-only cull: fully-buried coordinates beyond the exempt core
-		// are invisible from outside at any Y — never create or refresh them.
 		const caveNow = frameCacheActive ? frameInCaveCache : isInCave();
 		if (
 			hDist > UNDERGROUND_CULL_EXEMPT_RADIUS &&
@@ -2154,9 +1680,6 @@ export class ChunkStreamingController {
 			return;
 		}
 
-		// peekChunk: this is a streaming sweep that probes many coordinates,
-		// most empty. Routing through getChunkFast would cache misses and evict
-		// the entries physics and meshing rely on.
 		const chunk = peekChunk(x, y, z);
 		const previousLod = chunk?.lodLevel ?? 3;
 		const isDirty = chunk?.isDirty === true;
@@ -2214,14 +1737,6 @@ export class ChunkStreamingController {
 
 		if (chunk.isLoaded && previousLod === desiredLod) {
 			if (desiredLod <= 1 && !chunk.hasVoxelData) {
-				// STALLFIX: this branch used to be the only queueing path that
-				// skipped trackDesiredState, so its request carried the current
-				// streamRevision while desiredStates still held an older (or
-				// pruned) one — and PrepareLoadBatch drops every request whose
-				// revision disagrees. The chunk (loaded at near LOD, never
-				// hydrated) was therefore re-queued and silently discarded on
-				// every single frame, forever. Tracking now happens inside
-				// ensureChunkQueuedForLoad, so it cannot be missed again.
 				this.ensureChunkQueuedForLoad(chunk, desiredLod, revision, true);
 				this.tryApplyCachedLodTransitionMesh(chunk, desiredLod);
 			} else if (chunk.isDirty && !chunk.hasVoxelData && desiredLod >= 2) {
@@ -2233,22 +1748,6 @@ export class ChunkStreamingController {
 				isStaleLodMesh(chunk) &&
 				!chunk.remeshQueued
 			) {
-				/*
-				 * STALLFIX (stale LOD). The chunk renders a mesh built for
-				 * `appliedMeshLod`, but the decision says it should be at
-				 * `desiredLod` — i.e. the rebuild for the finer LOD was
-				 * requested and then LOST (dropped queue entry, lost worker
-				 * result, stale-drop chain). `chunk.lodLevel` was already
-				 * advanced to `desiredLod` when the decision was applied, so
-				 * the refresh scan's own guard (`lodLevel === decision`)
-				 * keeps skipping this chunk and NOTHING re-queues it: it
-				 * would render its old, coarser LOD forever.
-				 *
-				 * Re-queue it here. `remeshQueued` is false in exactly the
-				 * lost-rebuild case; when a build is already pending or in
-				 * flight the flag is set and this branch is skipped, so the
-				 * normal path is untouched.
-				 */
 				chunk.scheduleRemesh(true);
 			}
 
@@ -2372,11 +1871,6 @@ export class ChunkStreamingController {
 				);
 	}
 
-	/**
-	 * Scans the two (or one) trailing slabs of the underground band for a
-	 * horizontal move. A method rather than a closure inside
-	 * ensureUndergroundBandDelta so no function object is allocated per move.
-	 */
 	private scanUndergroundSlabs(
 		h: number,
 		dx: number,
@@ -2474,7 +1968,6 @@ export class ChunkStreamingController {
 		}
 	}
 
-	// Dev-only parity verifier (A1). DEV_VERIFY_DELTAS=false in production.
 	private verifyBandDelta(
 		cx: number,
 		cy: number,
@@ -2627,12 +2120,6 @@ export class ChunkStreamingController {
 					const relZ = z - chunkZ;
 					const hDist = chebyH(relX, relZ);
 
-					// Spawn-time surface-only cull. This shell resolves LODs
-					// inline instead of via processTargetChunkCoordinate, so
-					// without this every buried interior chunk materializes
-					// on boot and only clears after the first move. Must run
-					// before the cached-decision lookup (player-relative keys
-					// repeat across spawns at the same position).
 					if (buriedChunkCulled(x, y, z, hDist)) {
 						continue;
 					}
@@ -2695,7 +2182,6 @@ export class ChunkStreamingController {
 		}
 	}
 
-	/** Collect chunks that just crossed the (R horizontal, V vertical) boundary on the trailing side. */
 	private collectTrailing(
 		cx: number,
 		cy: number,
@@ -2748,7 +2234,6 @@ export class ChunkStreamingController {
 		}
 	}
 
-	// Dev-only parity verifier (A2).
 	private verifyUnloadSlab(
 		cx: number,
 		cy: number,
@@ -2793,7 +2278,6 @@ export class ChunkStreamingController {
 		const removeRadius = renderDistance + unloadBuffer;
 		const verticalRemoveRadius = verticalRadius + unloadBuffer;
 
-		// Resolve invariant underground limits once instead of once per chunk.
 		const undergroundHorizontalRadius =
 			lodRuleSet.undergroundHorizontalRadius();
 		const undergroundVerticalRadius = undergroundVerticalRange(lodRuleSet);
@@ -2820,18 +2304,8 @@ export class ChunkStreamingController {
 			const hDist = chebyH(dx, dz);
 
 			if (chunk.chunkY < 0) {
-				// Keep unloading behavior symmetrical with undergroundDesired().
-				//
-				// Previously, an underground chunk within the horizontal band
-				// was never unloaded solely because it exceeded the underground
-				// vertical range. Over long vertical travel, those chunks could
-				// therefore remain resident indefinitely.
 				const outsideHorizontalBand = hDist > undergroundHorizontalRadius;
 
-				// Short-circuit: only chunks that are inside the horizontal band
-				// and beyond the plain underground vertical range need the
-				// (potentially costly) ocean-floor check to decide whether the
-				// wider surface window applies.
 				let outsideVerticalBand = absY > undergroundVerticalRadius;
 
 				if (
@@ -2843,8 +2317,6 @@ export class ChunkStreamingController {
 					outsideVerticalBand = false;
 				}
 
-				// Inline the burial predicate so isInCave() is not called for
-				// every chunk in this hot loop.
 				const fullyBuriedAndCullable = isBuriedCullable(
 					chunk.chunkX,
 					chunk.chunkY,
@@ -2859,10 +2331,6 @@ export class ChunkStreamingController {
 					fullyBuriedAndCullable
 				) {
 					noteChunkEvicted(chunk, fullyBuriedAndCullable);
-					// Route through the owner: requestUnload drops any pending
-					// load request (map + queue + in-flight) and enqueues the
-					// unload. Never-loaded (Absent) chunks no-op here — there is
-					// nothing to unload, matching the legacy add-then-skip.
 					ChunkLifecycle.requestUnload(chunk);
 				}
 
@@ -2883,7 +2351,6 @@ export class ChunkStreamingController {
 				fullyBuriedAndCullable
 			) {
 				noteChunkEvicted(chunk, fullyBuriedAndCullable);
-				// Same owner routing as the underground branch above.
 				ChunkLifecycle.requestUnload(chunk);
 			}
 		}
@@ -2916,13 +2383,6 @@ export class ChunkStreamingController {
 		revision: number,
 		includeVoxelData = desiredLod <= 1,
 	): void {
-		// Route through the ChunkLifecycle owner: it owns the "already holds the
-		// requested data" guard and delegates the enqueue to the host (this
-		// controller's `enqueueLoad`). The enqueue logic — desired-state
-		// tracking, request create/update, loadQueue push, unload de-queue,
-		// orphan clear, and `isTerrainScheduled = true` — lives in `enqueueLoad`
-		// so the invariant "isTerrainScheduled ⟺ queued" is established in one
-		// place.
 		ChunkLifecycle.requestLoad(chunk, {
 			desiredLod,
 			revision,
@@ -2933,9 +2393,6 @@ export class ChunkStreamingController {
 	public onLoadRequestsDequeued(
 		requests: ReadonlyArray<QueuedChunkRequest>,
 	): void {
-		// O(1) repair: dispatchLoad is idempotent; if it did not do the
-		// bookkeeping (chunk already deriving Loading) move the request to
-		// in-flight here so it is not left in loadQueueRequestMap.
 		for (let i = 0; i < requests.length; i++) {
 			const req = requests[i];
 			const chunk = req.chunk;
@@ -2950,12 +2407,6 @@ export class ChunkStreamingController {
 		}
 	}
 
-	/**
-	 * Mirror of onLoadRequestsDequeued for requests that the scheduler pushed
-	 * back into loadQueue after a failed pass. Without this they would be
-	 * invisible to ensureChunkQueuedForLoad, which would then allocate a second
-	 * request object for a chunk that already has one queued.
-	 */
 	public onLoadRequestsRecovered(
 		requests: ReadonlyArray<QueuedChunkRequest>,
 	): void {
@@ -2964,23 +2415,12 @@ export class ChunkStreamingController {
 			if (request.chunk) {
 				this.loadQueueRequestMap.set(request.chunk.numericId, request);
 				this._loadRequestsInFlight.delete(request.chunk.numericId);
-				// Mirror rule: back on loadQueue means no longer in flight.
 				this._inFlightRequests.delete(request.chunk.numericId);
-				// Back on loadQueue with a live request — not an orphan.
 				this._orphanCandidates.delete(request.chunk);
 			}
 		}
 	}
 
-	/**
-	 * Terminal cleanup for a batch that is being dropped without being recycled
-	 * (scheduler recovery failed). A still-Loading chunk with a retained
-	 * request is requeued through the owner (Loading → Scheduled, same object
-	 * restored); anything else falls back to clearing the in-flight marks so
-	 * the orphan sweep can rescue those chunks, and evicts any stale
-	 * request-map entry so a later ensureChunkQueuedForLoad allocates a fresh
-	 * request instead of mutating one that is not on `loadQueue`.
-	 */
 	public onLoadRequestsAbandoned(
 		requests: ReadonlyArray<QueuedChunkRequest>,
 	): void {
@@ -3005,8 +2445,6 @@ export class ChunkStreamingController {
 				this.loadQueueRequestMap.delete(numericId);
 			}
 
-			// The request is gone and will not be retried by the scheduler, so
-			// nothing but the sweep can bring this chunk back. Register it.
 			this.markPotentialOrphan(request.chunk);
 		}
 	}
@@ -3029,18 +2467,9 @@ export class ChunkStreamingController {
 
 			const numericId = chunk.numericId;
 
-			// The scheduler has finished with this in-flight reference, regardless
-			// of whether the request completed or was recovered into loadQueue.
-			// Mirror rule: retention lives exactly while the in-flight mark does.
 			inFlight.delete(numericId);
 			this._inFlightRequests.delete(numericId);
 
-			/*
-			 * A recovered request may already be back in loadQueue and registered
-			 * in loadQueueRequestMap. It must not also enter the free pool because
-			 * ensureChunkQueuedForLoad could then reuse and mutate the same object
-			 * while it is still a live queue entry.
-			 */
 			if (requestMap.get(numericId) === request) {
 				continue;
 			}
@@ -3053,17 +2482,7 @@ export class ChunkStreamingController {
 		}
 	}
 
-	/**
-	 * Terminal cleanup for a disposed chunk.
-	 *
-	 * The candidate set holds strong references, so a disposed chunk left in it
-	 * would pin its voxel arrays for the rest of the session. Dropping it here
-	 * is the primary defence; the sweep additionally prunes, so a disposal that
-	 * somehow bypasses the hook still self-heals within one sweep interval.
-	 */
 	public onChunkDisposed(chunk: Chunk): void {
-		// The object goes back to the pool and gets a new numericId, so a request
-		// still mapped under the old one could never be removed later.
 		const queued = this.loadQueueRequestMap.get(chunk.numericId);
 		if (queued !== undefined) {
 			queued.cancelled = true;
@@ -3074,27 +2493,11 @@ export class ChunkStreamingController {
 		this._inFlightRequests.delete(chunk.numericId);
 		this._orphanCandidates.delete(chunk);
 	}
-	/**
-	 * Drop the residency record for a chunk that has been fully freed.
-	 *
-	 * Separate from the unload QUEUE decision on purpose: a chunk queued for
-	 * unload is still recoverable, so its record must survive. Forgetting it
-	 * here — once the chunk object is actually gone and no cached blob remains
-	 * to rebuild from — is what keeps the residency map bounded across a long
-	 * session.
-	 */
 	public forgetResidency(chunkX: number, chunkY: number, chunkZ: number): void {
 		forgetChunkResidency(packCoords(chunkX, chunkY, chunkZ));
 	}
 
-	/**
-	 * Return a culled (not in-flight) load request to the free pool.
-	 *
-	 * These requests come straight out of loadQueue in the reconcile loop; they
-	 * are never referenced by _inFlightRequests. Respects FREE_REQUEST_POOL_MAX.
-	 */
 	private poolCulledRequest(request: QueuedChunkRequest): void {
-		// keep requestMap in sync for cancelled + culled removals
 		const numericId = request.chunk ? request.chunk.numericId : -1;
 		if (
 			numericId !== -1 &&
@@ -3114,11 +2517,6 @@ export class ChunkStreamingController {
 		this._freeRequests.push(request);
 	}
 
-	/**
-	 * Sort the load queue if a move reprioritized it since the last sort.
-	 * The process scheduler calls this right before pulling a batch, so a
-	 * burst of moves between batches costs one sort instead of one per move.
-	 */
 	public ensureLoadQueueSorted(): void {
 		if (!this._loadQueueSortDirty) return;
 		this._loadQueueSortDirty = false;
@@ -3128,7 +2526,6 @@ export class ChunkStreamingController {
 	private sortLoadQueue(): void {
 		const loadQueue = this.adapter.getLoadQueue();
 		if (loadQueue.length <= 64) return;
-		// Fast-path: skip sort if already sorted (common after 1-chunk move)
 		let sorted = true;
 		for (let i = 1; i < loadQueue.length; i++) {
 			if (loadQueue[i].priority < loadQueue[i - 1].priority) {
@@ -3160,14 +2557,6 @@ export class ChunkStreamingController {
 		return p;
 	}
 
-	/**
-	 * Column-ordered variant of processInitialShell for
-	 * COLUMN_STREAMING_ENABLED.
-	 *
-	 * Generates Chebyshev rings directly instead of building and sorting an
-	 * intermediate ColumnEntry array. Within each ring, approaching columns are
-	 * scanned before non-approaching columns.
-	 */
 	private processInitialShellColumnOrdered(
 		chunkX: number,
 		chunkY: number,
@@ -3184,8 +2573,6 @@ export class ChunkStreamingController {
 		const worldMinY = SETTING_PARAMS.MIN_CHUNK_Y;
 		const worldMaxYExclusive = worldMinY + SETTING_PARAMS.MAX_CHUNK_HEIGHT;
 
-		// Clamp the global vertical range once. Each column narrows this
-		// further using its surface and burial bounds.
 		const globalStartY = Math.max(worldMinY, chunkY - verticalRadius);
 		const globalEndY = Math.min(
 			worldMaxYExclusive - 1,
@@ -3200,13 +2587,9 @@ export class ChunkStreamingController {
 		const moveDz = this.lastMoveDz;
 		const hasMovement = moveDx !== 0 || moveDz !== 0;
 
-		// Use the streaming pass's cached cave state when available. This keeps
-		// burial decisions consistent and avoids repeated isInCave() calls.
 		const caveState = frameCacheActive ? frameInCaveCache : isInCave();
 		const cullRadius = UNDERGROUND_CULL_EXEMPT_RADIUS;
 
-		// Center is the complete ring at distance zero; the ring index doubles
-		// as the column's Chebyshev distance.
 		this.processInitialColumnRange(
 			chunkX,
 			chunkZ,
@@ -3227,15 +2610,11 @@ export class ChunkStreamingController {
 			const minZ = chunkZ - ring;
 			const maxZ = chunkZ + ring;
 
-			// With no movement, one perimeter pass is sufficient.
 			const passCount = hasMovement ? 2 : 1;
 
 			for (let pass = 0; pass < passCount; pass++) {
-				// First pass handles approaching columns. The second handles the
-				// remaining columns. With no movement, every column is accepted.
 				const requireAhead = hasMovement && pass === 0;
 
-				// North and south edges, including corners.
 				for (let x = minX; x <= maxX; x++) {
 					const relX = x - chunkX;
 
@@ -3276,7 +2655,6 @@ export class ChunkStreamingController {
 					}
 				}
 
-				// West and east edges, excluding corners already processed above.
 				for (let z = minZ + 1; z < maxZ; z++) {
 					const relZ = z - chunkZ;
 
@@ -3320,16 +2698,6 @@ export class ChunkStreamingController {
 		}
 	}
 
-	/**
-	 * One X/Z column of processInitialShellColumnOrdered, without a per-call
-	 * closure.
-	 *
-	 * Narrows the column's valid Y range once — skipping provably empty sky
-	 * levels and guaranteed-buried levels — before any
-	 * processTargetChunkCoordinate call. processTargetChunkCoordinate keeps
-	 * its per-Y defensive checks; this only avoids calling it for Y levels
-	 * those checks would provably reject.
-	 */
 	private processInitialColumnRange(
 		x: number,
 		z: number,
@@ -3348,9 +2716,6 @@ export class ChunkStreamingController {
 		let startY = globalStartY;
 		let endY = globalEndY;
 
-		// processTargetChunkCoordinate skips positive chunks above
-		// profile.topY + 1. Moving the bound here prevents entering the Y loop
-		// for those guaranteed-empty sky coordinates.
 		if (endY >= 0) {
 			const highestSurfaceChunkY = profile.topY + 1;
 
@@ -3363,21 +2728,10 @@ export class ChunkStreamingController {
 					endY = highestSurfaceChunkY;
 				}
 			} else {
-				/*
-				 * effectiveColumnTopChunkY is at least 1 for every reachable
-				 * column (SEA_LEVEL 42 keeps the water branch non-negative), so
-				 * the clamp normally targets the surface band. The -1 floor is
-				 * defensive: the sky guard in processTargetChunkCoordinate only
-				 * ever skips y >= 0, so negative chunks must keep loading even
-				 * if a future config ever produced a negative topY.
-				 */
 				endY = Math.min(endY, Math.max(highestSurfaceChunkY, -1));
 			}
 		}
 
-		// Outside cave mode and the exempt near-player core, every chunk below
-		// buriedTopY is rejected by buriedChunkCulled(). Jump directly to the
-		// first potentially visible chunk instead of testing every buried Y.
 		if (!caveState && hDist > cullRadius && startY < profile.buriedTopY) {
 			startY = profile.buriedTopY;
 		}

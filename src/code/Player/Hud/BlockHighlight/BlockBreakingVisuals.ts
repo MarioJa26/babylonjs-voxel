@@ -15,7 +15,7 @@ import type { BlockRaycastHit } from "./BlockRaycaster";
 import { resolveBoatBlockContext } from "./BoatBlockContext";
 import { type BoxLike, buildBoxesGeometry } from "./BoxesGeometry";
 
-const crackVertexWGSL = /* wgsl */ `
+const crackVertexWGSL = `
 struct VSOut { @builtin(position) pos : vec4<f32> };
 
 @vertex
@@ -26,7 +26,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const crackFragmentWGSL = /* wgsl */ `
+const crackFragmentWGSL = `
 @fragment
 fn mainFragment() -> @location(0) vec4<f32> {
   let a = shaderUniforms.uCrackStage;
@@ -188,7 +188,6 @@ export function resetBlockBreakingVisuals(): void {
 	}
 }
 
-/** Backwards-compatible entry point used by BreakingBlockHandler. */
 export function updateCrackingState(
 	block: { x: number; y: number; z: number } | null,
 	progress: number,

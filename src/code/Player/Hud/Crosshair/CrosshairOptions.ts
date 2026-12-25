@@ -1,19 +1,9 @@
-/**
- * Shared crosshair customization helpers used by the main-menu Options screen
- * and the in-game pause Settings panel. Kept free of menu-framework imports
- * so both menus (and GameSettings) can share constants and validation.
- */
 
 export interface CrosshairVisualOptions {
-	/** Zero-padded texture id, "001".."200". */
 	crosshairId: string;
-	/** Rendered size in px. */
 	crosshairSize: number;
-	/** Tint color as #rrggbb. */
 	crosshairColor: string;
-	/** Whether the crosshair image is shown at all. */
 	crosshairVisible: boolean;
-	/** Whether bow/arrow hits flash the hit marker. */
 	hitmarkerEnabled: boolean;
 }
 
@@ -33,7 +23,6 @@ const CROSSHAIR_TEXTURE_BASE =
 	"/texture/gui/kenney_crosshair-pack/PNG/Outline Retina/crosshair";
 const CROSSHAIR_TEXTURE_EXT = ".png";
 
-/** Normalize a raw id ("7", 7, "007") to a zero-padded "001".."200" id. */
 export function normalizeCrosshairId(value: unknown): string {
 	const fallback = DEFAULT_CROSSHAIR_OPTIONS.crosshairId;
 	const num =
@@ -47,7 +36,6 @@ export function normalizeCrosshairId(value: unknown): string {
 	return String(clamped).padStart(3, "0");
 }
 
-/** All valid ids, "001".."200", for building the thumbnail grid. */
 export function allCrosshairIds(): string[] {
 	const ids = new Array<string>(CROSSHAIR_COUNT);
 	for (let i = 1; i <= CROSSHAIR_COUNT; i++) {
@@ -76,13 +64,6 @@ export function normalizeCrosshairColor(value: unknown): string {
 	return DEFAULT_CROSSHAIR_OPTIONS.crosshairColor;
 }
 
-/**
- * CSS filter that tints the white-with-black-outline Kenney textures toward
- * the given hex color. `sepia(1)` turns white into a warm cream while leaving
- * black untouched, so `saturate + hue-rotate` recolors the crosshair body
- * while the dark outline survives. Grayscale targets use a plain
- * saturate/brightness chain instead.
- */
 export function filterForCrosshairColor(hex: string): string {
 	const color = normalizeCrosshairColor(hex);
 	const r = Number.parseInt(color.slice(1, 3), 16);
@@ -97,11 +78,9 @@ export function filterForCrosshairColor(hex: string): string {
 	const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
 
 	if (max - min < 14) {
-		// Gray: white body scales with brightness, black outline stays black.
 		return `saturate(0) brightness(${lum.toFixed(2)})`;
 	}
 
-	// RGB -> HSL hue (0..360).
 	const rn = r / 255;
 	const gn = g / 255;
 	const bn = b / 255;
@@ -116,11 +95,9 @@ export function filterForCrosshairColor(hex: string): string {
 	}
 	if (hue < 0) hue += 360;
 
-	// sepia(1) on white lands near hue ~45deg; rotate from there to target.
 	const rotation = Math.round(hue - 45);
 	const parts = [`sepia(1) saturate(5) hue-rotate(${rotation}deg)`];
 	if (lum < 0.35) {
-		// Dark targets: the white source stays too bright without help.
 		parts.push(`brightness(${(0.55 + lum).toFixed(2)})`);
 	}
 	return parts.join(" ");
@@ -145,13 +122,6 @@ export const CROSSHAIR_COLOR_PRESETS: readonly CrosshairColorPreset[] = [
 
 const SHARED_STYLE_ID = "crosshair-options-shared-style";
 
-/**
- * Inject the shared grid / swatch / preview / collapsible styles once.
- * Both menus call this; the second call is a no-op. This is only a fallback:
- * the same rules ship in src/style/crosshair-options.css (via main.ts), which
- * additionally carries the #pauseMenuContainer overrides that beat hud.css
- * button theming at ID specificity.
- */
 export function ensureCrosshairOptionStyles(): void {
 	if (document.getElementById(SHARED_STYLE_ID)) return;
 	const style = document.createElement("style");
@@ -356,22 +326,14 @@ export function ensureCrosshairOptionStyles(): void {
 
 export interface CrosshairGrid {
 	readonly element: HTMLElement;
-	/** Highlight the given id (scrolls it into view when requested). */
 	setSelected: (id: string, scroll?: boolean) => void;
 }
 
 export interface CrosshairCollapsibleOptions {
-	/** Start with the body expanded. */
 	readonly open?: boolean;
-	/** Hide the toggle header entirely (when the section lives in its own tab). */
 	readonly header?: boolean;
 }
 
-/**
- * Build the collapsible section shell (header + arrow + body) used by the
- * pause menu and main menu crosshair option panels. Passing `header: false`
- * yields a plain, always-visible body for tabbed layouts.
- */
 export function createCrosshairCollapsible(
 	options: CrosshairCollapsibleOptions = {},
 ): {
@@ -419,10 +381,6 @@ export function createCrosshairCollapsible(
 	return { section, body };
 }
 
-/**
- * Build the scrollable 200-thumbnail picker grid. Images lazy-load so
- * opening the section stays cheap.
- */
 export function createCrosshairGrid(
 	initialId: string,
 	onPick: (id: string) => void,
@@ -482,7 +440,6 @@ export interface CrosshairPreview {
 	}) => void;
 }
 
-/** Large live preview box showing exactly what the HUD will render. */
 export function createCrosshairPreview(initial: {
 	id: string;
 	size: number;
@@ -528,7 +485,6 @@ export interface CrosshairSwatches {
 	setSelected: (hex: string) => void;
 }
 
-/** Preset color swatches + a native custom-color input. */
 export function createCrosshairSwatches(
 	initialHex: string,
 	onPick: (hex: string) => void,

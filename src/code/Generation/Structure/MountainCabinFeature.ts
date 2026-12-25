@@ -22,11 +22,6 @@ const MOUNTAIN_BIOMES = new Set([
 
 const DOORS: DoorSide[] = ["x+", "x-", "z+", "z-"];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const MOUNTAIN_CABIN_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 332211009,

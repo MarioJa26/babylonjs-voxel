@@ -10,11 +10,6 @@ import {
 	type RegionConfig,
 } from "./RegionFeature";
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const ABYSSAL_TEMPLE_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 7878901234,

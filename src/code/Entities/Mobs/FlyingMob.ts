@@ -13,27 +13,17 @@ import { DEFAULT_FLEE_RADIUS_SQ, isNightTimeFraction } from "./MobConfig";
 
 const STEP_SIZE = 0.2;
 
-/** Steering responsiveness: higher snaps harder onto the waypoint line. */
 const STEER_DAMPING = 2.5;
-/** Panic burst speed multiplier over wander speed. */
 const PANIC_SPEED_MULT = 1.8;
-/** Seconds a damaged bird flees before resuming its route. */
 const PANIC_DURATION = 2.5;
-/** 3D distance that counts as "reached" for a waypoint. */
 const WAYPOINT_REACH = 0.9;
-/** Upward escape speed when blocked or dunked. */
 const CLIMB_SPEED = 2.5;
-/** Consecutive blocked ticks before abandoning the current waypoint. */
 const BLOCKED_REPICK_TICKS = 3;
-/** Fraction of intended per-axis travel that counts as "moved". */
 const BLOCKED_MOVE_FRACTION = 0.3;
 
-/** Radians of flap phase accumulated per meter flown (shader ×3). */
 const FLAP_STRIDE_FACTOR = 2.0;
-/** Phase decay rate (per second) when still — wings ease back to rest. */
 const FLAP_PHASE_DECAY = 6.0;
 
-/** True when the world clock is in its night phase (mirrors SpawnCoordinator). */
 function isNightNow(): boolean {
 	const env = Map1.environment;
 	if (!env) return false;
@@ -42,17 +32,6 @@ function isNightNow(): boolean {
 	);
 }
 
-/**
- * Flying mob base, the airborne counterpart to NeutralMob/AquaticMob.
- *
- * Gravity-free 3D waypoint steering with voxel-collider sliding: blocked
- * axes climb or repick instead of tunneling. Wing flap phase advances with
- * distance flown and decays when still, so perched birds fold their wings.
- * Panics (fast burst away) on player proximity or damage.
- *
- * Birds are never persistent: serializeForChunkReload always returns null,
- * so unloaded chunks simply dispose them instead of reloading them later.
- */
 export abstract class FlyingMob extends BaseMob {
 	abstract readonly mobType: string;
 
@@ -62,57 +41,32 @@ export abstract class FlyingMob extends BaseMob {
 	#hasWaypoint = false;
 	#idleTimer = 0;
 	#blockedTicks = 0;
-	// Perch hold (songbirds): while positive the bird sits still instead
-	// of routing. Cleared by panic so damage always flushes a perched bird.
 	#holdTimer = 0;
 
-	// Note: flap phase lives in the shared BaseMob.walkPhase field (advanced
-	// by 3D distance flown, decayed when still); only the Y tracker below
-	// is flyer-specific.
 	#prevY = Number.NaN;
 
 	abstract getWanderSpeed(): number;
 	abstract onDeath(): void;
-	/** Push the mob's current transform into its instance pool slots. */
 	protected abstract syncToInstances(): void;
-	/**
-	 * Pick the next flight target (world coords) or null to drift idly.
-	 * Called on spawn, on arrival, and when the current route is blocked.
-	 */
 	protected abstract pickWaypoint(pos: Vec3): Vec3 | null;
-	/** Called when a waypoint is reached (e.g. songbirds start perching). */
 	protected onWaypointReached(): void {}
 
-	/**
-	 * Squared radius (meters) within which a nearby player triggers panic.
-	 * Return 0 to disable proximity panic (damage still panics).
-	 */
 	protected getPanicRadiusSq(): number {
 		return DEFAULT_FLEE_RADIUS_SQ;
 	}
 
-	/** Called when the mob takes damage but survives. */
 	protected onDamaged(): void {
 		this.triggerPanic(PANIC_DURATION);
 	}
 
-	/**
-	 * Flee directly away from the player for `duration` seconds, ignoring
-	 * waypoints until it expires.
-	 */
 	protected triggerPanic(duration: number): void {
 		this.#fleeTimer = Math.max(this.#fleeTimer, duration);
 	}
 
-	/**
-	 * Sit still for `seconds` (perching): velocity damps to zero and no new
-	 * waypoints are picked until it expires. Panic clears it.
-	 */
 	protected holdStill(seconds: number): void {
 		this.#holdTimer = Math.max(this.#holdTimer, seconds);
 	}
 
-	/** True while perched (holding still by choice, not panic). */
 	protected get isHolding(): boolean {
 		return this.#holdTimer > 0;
 	}
@@ -123,8 +77,6 @@ export abstract class FlyingMob extends BaseMob {
 		const dt = deltaMs * 0.001;
 		if (dt <= 0) return;
 
-		// PERF: night flag hoisted out of the per-bird tick — was
-		// Map1.environment + division per bird per frame.
 		const night = isNightNow();
 
 		FlyingMob.ticks.drain();
@@ -138,9 +90,6 @@ export abstract class FlyingMob extends BaseMob {
 				Math.floor(pos.z / Chunk.SIZE),
 			);
 
-			// Same streaming gate as walkers/swimmers: never tick on
-			// missing voxel data or far LOD. The first test already proves
-			// chunk is present, so the rest read it directly.
 			if (!chunk?.isLoaded || !chunk.hasVoxelData || chunk.lodLevel > 1) {
 				continue;
 			}
@@ -158,8 +107,6 @@ export abstract class FlyingMob extends BaseMob {
 		hp: number,
 		scene: SceneContext,
 		halfSize: Vec3,
-		// Reserved for API symmetry with NeutralMob; flyers perch and
-		// steer in full 3D, so they never need a feet offset.
 		_feetHeight?: number,
 	) {
 		super(hp, scene, halfSize, _feetHeight);
@@ -173,17 +120,11 @@ export abstract class FlyingMob extends BaseMob {
 		FlyingMob.ticks.remove(this);
 	}
 
-	/**
-	 * Flyers never persist: chunk unload disposes them via the binding and
-	 * reload finds nothing, so fly-overs that leave reach are gone for good
-	 * instead of popping back in.
-	 */
 	protected override persistsToChunk(): boolean {
 		return false;
 	}
 
 	override configureChunkLoader(_scene: SceneContext): void {
-		// No-op: flyers have no chunk entity type to register.
 	}
 
 	tick(dt: number, night: boolean): void {
@@ -192,8 +133,6 @@ export abstract class FlyingMob extends BaseMob {
 			return;
 		}
 
-		// Day-only ambient: nightfall clears the sky quietly (no drops).
-		// `night` is computed once per frame by the family loop.
 		if (night) {
 			this.dispose();
 			return;
@@ -203,7 +142,6 @@ export abstract class FlyingMob extends BaseMob {
 		const velocity = this.bodyVelocity;
 		let speed = this.wanderSpeed;
 
-		// Panic: fast burst directly away from the player, ignoring routes.
 		let panicking = false;
 		if (this.#fleeTimer > 0) {
 			this.#fleeTimer = Math.max(0, this.#fleeTimer - dt);
@@ -236,14 +174,12 @@ export abstract class FlyingMob extends BaseMob {
 			this.#hasWaypoint = false;
 			speed = panicSpeed;
 		} else if (this.#holdTimer > 0) {
-			// Perched: sit still, wings folding via phase decay below.
 			this.#holdTimer = Math.max(0, this.#holdTimer - dt);
 			const perchDamp = Math.max(0, 1 - STEER_DAMPING * 2 * dt);
 			velocity.x *= perchDamp;
 			velocity.y *= perchDamp;
 			velocity.z *= perchDamp;
 		} else {
-			// Route following: arrive → notify → idle → repick.
 			if (this.#hasWaypoint) {
 				const dx = this.#waypoint.x - pos.x;
 				const dy = this.#waypoint.y - pos.y;
@@ -283,7 +219,6 @@ export abstract class FlyingMob extends BaseMob {
 			}
 		}
 
-		// Dunked (rain? splashdown): climb out and reroute.
 		if (
 			getBlockByWorldCoords(
 				Math.floor(pos.x),
@@ -295,22 +230,15 @@ export abstract class FlyingMob extends BaseMob {
 			this.#hasWaypoint = false;
 		}
 
-		// Void safety net: never sink below the world.
 		if (pos.y < 1) {
 			velocity.y = Math.max(velocity.y, CLIMB_SPEED);
 		}
 
-		// Face travel direction (banking is yaw-only, like walkers).
 		const hSpeedSq = velocity.x * velocity.x + velocity.z * velocity.z;
 		if (hSpeedSq > 0.09) {
 			this.facingAngle = Math.atan2(velocity.x, velocity.z);
 		}
 
-		// Move per axis through the voxel collider so terrain slides
-		// instead of tunneling. Track blocked horizontal axes to climb or
-		// abandon the route.
-		// PERF: unrolled axes — the old `for (const axis of [X,Y,Z])`
-		// allocated a 3-element array per bird per tick.
 		let blockedAxes = 0;
 		{
 			const deltaX = velocity.x * dt;
@@ -358,7 +286,6 @@ export abstract class FlyingMob extends BaseMob {
 			this.#blockedTicks = 0;
 		}
 
-		// Flap phase advances with 3D distance flown, decays when still.
 		if (Number.isNaN(this.prevX)) {
 			this.prevX = pos.x;
 			this.#prevY = pos.y;

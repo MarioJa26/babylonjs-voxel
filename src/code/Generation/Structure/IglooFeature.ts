@@ -20,11 +20,6 @@ const COLD_BIOMES = new Set([
 	BIOME_ID.GLACIER,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const IGLOO_REGION: RegionConfig = {
 	regionSize: 14,
 	magicA: 171717001,
@@ -79,12 +74,10 @@ export class IglooFeature implements IWorldFeature {
 		const baseY = b.footprintGround(cx, cz, radius, radius).min;
 		const entrance = Math.abs(getPRNGBySeed(region.regionHash, seed)) % 4;
 
-		// dome: solid lower courses + ringed upper courses
 		for (let dy = 0; dy <= 3; dy++) {
 			const r = radius - dy;
 			b.disc(cx, baseY + dy, cz, r, BlockType.IceBlock);
 		}
-		// entrance tunnel
 		const ex = entrance === 0 ? 1 : entrance === 2 ? -1 : 0;
 		const ez = entrance === 1 ? 1 : entrance === 3 ? -1 : 0;
 		const sx = cx + ex * radius;

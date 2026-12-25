@@ -1,14 +1,3 @@
-/**
- * Engine port.
- *
- * Game code imports engine types and primitives from here, never from the
- * backend package directly. Today this re-exports Babylon Lite; a custom
- * WebGPU backend can be swapped in behind the same surface without touching
- * consumers.
- *
- * Keep this list to what the game actually uses: an entry that no longer has
- * a consumer should be deleted so the port stays a contract, not a mirror.
- */
 
 export type {
 	AxisLockedBillboardSpriteSystem,

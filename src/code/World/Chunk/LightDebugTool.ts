@@ -1,11 +1,3 @@
-﻿// ---------------------------------------------------------------------------
-// LightDebugTool
-//
-// Temporary in-game diagnostic for sky-light propagation under terrain
-// overhangs.  Press F8 while in-game to dump, for the chunk under the player
-// and its six neighbors, registration / refinement state plus vertical
-// sky-light profiles for the 3x3 columns around the player.
-// ---------------------------------------------------------------------------
 
 import {
 	getBlockLight,
@@ -36,8 +28,6 @@ const DIRS: Array<[number, number, number]> = [
 export function installLightDebugTool(
 	getPlayerPos: () => Vec3Like | undefined,
 ): () => void {
-	// Seed-length tracking in the worker pool is off by default (it costs a
-	// BigInt-keyed Map insert per generated chunk); turn it on for this tool.
 	const pool = ChunkWorkerPool.getInstance();
 	pool.enableDebugLightSeedTracking();
 

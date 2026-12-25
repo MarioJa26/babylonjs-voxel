@@ -61,11 +61,6 @@ const PREVIEW_CLEAR_COLOR = {
 	a: 1,
 } as const;
 
-/**
- * Small standalone render surface showing a Minecraft-style player model
- * inside the inventory screen. Uses its own engine on a dedicated canvas.
- * The engine only runs while the inventory is open.
- */
 export class PlayerPreview {
 	readonly container: HTMLDivElement;
 	readonly canvas: HTMLCanvasElement;
@@ -102,7 +97,6 @@ export class PlayerPreview {
 		this.canvas = canvas;
 	}
 
-	/** Show and lazily initialize the preview. Safe to call repeatedly. */
 	show(): void {
 		if (this.#disposed) return;
 
@@ -110,10 +104,6 @@ export class PlayerPreview {
 
 		void this.#ensureInit()
 			.then(() => {
-				/*
-				 * hide() may have been called while initialization was still
-				 * awaiting engine creation, asset loading, or registration.
-				 */
 				if (!this.#disposed && this.#visible) {
 					this.#start();
 				}
@@ -125,7 +115,6 @@ export class PlayerPreview {
 			});
 	}
 
-	/** Pause rendering while the inventory is closed. */
 	hide(): void {
 		this.#visible = false;
 
@@ -172,10 +161,6 @@ export class PlayerPreview {
 		this.#initPromise = initPromise;
 
 		void initPromise.catch(() => {
-			/*
-			 * Only clear the promise if it still belongs to this attempt.
-			 * This permits retrying after a transient initialization failure.
-			 */
 			if (!this.#disposed && this.#initPromise === initPromise) {
 				this.#initPromise = null;
 			}
@@ -242,10 +227,6 @@ export class PlayerPreview {
 			this.#updateLight();
 		});
 
-		/*
-		 * Apply lighting before the first frame so neither material briefly
-		 * renders with the shader's default tint.
-		 */
 		this.#updateLight(true);
 
 		if (this.#disposed) {
@@ -313,9 +294,6 @@ export class PlayerPreview {
 				setShaderTexture(floorMat, "diffuseTexture", texture);
 			})
 			.catch(() => {
-				/*
-				 * Keep the fallback texture when atlas loading fails.
-				 */
 			});
 
 		return floor;
@@ -410,10 +388,6 @@ export class PlayerPreview {
 		const scene = this.#scene;
 		const engine = this.#engine;
 
-		/*
-		 * Clear state first so late asynchronous callbacks cannot observe
-		 * resources while they are being destroyed.
-		 */
 		this.#model = null;
 		this.#floor = null;
 		this.#rigMat = null;
@@ -433,10 +407,6 @@ export class PlayerPreview {
 		model: Mesh,
 		floor: Mesh,
 	): void {
-		/*
-		 * Dispose only resources still owned by this initialization attempt.
-		 * dispose() may already have cleared and destroyed some or all of them.
-		 */
 		if (this.#model === model) {
 			this.#model = null;
 			disposeMeshGpu(model);

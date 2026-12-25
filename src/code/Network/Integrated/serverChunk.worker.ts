@@ -1,12 +1,3 @@
-/**
- * serverChunk.worker — browser generation worker for the in-tab server.
- *
- * Same job as server/src/workers/chunkWorker.ts (Node): own one
- * WorldGenerator, generate + compress chunks, relight on request. The
- * differences are the seams: dedicated-worker postMessage instead of
- * parentPort, the browser wasm loader (fetch) instead of the file loader,
- * and init arrives as a message instead of riding on every task.
- */
 
 import {
 	GenerationParams,
@@ -28,7 +19,6 @@ import {
 
 let generator: WorldGenerator | null = null;
 let wasmEnabledDone = false;
-/** Tasks chain behind init so nothing generates with a stale seed. */
 let initPromise: Promise<void> = Promise.resolve();
 
 function post(
@@ -42,14 +32,6 @@ function post(
 	}
 }
 
-/**
- * Transferables for one single-chunk result: at most two buffers, so the
- * dedup is a plain identity check. Inlined (rather than calling the shared
- * collectChunkTransferables) because the per-chunk path is hot and the shared
- * collector allocates a Set + array that two buffers don't need. Same rules:
- * ArrayBuffer only (SABs cross by reference), whole-buffer-only (offset 0,
- * full length).
- */
 function singleTransferables(
 	blocks: Uint8Array | Uint16Array,
 	light: Uint8Array,
@@ -88,11 +70,6 @@ async function handleInit(seed: string, wasmEnabled: boolean): Promise<void> {
 		} as GenerationParamsType);
 		post({ type: "init-done" });
 	} catch (error) {
-		/*
-		 * A failed init must be reported to the pool; otherwise the pool
-		 * waits for init-done forever and every dispatched task hangs
-		 * silently behind the dead init promise.
-		 */
 		post({
 			type: "error",
 			id: -1,

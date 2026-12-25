@@ -11,20 +11,10 @@ export class DeferredLightStore {
 	private queue: (Chunk | null)[] = [];
 	private readIdx = 0;
 
-	/**
-	 * Chunk ID -> physical queue index.
-	 *
-	 * This replaces the separate queued-ID set and makes disposal
-	 * invalidation O(1) instead of scanning the unread queue.
-	 */
 	private queuedSlots = new Map<bigint, number>();
 
 	private seeds = new Map<bigint, DeferredLightSeed>();
 
-	/**
-	 * Reused while merging seed queues. Because seed values are uint16,
-	 * this set remains bounded by 65,536 entries.
-	 */
 	private seen = new Set<number>();
 
 	get pendingCount(): number {
@@ -39,24 +29,15 @@ export class DeferredLightStore {
 		return this.seeds.size;
 	}
 
-	/** Queued or holding seed state; skip duplicate sky scan while pending. */
 	has(chunk: Chunk): boolean {
 		const chunkId = chunk.id;
 		return this.queuedSlots.has(chunkId) || this.seeds.has(chunkId);
 	}
 
-	/** In the pump queue; save must wait for the BFS to finish. */
 	isQueued(chunk: Chunk): boolean {
 		return this.queuedSlots.has(chunk.id);
 	}
 
-	/**
-	 * Enqueue a refinement, merging seeds when the chunk already has seed
-	 * state.
-	 *
-	 * Returns whether this call newly queued the chunk and whether it merged
-	 * into an existing seed state.
-	 */
 	enqueue(
 		chunk: Chunk,
 		seedQueue: Uint16Array,
@@ -92,12 +73,6 @@ export class DeferredLightStore {
 		return { enqueued: true, merged };
 	}
 
-	/**
-	 * Advance and return the next entry.
-	 *
-	 * Tombstoned slots return `{ chunk: null }` without affecting seed state.
-	 * Live chunks release their queued index and seed state.
-	 */
 	takeNext():
 		| { chunk: Chunk; seed: DeferredLightSeed | undefined }
 		| { chunk: null }
@@ -110,10 +85,6 @@ export class DeferredLightStore {
 
 		const chunk = this.queue[index];
 
-		/*
-		 * Clear consumed references immediately so large chunk graphs can be
-		 * collected before the next queue compaction.
-		 */
 		this.queue[index] = null;
 		this.readIdx = index + 1;
 
@@ -131,7 +102,6 @@ export class DeferredLightStore {
 		return { chunk, seed };
 	}
 
-	/** Disposal: drop ID/seed state and tombstone the live queue slot. */
 	invalidate(chunk: Chunk): void {
 		const chunkId = chunk.id;
 		const queueIndex = this.queuedSlots.get(chunkId);
@@ -144,7 +114,6 @@ export class DeferredLightStore {
 		}
 	}
 
-	/** Drop the consumed prefix once it exceeds half the array. */
 	compactIfNeeded(): void {
 		const readIdx = this.readIdx;
 		const queue = this.queue;
@@ -163,10 +132,6 @@ export class DeferredLightStore {
 		queue.length = remaining;
 		this.readIdx = 0;
 
-		/*
-		 * Queue positions changed, so rebuild the slot index. This work occurs
-		 * only when compaction already incurs an O(n) array copy.
-		 */
 		const queuedSlots = this.queuedSlots;
 		queuedSlots.clear();
 
@@ -193,10 +158,6 @@ export class DeferredLightStore {
 			seen.add(existing.queue[i]);
 		}
 
-		/*
-		 * Grow geometrically rather than allocating exactly `needed` on every
-		 * merge. The existing buffer may still avoid allocation entirely.
-		 */
 		const maximumLength = existingLength + incomingLength;
 		let targetQueue = existing.queue;
 
@@ -221,10 +182,6 @@ export class DeferredLightStore {
 				continue;
 			}
 
-			/*
-			 * Add newly appended values too, ensuring duplicates within the
-			 * incoming seed queue are removed.
-			 */
 			seen.add(value);
 			targetQueue[writeIndex++] = value;
 		}

@@ -19,11 +19,6 @@ const COASTAL_BIOMES = new Set([
 	BIOME_ID.KELP_FOREST,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const LIGHTHOUSE_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 929292001,
@@ -100,7 +95,6 @@ export class LighthouseFeature implements IWorldFeature {
 				height: 3,
 			},
 		);
-		// gallery floor
 		b.box(
 			cx - hx - 1,
 			baseY + height + 1,
@@ -110,7 +104,6 @@ export class LighthouseFeature implements IWorldFeature {
 			cz + hz + 1,
 			BlockType.Cobblestone03,
 		);
-		// lantern room (glass)
 		b.box(
 			cx - hx,
 			baseY + height + 2,
@@ -120,7 +113,6 @@ export class LighthouseFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.Glass01,
 		);
-		// roof
 		b.box(
 			cx - hx,
 			baseY + height + 5,

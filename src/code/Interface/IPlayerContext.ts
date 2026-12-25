@@ -1,10 +1,3 @@
-// ---------------------------------------------------------------------------
-// IPlayerContext
-//
-// Minimal interface for Player consumed by Controls (Walking, Inventory, etc.)
-// to break the Controls → Player → PlayerInputController → Controls cycle.
-// Only the members actually accessed by Controls are declared here.
-// ---------------------------------------------------------------------------
 
 import type { Vec3 } from "@/code/Engine";
 import type { IControls } from "./IControls";

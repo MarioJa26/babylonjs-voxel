@@ -30,12 +30,6 @@ export type LoadChunkOptions = {
 
 const ENTITY_PREFIX = "entity:";
 
-/**
- * Existence marker for loadChunk/loadChunks with includeVoxelData: false.
- * Never mutated by any consumer (only used as a truthy signal that the chunk
- * exists in storage), so a single shared instance avoids one allocation per
- * found chunk on pure existence checks.
- */
 const CHUNK_EXISTS_WITHOUT_BLOCKS: SavedChunkData = { blocks: null };
 
 type NumericChunkStore = LevelDbChunkStore & {
@@ -56,9 +50,6 @@ class WorldStorageImpl {
 		if (this.initPromise) return this.initPromise;
 		this.initPromise = (async () => {
 			try {
-				// In multiplayer the page is /server/<nick>; the cache store is
-				// named after the saved server, so it is shared across sessions
-				// and keeps expanding instead of being recreated per join.
 				const worldName =
 					storeNameOverride ??
 					(getServerNameFromUrl()
@@ -76,8 +67,6 @@ class WorldStorageImpl {
 					`[WorldStorage] Initialized successfully, isReady=${store.isReady}`,
 				);
 			} catch (error) {
-				// Drop the cached promise so a failed open can be retried by a
-				// later call instead of poisoning every future getStore().
 				this.store = null;
 				this.initPromise = null;
 				throw error;
@@ -87,9 +76,6 @@ class WorldStorageImpl {
 	}, "WorldStorage.initialize");
 
 	private async getStore(): Promise<LevelDbChunkStore | null> {
-		// Once initialized, `this.store` is set — skip the extra await on
-		// `initPromise` (an `await` on an already-resolved promise still
-		// costs a microtask hop) on this called-per-chunk hot path.
 		if (this.store) return this.store;
 		await this.initialize();
 		return this.store;
@@ -105,8 +91,6 @@ class WorldStorageImpl {
 
 		const blob = packChunkBlob(chunk);
 
-		// No voxel data to serialize. Leave isModified/isLightDirty set so the
-		// chunk is retried (and correctly saved) once it is re-hydrated.
 		if (blob === null) return;
 
 		try {
@@ -222,8 +206,6 @@ class WorldStorageImpl {
 		const key = `${ENTITY_PREFIX}${cx},${cy},${cz}`;
 
 		if (entities.length === 0) {
-			// All entities removed — delete the stored payload so a later
-			// load cannot resurrect stale entities.
 			await store.deleteMeta(key);
 			return;
 		}
@@ -269,12 +251,6 @@ class WorldStorageImpl {
 		}
 	}
 
-	/**
-	 * Build the storage read coordinates for a batch of chunk ids.
-	 *
-	 * The store's numeric API is keyed by a packed coordinate, so the string
-	 * key is only materialised on the path that needs it.
-	 */
 	private buildReadCoords(chunkIds: bigint[]): ChunkReadCoord[] {
 		const count = chunkIds.length;
 
@@ -283,11 +259,6 @@ class WorldStorageImpl {
 		for (let i = 0; i < count; i++) {
 			const chunkId = chunkIds[i];
 
-			/*
-			 * Decode directly inside the loop. The low and high conversions are
-			 * each performed exactly once per ID, with the remaining extraction
-			 * handled using Number bit operations.
-			 */
 			const low = Number(chunkId & LOW32_MASK);
 			const high = Number((chunkId >> 32n) & LOW32_MASK);
 
@@ -302,14 +273,6 @@ class WorldStorageImpl {
 		return coords;
 	}
 
-	/**
-	 * Raw storage blobs for the given chunks, keyed by chunk id.
-	 *
-	 * The caller decodes these. Decoding inside loadChunks() made the decode
-	 * loop unbounded: a 255-chunk batch decoded into one 9.2 ms main-thread
-	 * task, against a 4 ms frame budget, because there was no budget check
-	 * inside the loop. The scheduler decodes under its own budget instead.
-	 */
 	async loadChunkBlobs(
 		chunkIds: bigint[],
 		outMap?: Map<bigint, Uint8Array>,
@@ -418,11 +381,6 @@ class WorldStorageImpl {
 				return result;
 			}
 
-			/*
-			 * Construct string keys only when the store does not expose the
-			 * numeric API. The normal numeric path performs no coordinate-key
-			 * string allocations.
-			 */
 			assignStringChunkKeys(coords);
 
 			const existingKeys = await store.hasChunks(coords);
@@ -488,21 +446,6 @@ class WorldStorageImpl {
 	}
 }
 
-/**
- * Build the storage blob for a chunk. Shared by saveChunk/saveChunks so
- * there's a single implementation to keep correct (and a single call site
- * for the JIT to specialize).
- *
- * Returns null when the chunk holds no voxel data, so callers must skip the
- * write. This is load-bearing, not defensive: a chunk whose voxel storage
- * has been released (the LOD-only load path, or an explicit far-LOD release)
- * reports hasVoxelData === false while isUniform/light_array still describe
- * a real terrain chunk. Serializing it would emit FLAG_IS_UNIFORM with
- * uniformBlockId 0 and zero light bytes, and the next load would read that
- * back as uniform air with no light — silently destroying terrain. Skipping
- * is always safe: callers leave the dirty flags set, so a later re-hydration
- * saves the real data.
- */
 function packChunkBlob(chunk: Chunk): Uint8Array | null {
 	if (!chunk.hasVoxelData) {
 		if (import.meta.env?.DEV) {
@@ -546,14 +489,8 @@ function packChunkBlob(chunk: Chunk): Uint8Array | null {
 	);
 }
 
-// Hoisted once — BigInt ops are non-SMI and heap-allocated in V8, so the
-// decoder bridges bigint→Number exactly once per call: one mask + one shift
-// split the packed id into two Numbers, and every field below is extracted
-// with pure SMI bit ops. Field layout matches packCoords: x = bits 0..20,
-// y = bits 21..41, z = bits 42..62; each axis stores value + 2^20 biased,
-// so a field is negative when its raw value is below 2^20.
 const LOW32_MASK = 0xffffffffn;
-const BIAS_NUM = 1_048_576; // 2^20
+const BIAS_NUM = 1_048_576;
 
 interface ChunkCoordsOut {
 	cx: number;
@@ -576,10 +513,6 @@ function assignStringChunkKeys(coords: ChunkReadCoord[]): void {
 	}
 }
 
-/**
- * Tuple-free variant of chunkIdToCoords for bulk decode loops: writes into a
- * reusable out object instead of allocating a fresh tuple per chunk id.
- */
 function chunkIdToCoordsOut(
 	chunkId: bigint,
 	out: ChunkCoordsOut,
@@ -587,10 +520,6 @@ function chunkIdToCoordsOut(
 	const lo = Number(chunkId & LOW32_MASK);
 	const hi = Number((chunkId >> 32n) & LOW32_MASK);
 
-	// packCoords stores value + 2^20 per field (offset binary), so the
-	// inverse is an unconditional bias subtraction — matching
-	// ChunkCoords.unpackChunkCoords. The previous sign-bit-conditional
-	// variant mis-decoded every negative coordinate as raw + 2^20.
 	out.cx = (lo & 0x1fffff) - BIAS_NUM;
 	out.cy = (((lo >>> 21) | (hi << 11)) & 0x1fffff) - BIAS_NUM;
 	out.cz = (hi >>> 10) - BIAS_NUM;

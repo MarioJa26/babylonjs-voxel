@@ -1,21 +1,3 @@
-// ---------------------------------------------------------------------------
-// The world feature list, shared between the generator and the streaming
-// controller.
-//
-// WHY A SHARED FACTORY
-// --------------------
-// The generator (worker side) instantiates the features and runs them per
-// chunk. The streaming controller (main thread) needs to know where a
-// structure REACHES, so it can keep the chunks a tall structure occupies
-// instead of treating them as empty sky.
-//
-// Both must agree on the feature list and on the seed, otherwise the
-// controller would keep chunks the generator never fills (or drop chunks it
-// does). One factory, two consumers.
-//
-// The features are stateless apart from the tower's decision cache (a pure
-// memo of region -> placement), so instantiating them on both sides is safe.
-// ---------------------------------------------------------------------------
 
 import { AbandonedCabinFeature } from "./Structure/AbandonedCabinFeature";
 import { AbyssalTempleFeature } from "./Structure/AbyssalTempleFeature";
@@ -56,13 +38,6 @@ import { WatchtowerFeature } from "./Structure/WatchtowerFeature";
 import { WellFeature } from "./Structure/WellFeature";
 import { WindmillFeature } from "./Structure/WindmillFeature";
 
-/**
- * Instantiate the world feature list.
- *
- * ORDER MATTERS for the generator: features are run in this order and a later
- * feature may overwrite an earlier one's blocks, so the list must not be
- * reordered casually.
- */
 export function createWorldFeatures(): IWorldFeature[] {
 	return [
 		new TowerFeature(),
@@ -74,42 +49,32 @@ export function createWorldFeatures(): IWorldFeature[] {
 		new MineshaftFeature(),
 		new InfernalPitFeature(),
 		new BadlandsSpireFeature(),
-		// Coastal
 		new ShipwreckFeature(),
 		new LighthouseFeature(),
 		new DockFeature(),
-		// Cold
 		new IglooFeature(),
 		new FrozenShrineFeature(),
 		new SnowFortFeature(),
-		// Temperate
 		new AbandonedCabinFeature(),
 		new WindmillFeature(),
 		new StoneCircleFeature(),
 		new WellFeature(),
 		new PondFeature(),
-		// Hot
 		new PyramidFeature(),
 		new DesertOasisFeature(),
 		new WatchtowerFeature(),
 		new CaravanCampFeature(),
-		// Tropical
 		new TropicalTempleFeature(),
 		new TreehouseFeature(),
 		new BambooShrineFeature(),
-		// Maya — large surface temple with a multi-level dungeon beneath
 		new MayaTempleFeature(),
-		// Mountain
 		new MountainCabinFeature(),
 		new CliffDwellingFeature(),
 		new ObservatoryFeature(),
-		// Geological
 		new CrystalShrineFeature(),
 		new MushroomHutFeature(),
-		// Exotic
 		new RuinFeature(),
 		new PetrifiedShrineFeature(),
-		// Underground
 		new AbyssalTempleFeature(),
 		new FossilBedFeature(),
 	];

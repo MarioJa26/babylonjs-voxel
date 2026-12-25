@@ -26,15 +26,6 @@ const GUARDIAN_STATS = getMobStats(MobTypeId.Guardian);
 const GUARDIAN_DEFAULT_HP = GUARDIAN_STATS.hp;
 const GUARDIAN_WANDER_SPEED = GUARDIAN_STATS.speed;
 
-/**
- * The Guardian is a 1.7x-scaled skeleton rig on the same skin.
- *
- * `buildMobModelGeometry` sizes boxes independently of their UV texel rects,
- * and `MobInstancePool` has no scale parameter at all — `writeMatrix` writes a
- * pure translation + Y rotation — so the size difference has to be baked into
- * the part specs. Reusing the skeleton skin keeps `preloadMobSkins` unchanged
- * and means the boss needs no new art.
- */
 const GUARDIAN_SCALE = 1.7;
 
 const MAYA_GUARDIAN_PARTS: readonly MobPartSpec[] = [
@@ -107,7 +98,6 @@ const GUARDIAN_BODY_HALF_SIZE = vec3(
 const GUARDIAN_HIP_PIVOT_Y = -0.2 * GUARDIAN_SCALE;
 const GUARDIAN_WALK_AMP = 0.7;
 
-/** Warm ochre tint, so the boss does not read as a reskinned skeleton. */
 const GUARDIAN_TINT = new Color3(1, 0.72, 0.36);
 
 let bodyPool: MobInstancePool | null = null;
@@ -138,9 +128,6 @@ export class MayaGuardian extends HostileMob {
 	readonly CHUNK_ENTITY_TYPE = MAYA_GUARDIAN_CHUNK_ENTITY_TYPE;
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 
 	constructor(
@@ -158,9 +145,6 @@ export class MayaGuardian extends HostileMob {
 		);
 
 		this.setPosition(x, y, z);
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -211,8 +195,6 @@ export class MayaGuardian extends HostileMob {
 					reloadScene,
 					data.hp,
 				);
-				// Dungeon mobs are not natural spawns, so they must not eat into
-				// the natural mob cap the surface spawner enforces.
 				guardian.countsTowardMobCap = false;
 				Map1.mobRegistry?.addMob(guardian);
 			},
@@ -227,10 +209,6 @@ export class MayaGuardian extends HostileMob {
 		return MOB_WEAPON_GUARDIAN_MAUL;
 	}
 
-	/**
-	 * A boss fight is long enough that a wider aggro leash than a zombie's
-	 * 16/32 makes the arena feel like a fight rather than a bump.
-	 */
 	protected override getAggroRadiusSq(): number {
 		return 28 * 28;
 	}
@@ -243,12 +221,6 @@ export class MayaGuardian extends HostileMob {
 		return 1.4;
 	}
 
-	/**
-	 * The arena is a sealed room with no skylight, but the cenote above it can
-	 * still expose the boss to a high sun angle. Opting out of daylight burning
-	 * is mandatory here: HostileMob kills burning mobs outright, silently, with
-	 * no drops.
-	 */
 	protected override getBurnsInDaylight(): boolean {
 		return false;
 	}
@@ -261,7 +233,6 @@ export class MayaGuardian extends HostileMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

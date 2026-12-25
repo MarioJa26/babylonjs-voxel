@@ -35,9 +35,6 @@ const TARGET_VERTICAL_DISTANCE = 0.5;
 const CHUNK_SHIFT = 5;
 const CHUNK_MASK = Chunk.SIZE - 1;
 
-// PERF: distinct scratches for the target cell and the cell above it. These
-// must not share an object — the check rejects a mob whose head cell is solid,
-// which is only meaningful if the two results came from different voxels.
 const _waterTarget: ResolvedBlock = {
 	blockId: 0,
 	blockState: 0,
@@ -51,31 +48,16 @@ const _waterHead: ResolvedBlock = {
 	unloaded: false,
 };
 
-/**
- * Result of sampling the mob's water occupancy.
- *
- * NotReady means at least one required chunk is unavailable or has an
- * unsuitable LOD, so movement must be frozen for the current frame.
- */
 const enum WaterSampleResult {
 	NotReady = -1,
 	Dry = 0,
 	InWater = 1,
 }
 
-/**
- * Aquatic mob base, the water-native counterpart to NeutralMob.
- * Remains in water, swims using depth control and damping, and does not seek
- * shore. If stranded on land, it despawns after a short delay.
- */
 export abstract class AquaticMob extends BaseMob {
 	abstract readonly mobType: string;
 	abstract readonly CHUNK_ENTITY_TYPE: string;
 
-	/*
-	 * Reused hot-path vectors. These replace per-call allocations in
-	 * #isGrounded() and #findRandomWaterTarget().
-	 */
 	#groundProbe = vec3Zero();
 	#groundProbeExtents = vec3Zero();
 	#wanderTargetScratch = vec3Zero();
@@ -101,25 +83,14 @@ export abstract class AquaticMob extends BaseMob {
 		min: number;
 		max: number;
 	}> = Object.freeze({ min: 1, max: 3 });
-	/**
-	 * Preferred depth below the detected water surface, in blocks.
-	 * Kept as a fallback when no suitable water target is found.
-	 */
 	protected getDepthRange(): { min: number; max: number } {
 		return AquaticMob.DEFAULT_DEPTH_RANGE as { min: number; max: number };
 	}
 
-	/**
-	 * Bias toward deeper water when picking a random wander target.
-	 * 0 means uniform depth selection and 1 means always choose downward.
-	 */
 	protected getWaterSearchBias(): number {
 		return 0.5;
 	}
 
-	/**
-	 * Chance that a wander cycle becomes idle instead of selecting a target.
-	 */
 	protected getIdleChance(): number {
 		return 0.3;
 	}
@@ -157,11 +128,6 @@ export abstract class AquaticMob extends BaseMob {
 
 				const pos = mob.bodyPosition;
 
-				/*
-				 * Chunk.SIZE is 32, so arithmetic shifts produce the same
-				 * chunk coordinate as floor division, including for
-				 * negative coordinates.
-				 */
 				const chunk = getChunkFast(
 					Math.floor(pos.x) >> CHUNK_SHIFT,
 					Math.floor(pos.y) >> CHUNK_SHIFT,
@@ -198,20 +164,9 @@ export abstract class AquaticMob extends BaseMob {
 	override dispose(): void {
 		super.dispose();
 
-		/*
-		 * Drop retained references that are no longer needed after disposal.
-		 */
 		this.#wanderTarget = null;
 	}
 
-	/**
-	 * Samples feet, center, and head occupancy and verifies all required
-	 * chunks in the same pass.
-	 *
-	 * This replaces the previous #isWaterStateReady() followed by
-	 * #updateWaterState() sequence, which looked up the same chunks twice
-	 * during every active mob tick.
-	 */
 	#sampleWaterState(pos: Vec3): WaterSampleResult {
 		const worldX = Math.floor(pos.x);
 		const worldZ = Math.floor(pos.z);
@@ -232,10 +187,6 @@ export abstract class AquaticMob extends BaseMob {
 		let headInWater: boolean;
 
 		if (centerChunkY === feetChunkY && headChunkY === feetChunkY) {
-			/*
-			 * The common case requires one chunk lookup and three direct
-			 * local-coordinate reads.
-			 */
 			const chunk = getChunkFast(chunkX, feetChunkY, chunkZ);
 
 			if (!chunk?.isLoaded || chunk.lodLevel > 1) {
@@ -255,11 +206,6 @@ export abstract class AquaticMob extends BaseMob {
 			headInWater =
 				chunk.getBlock(localX, headY & CHUNK_MASK, localZ) === BlockType.Water;
 		} else {
-			/*
-			 * The vertical body span crosses chunk boundaries. Cache each
-			 * required chunk reference so duplicate Y chunks are not fetched
-			 * repeatedly.
-			 */
 			const feetChunk = getChunkFast(chunkX, feetChunkY, chunkZ);
 
 			if (!feetChunk?.isLoaded || feetChunk.lodLevel > 1) {
@@ -289,10 +235,6 @@ export abstract class AquaticMob extends BaseMob {
 				return WaterSampleResult.NotReady;
 			}
 
-			/*
-			 * Preserve the existing world-coordinate access path for
-			 * cross-chunk samples.
-			 */
 			feetInWater =
 				getBlockByWorldCoords(worldX, feetY, worldZ) === BlockType.Water;
 
@@ -343,13 +285,9 @@ export abstract class AquaticMob extends BaseMob {
 		const waterState = this.#sampleWaterState(pos);
 
 		const velocity = this.bodyVelocity;
-		// Don't freeze on NotReady — treat as dry so mobs keep falling
-		// when the block under them is mined and the chunk below is still
-		// streaming. Otherwise they hover 1 block above the hole.
 		const inWater = waterState === WaterSampleResult.InWater;
 		const wasNotReady = waterState === WaterSampleResult.NotReady;
 		if (wasNotReady) {
-			// Keep animation in sync even though we don't have a water reading
 			this.#inWaterCached = false;
 		}
 
@@ -386,20 +324,17 @@ export abstract class AquaticMob extends BaseMob {
 		if (!inWater) {
 			this.#applyLandDamping(dt, pos, velocity);
 
-			// Fall damage for stranded aquatic mobs
 			let grounded = this.#isGrounded(pos);
 			{
 				const cx = Math.floor(pos.x);
 				const cy = Math.floor(pos.y - this.halfHeight - 0.05);
 				const cz = Math.floor(pos.z);
-				// PERF: single voxel fetch — reuse result for both checks.
 				const belowCollidable = isCollidableBlock(
 					getBlockByWorldCoords(cx, cy, cz),
 				);
 				if (!belowCollidable && grounded) {
 					grounded = false;
 				}
-				// !belowCollidable already forced grounded=false just above.
 				if (!belowCollidable && Math.abs(velocity.y) < 0.01) {
 					velocity.y = -0.5;
 				}
@@ -427,7 +362,6 @@ export abstract class AquaticMob extends BaseMob {
 				this.fallStartY = startY;
 			}
 		} else {
-			// Water breaks the fall — reset tracking
 			this.fallStartY = Number.NaN;
 		}
 
@@ -438,7 +372,6 @@ export abstract class AquaticMob extends BaseMob {
 			if (!isCollidableBlock(getBlockByWorldCoords(cx2, cy2, cz2))) {
 				if (velocity.y > -2) velocity.y -= 2 * dt;
 				if (Math.abs(velocity.y) < 0.1) {
-					// PERF: reuse scratch instead of vec3Zero() per tick.
 					const nudge = this.#nudgeScratch;
 					nudge.x = pos.x;
 					nudge.y = pos.y - 0.03;
@@ -454,9 +387,6 @@ export abstract class AquaticMob extends BaseMob {
 		this.syncToInstances();
 	}
 
-	/**
-	 * Returns false when the mob was disposed and tick processing must stop.
-	 */
 	#tickStranded(dt: number, velocity: Vec3): boolean {
 		this.#strandedTimer += dt;
 
@@ -486,12 +416,6 @@ export abstract class AquaticMob extends BaseMob {
 		return true;
 	}
 
-	/**
-	 * Finds a valid random water target.
-	 *
-	 * The returned vector is owned by this mob and reused between searches.
-	 * Callers must not retain it outside the mob.
-	 */
 	#findRandomWaterTarget(pos: Vec3): Vec3 | null {
 		const attempts = 4;
 		const bias = this.getWaterSearchBias();
@@ -533,15 +457,10 @@ export abstract class AquaticMob extends BaseMob {
 
 			resolveBlockAtWorldCoordsInto(targetX, targetY + 1, targetZ, _waterHead);
 
-			// isCollidableBlock already rejects pass-through ids (water, air).
 			if (!_waterHead.unloaded && isCollidableBlock(_waterHead.blockId)) {
 				continue;
 			}
 
-			/*
-			 * Write only after the complete candidate is accepted. Failed
-			 * searches therefore cannot alter the existing wander target.
-			 */
 			setVec3(
 				this.#wanderTargetScratch,
 				targetX + 0.5,

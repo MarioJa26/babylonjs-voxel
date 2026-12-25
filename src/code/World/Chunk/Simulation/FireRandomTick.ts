@@ -24,22 +24,18 @@ export interface FireSpreadTarget {
 	z: number;
 }
 
-const BOX_SIZE = FIRE_SPREAD_RADIUS * 2 + 1; // 5
-const BOX_SLICE = BOX_SIZE * BOX_SIZE; // 25
-const CELL_COUNT = BOX_SLICE * BOX_SIZE; // 125
+const BOX_SIZE = FIRE_SPREAD_RADIUS * 2 + 1;
+const BOX_SLICE = BOX_SIZE * BOX_SIZE;
+const CELL_COUNT = BOX_SLICE * BOX_SIZE;
 
-/** Sentinel for unloaded chunks in the local voxel cache. */
 const UNLOADED_VOXEL = -1;
-/** Sentinel for unvisited cells in the local voxel cache. */
 const UNREAD_VOXEL = -2;
 
-// Preallocated module-level scratch buffers (zero per-tick heap allocations)
 const BFS_QUEUE = new Uint8Array(CELL_COUNT);
 const VISITED = new Uint8Array(CELL_COUNT);
 const VOXEL_CACHE = new Int32Array(CELL_COUNT);
 const TARGET_INDICES = new Uint8Array(CELL_COUNT);
 
-// Flat stride table: [dx, dy, dz, indexDelta] for the 6 face neighbors
 const OFFSET_DX = new Int8Array([1, -1, 0, 0, 0, 0]);
 const OFFSET_DY = new Int8Array([0, 0, 1, -1, 0, 0]);
 const OFFSET_DZ = new Int8Array([0, 0, 0, 0, 1, -1]);
@@ -52,7 +48,6 @@ const OFFSET_STRIDE = new Int8Array([
 	-1,
 ]);
 
-// Reusable return object for single-target rolls (caller must consume synchronously)
 const SHARED_TARGET: FireSpreadTarget = { x: 0, y: 0, z: 0 };
 
 function cellIndex(dx: number, dy: number, dz: number): number {
@@ -65,10 +60,6 @@ function cellIndex(dx: number, dy: number, dz: number): number {
 
 const CENTER_IDX = cellIndex(0, 0, 0);
 
-/**
- * Reads a voxel from the 5x5x5 scratch cache, populating it lazily from `getBlock`.
- * Avoids redundant world/chunk lookups when checking neighbor support.
- */
 function getCachedVoxel(
 	idx: number,
 	worldX: number,
@@ -85,10 +76,6 @@ function getCachedVoxel(
 	return block;
 }
 
-/**
- * Checks support using the 5x5x5 local cache. Only queries `getBlock` for
- * cells on the outer shell (|coord| === radius) that fall outside the 5x5x5 box.
- */
 function isCachedCellSupported(
 	idx: number,
 	dx: number,
@@ -101,7 +88,6 @@ function isCachedCellSupported(
 ): boolean {
 	const r = FIRE_SPREAD_RADIUS;
 
-	// +X / -X
 	const bPosX =
 		dx < r
 			? getCachedVoxel(idx + BOX_SLICE, worldX + 1, worldY, worldZ, getBlock)
@@ -114,7 +100,6 @@ function isCachedCellSupported(
 			: (getBlock(worldX - 1, worldY, worldZ) ?? UNLOADED_VOXEL);
 	if (bNegX !== BlockType.Air && bNegX !== BlockType.Fire) return true;
 
-	// +Y / -Y
 	const bPosY =
 		dy < r
 			? getCachedVoxel(idx + BOX_SIZE, worldX, worldY + 1, worldZ, getBlock)
@@ -127,7 +112,6 @@ function isCachedCellSupported(
 			: (getBlock(worldX, worldY - 1, worldZ) ?? UNLOADED_VOXEL);
 	if (bNegY !== BlockType.Air && bNegY !== BlockType.Fire) return true;
 
-	// +Z / -Z
 	const bPosZ =
 		dz < r
 			? getCachedVoxel(idx + 1, worldX, worldY, worldZ + 1, getBlock)
@@ -170,10 +154,6 @@ export function isFireSupported(
 	return false;
 }
 
-/**
- * Internal zero-allocation BFS. Populates `TARGET_INDICES[0..count)` and
- * returns the number of valid spread targets.
- */
 function scanFireSpreadTargets(
 	worldX: number,
 	worldY: number,
@@ -235,10 +215,6 @@ function scanFireSpreadTargets(
 	return targetCount;
 }
 
-/**
- * Allocates and returns all reachable spread targets.
- * Prefer `rollFireSpreadTarget` or `tickFireOnRandomTick` on hot paths.
- */
 export function collectFireSpreadTargets(
 	worldX: number,
 	worldY: number,
@@ -262,10 +238,6 @@ export function collectFireSpreadTargets(
 	return targets;
 }
 
-/**
- * Picks one reachable empty cell with zero heap allocations.
- * Note: Returns a shared scratch object whose coordinates are overwritten on the next call.
- */
 export function rollFireSpreadTarget(
 	worldX: number,
 	worldY: number,

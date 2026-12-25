@@ -8,40 +8,27 @@ export interface DoorSpec {
 	side: DoorSide;
 	width?: number;
 	height?: number;
-	/** Offset of the door centre along the wall, in blocks from the face centre. */
 	offset?: number;
 }
 
 export interface HouseOptions {
 	cx: number;
 	cz: number;
-	/** Base Y (floor level) of the house. Usually the lowest ground in the footprint. */
 	baseY: number;
-	/** Half-extent along X (footprint spans cx-hx..cx+hx). */
 	hx: number;
-	/** Half-extent along Z (footprint spans cz-hz..cz+hz). */
 	hz: number;
-	/** Wall height in blocks (floor excluded). */
 	height: number;
 	wall: number;
 	roof: number;
-	/** Block used for the floor slab and (by default) the foundation fill. */
 	floor: number;
-	/** Optional distinct foundation block (e.g. stone) so houses sit on a base. */
 	foundation?: number;
 	doorSide?: DoorSide;
 	doorWidth?: number;
 	doorHeight?: number;
 	windows?: boolean;
-	/** Extra builder callback for chimneys, furniture, etc. */
 	extra?: (b: StructureBuilder, baseY: number) => void;
 }
 
-/**
- * Shared toolkit for procedural structures. Provides terrain conforming
- * (per-column ground sampling), orientation helpers and coherent building
- * primitives so individual features stay small and readable.
- */
 export class StructureBuilder {
 	public readonly place: PlaceBlockFn;
 	public readonly resolver: ColumnPrepassResolver | undefined;
@@ -57,7 +44,6 @@ export class StructureBuilder {
 		this.seed = seed;
 	}
 
-	/** Ground (surface) height at a world column, using the prepass when available. */
 	ground(wx: number, wz: number): number {
 		if (this.resolver) {
 			const r = this.resolver(wx, wz);
@@ -66,7 +52,6 @@ export class StructureBuilder {
 		return getFinalTerrainHeight(wx, wz);
 	}
 
-	/** Min / max / average ground height over a square footprint. */
 	footprintGround(
 		cx: number,
 		cz: number,
@@ -75,7 +60,6 @@ export class StructureBuilder {
 	): { min: number; max: number; avg: number } {
 		let mn = Infinity;
 		let mx = -Infinity;
-		// sample sparsely for large footprints
 		const step = hx > 8 || hz > 8 ? 2 : 1;
 		let sum = 0;
 		let n = 0;
@@ -99,7 +83,6 @@ export class StructureBuilder {
 		this.place(x, y, z, 0, true);
 	}
 
-	/** Vertical column from baseY up to (but not including) baseY+height. */
 	column(
 		x: number,
 		baseY: number,
@@ -111,7 +94,6 @@ export class StructureBuilder {
 		for (let y = 0; y < height; y++) this.place(x, baseY + y, z, id, ow);
 	}
 
-	/** Solid box (inclusive world coords). */
 	box(
 		x0: number,
 		y0: number,
@@ -127,7 +109,6 @@ export class StructureBuilder {
 				for (let z = z0; z <= z1; z++) this.place(x, y, z, id, ow);
 	}
 
-	/** Fill each footprint column from its own ground up to (but not including) baseY. */
 	foundation(
 		cx: number,
 		cz: number,
@@ -145,7 +126,6 @@ export class StructureBuilder {
 		}
 	}
 
-	/** Hollow shell of a box (walls only). `door` carves an opening on one face. */
 	shell(
 		x0: number,
 		y0: number,
@@ -222,7 +202,6 @@ export class StructureBuilder {
 		}
 	}
 
-	/** Punch a couple of window blocks into the walls at mid height. */
 	windowPair(
 		x0: number,
 		y0: number,
@@ -239,7 +218,6 @@ export class StructureBuilder {
 		this.place(Math.floor((x0 + x1) / 2), wy, z1, glass, true);
 	}
 
-	/** Circular filled disc in the XZ plane at height y. */
 	disc(
 		cx: number,
 		y: number,
@@ -254,7 +232,6 @@ export class StructureBuilder {
 				if (dx * dx + dz * dz <= r2) this.place(cx + dx, y, cz + dz, id, ow);
 	}
 
-	/** Circular wall ring (one block thick) at height y. */
 	ring(
 		cx: number,
 		y: number,
@@ -272,7 +249,6 @@ export class StructureBuilder {
 			}
 	}
 
-	/** Rotate a local (dx,dz) offset by 0/90/180/270 degrees (rot: 0..3). */
 	static rotate(dx: number, dz: number, rot: number): [number, number] {
 		switch (((rot % 4) + 4) % 4) {
 			case 1:
@@ -286,7 +262,6 @@ export class StructureBuilder {
 		}
 	}
 
-	/** Build a coherent small house / hut. */
 	buildHouse(o: HouseOptions): void {
 		const { cx, cz, baseY, hx, hz, height, wall, roof, floor } = o;
 		const x0 = cx - hx;

@@ -47,16 +47,6 @@ export function generateStructures(
 	const minSearchChunkZ = chunkZ - STRUCTURE_SEARCH_RADIUS;
 	const maxSearchChunkZ = chunkZ + STRUCTURE_SEARCH_RADIUS;
 
-	/*
-	 * One claim set per feature, scoped to this chunk.
-	 *
-	 * The search window below calls every feature once per chunk position in
-	 * it. A feature whose structure is placed per region resolves the same
-	 * region from every position inside that region, so without a claim the
-	 * same structure is emitted into the same chunk once per position. The
-	 * claim turns that into one emission per region, which is both what the
-	 * generator means and what the cost model assumes.
-	 */
 	const claimsByFeature = new Map<IWorldFeature, Set<string>>();
 
 	const emitContext: StructureEmitContext = {

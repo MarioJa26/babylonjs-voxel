@@ -1,13 +1,3 @@
-/**
- * Spawn point registry.
- *
- * The spawn position is authoritative — it is set by the server on join
- * (NetworkManager.onSpawnPosition) or, in the rare unprepared case, by a
- * deterministic fallback. The singleplayer spawn *search* (spiral column
- * scan, ground scan, platform placement) that used to live here was removed
- * with singleplayer: in the always-server-backed game the server owns spawn,
- * so only the cache + prepared-notification below remain.
- */
 
 export interface SpawnPosition {
 	x: number;
@@ -33,10 +23,6 @@ export function setSpawnPosition(position: SpawnPosition): void {
 	cachedSpawn = position;
 	spawnPrepared = true;
 
-	/*
-	 * Clear the shared array before invoking listeners. This ensures listener
-	 * removal or registration during notification cannot affect iteration.
-	 */
 	const listeners = spawnPreparedListeners;
 	spawnPreparedListeners = [];
 

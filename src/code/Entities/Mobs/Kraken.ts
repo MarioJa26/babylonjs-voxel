@@ -110,9 +110,6 @@ export class Kraken extends AquaticMob {
 	readonly CHUNK_ENTITY_TYPE = KRAKEN_CHUNK_ENTITY_TYPE;
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 
 	constructor(
@@ -124,9 +121,6 @@ export class Kraken extends AquaticMob {
 	) {
 		super(hp ?? KRAKEN_DEFAULT_HP, scene, KRAKEN_BODY_HALF_SIZE);
 		this.setPosition(x, y, z);
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -183,14 +177,13 @@ export class Kraken extends AquaticMob {
 	}
 
 	protected override getWaterSearchBias(): number {
-		return 0.8; // deep dweller, strongly biased down
+		return 0.8;
 	}
 
 	protected override getIdleChance(): number {
 		return 0.25;
 	}
 
-	/** Kraken does not despawn when beached — it's a boss. */
 	protected override shouldStrandedDespawn(): boolean {
 		return false;
 	}
@@ -203,7 +196,6 @@ export class Kraken extends AquaticMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

@@ -20,11 +20,6 @@ const HOT_TEMPERATE_BIOMES = new Set([
 	BIOME_ID.OASIS,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const CARAVAN_CAMP_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 343434001,
@@ -82,13 +77,11 @@ export class CaravanCampFeature implements IWorldFeature {
 
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 
-		// central campfire
 		const cg = b.ground(cx, cz);
 		b.box(cx - 1, cg, cz - 1, cx + 1, cg, cz + 1, BlockType.Cobblestone03);
 		b.set(cx, cg + 1, cz, BlockType.WoodTable);
 		b.set(cx, cg + 2, cz, BlockType.Cobblestone03);
 
-		// ring of tents
 		const tents = 3 + (Math.abs(getPRNGBySeed(region.regionHash, seed)) % 3);
 		for (let i = 0; i < tents; i++) {
 			const angle = (i / tents) * Math.PI * 2;
@@ -98,7 +91,6 @@ export class CaravanCampFeature implements IWorldFeature {
 			const hx = 2;
 			const hz = 2;
 			b.foundation(tx, tz, hx, hz, tg + 1, BlockType.GravellySand);
-			// tent walls (short)
 			b.shell(
 				tx - hx,
 				tg + 1,
@@ -108,7 +100,6 @@ export class CaravanCampFeature implements IWorldFeature {
 				tz + hz,
 				BlockType.TerracottaBlock,
 			);
-			// peaked roof made of thatch
 			for (let dy = 0; dy <= hx + 1; dy++) {
 				const r = hx + 1 - dy;
 				b.disc(tx, tg + 3 + dy, tz, r, BlockType.ThatchRoofAngled);

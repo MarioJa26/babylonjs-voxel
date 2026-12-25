@@ -1,9 +1,5 @@
 import { getAudioOutput, makeNoiseBuffer } from "./AudioManager";
 
-/**
- * Procedural TNT sound effects routed through the shared AudioManager output.
- * All functions are safe no-ops when WebAudio is unavailable.
- */
 
 const EXPLOSION_DURATION = 0.8;
 const EXPLOSION_GAIN = 0.6;
@@ -20,11 +16,6 @@ type NoiseBuffers = {
 	fuse?: AudioBuffer;
 };
 
-/**
- * AudioBuffers belong to the AudioContext that created them. WeakMap keeps
- * buffers isolated per context without preventing discarded contexts from
- * being garbage-collected.
- */
 const noiseBuffers = new WeakMap<BaseAudioContext, NoiseBuffers>();
 
 function getContextBuffers(ctx: BaseAudioContext): NoiseBuffers {
@@ -54,8 +45,6 @@ function getExplosionBuffer(ctx: BaseAudioContext): AudioBuffer | null {
 	const data = buffer.getChannelData(0);
 	const inverseLength = 1 / data.length;
 
-	// Shape the random noise once. AudioBufferSourceNode can safely reuse the
-	// same immutable AudioBuffer across simultaneous explosions.
 	for (let i = 0; i < data.length; i++) {
 		const remaining = 1 - i * inverseLength;
 		data[i] *= remaining * remaining;
@@ -82,10 +71,6 @@ function getFuseBuffer(ctx: BaseAudioContext): AudioBuffer | null {
 	return buffer;
 }
 
-/**
- * Deep explosion boom: decaying noise through a sweeping low-pass filter.
- * `intensity` from 0 to 1 scales loudness, with 1 representing point blank.
- */
 export function playExplosionSound(intensity = 1): void {
 	if (!Number.isFinite(intensity) || intensity <= 0) {
 		return;
@@ -128,11 +113,9 @@ export function playExplosionSound(intensity = 1): void {
 
 		source.start(now);
 	} catch {
-		// Audio must never break gameplay.
 	}
 }
 
-/** Plays a short high-frequency hiss when TNT is ignited. */
 export function playFuseHiss(): void {
 	const output = getAudioOutput();
 
@@ -167,6 +150,5 @@ export function playFuseHiss(): void {
 
 		source.start(now);
 	} catch {
-		// Audio must never break gameplay.
 	}
 }

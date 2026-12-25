@@ -4,19 +4,11 @@ import { Chunk } from "../Chunk";
 const REMESH_SAVE_DEBOUNCE_MS = 500;
 
 export class RemeshSaveDebouncer {
-	/*
-	 * Two reusable sets let flush() detach the active batch without allocating
-	 * a new Set each time. queue() always writes into pendingIds.
-	 */
 	private pendingIds = new Set<bigint>();
 	private flushingIds = new Set<bigint>();
 
 	private timer: ReturnType<typeof setTimeout> | null = null;
 
-	/*
-	 * Allocated once per debouncer instance instead of creating a closure on
-	 * every queue() call.
-	 */
 	private readonly onTimer = (): void => {
 		this.timer = null;
 		this.flush();
@@ -25,10 +17,6 @@ export class RemeshSaveDebouncer {
 	queue(chunkId: bigint): void {
 		this.pendingIds.add(chunkId);
 
-		/*
-		 * Preserve true trailing-edge debounce. Every call moves the save
-		 * deadline to 500 ms after the most recent remesh.
-		 */
 		if (this.timer !== null) {
 			clearTimeout(this.timer);
 		}
@@ -36,10 +24,6 @@ export class RemeshSaveDebouncer {
 		this.timer = setTimeout(this.onTimer, REMESH_SAVE_DEBOUNCE_MS);
 	}
 
-	/**
-	 * Remove a disposed chunk from both the pending and currently detached
-	 * batches.
-	 */
 	delete(chunkId: bigint): void {
 		this.pendingIds.delete(chunkId);
 		this.flushingIds.delete(chunkId);
@@ -57,10 +41,6 @@ export class RemeshSaveDebouncer {
 			return;
 		}
 
-		/*
-		 * Swap reusable sets. New queue() calls now write into an empty set,
-		 * while this flush owns a stable detached batch.
-		 */
 		const ids = this.pendingIds;
 		this.pendingIds = this.flushingIds;
 		this.flushingIds = ids;
@@ -75,10 +55,6 @@ export class RemeshSaveDebouncer {
 			}
 		}
 
-		/*
-		 * Release bigint entries before starting asynchronous persistence.
-		 * The store receives the chunk array, not this ID set.
-		 */
 		ids.clear();
 
 		if (chunksToSave.length === 0) {
@@ -90,9 +66,6 @@ export class RemeshSaveDebouncer {
 		});
 	}
 
-	/**
-	 * Immediately starts persistence for the current pending batch.
-	 */
 	flushNow(): void {
 		if (this.timer !== null) {
 			clearTimeout(this.timer);
@@ -102,9 +75,6 @@ export class RemeshSaveDebouncer {
 		this.flush();
 	}
 
-	/**
-	 * Cancel all queued persistence work.
-	 */
 	clear(): void {
 		if (this.timer !== null) {
 			clearTimeout(this.timer);

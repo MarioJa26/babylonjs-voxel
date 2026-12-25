@@ -1,55 +1,25 @@
-// ---------------------------------------------------------------------------
-// serverCache - read-only stats for a multiplayer server's local chunk cache.
-//
-// The cache is a normal world store (`b102:worlds:<name>`) whose name carries
-// the `__mp__cache__` prefix, which is what hides it from the singleplayer
-// world list. Nothing here deletes or clears anything: the cache is meant to
-// persist and expand across sessions.
-// ---------------------------------------------------------------------------
 
 import { mpCacheNameForServer } from "../World/Core/WorldContext";
 
 const IDB_WORLD_PREFIX = "b102:worlds:";
 const CHUNK_STORE = "chunks";
-/** Storage keys for non-chunk metadata (spawn point, entities, ...). */
 const META_PREFIX_CODE = 0x01;
 
 export interface ServerCacheInfo {
-	/** World-store name, e.g. `__mp__cache__My Server-1a2b3c`. */
 	cacheName: string;
-	/** IndexedDB database name backing the cache. */
 	dbName: string;
-	/** False when nothing has been cached for this server yet. */
 	exists: boolean;
-	/** Number of cached chunk payloads (metadata excluded). */
 	chunkCount: number;
-	/** Total stored bytes (compressed chunk blobs + metadata). */
 	byteSize: number;
 }
 
 export interface ReadServerCacheOptions {
-	/**
-	 * Also total the stored bytes. Default true.
-	 *
-	 * The chunk count is answered from the index (no values are read), but a
-	 * byte total has to read every stored blob once, which for a large cache
-	 * means streaming gigabytes through the cursor. Callers that only need
-	 * `exists` / `chunkCount` should pass false: `byteSize` is then 0.
-	 */
 	includeBytes?: boolean;
-	/** Abort a long byte scan (e.g. the settings panel closed). */
 	signal?: AbortSignal;
 }
 
-/** Concurrent identical requests share one scan (UI polling, double mounts). */
 const inFlight = new Map<string, Promise<ServerCacheInfo>>();
 
-/**
- * Inspect the cache store for `serverName` without creating or modifying it.
- *
- * Opening a missing database would normally create it. The upgrade
- * transaction is therefore aborted, which leaves no database behind.
- */
 export function readServerCacheInfo(
 	serverName: string,
 	options: ReadServerCacheOptions = {},
@@ -57,8 +27,6 @@ export function readServerCacheInfo(
 	const includeBytes = options.includeBytes !== false;
 	const signal = options.signal;
 
-	// A shared scan cannot honour one caller's abort without failing the
-	// others, so only signal-less requests are deduplicated.
 	if (signal !== undefined)
 		return scanServerCache(serverName, includeBytes, signal);
 
@@ -108,7 +76,6 @@ async function scanServerCache(
 
 		return { ...empty, exists: true, ...stats };
 	} catch (error) {
-		// A caller-requested abort is not "the cache is empty".
 		if (signal?.aborted === true) throw error;
 		return { ...empty, exists: true };
 	} finally {
@@ -121,7 +88,6 @@ function openExistingDatabase(dbName: string): Promise<IDBDatabase> {
 		const request = indexedDB.open(dbName);
 
 		request.onupgradeneeded = () => {
-			// The database does not exist yet: undo the implicit creation.
 			request.transaction?.abort();
 		};
 
@@ -131,10 +97,6 @@ function openExistingDatabase(dbName: string): Promise<IDBDatabase> {
 	});
 }
 
-/**
- * Metadata keys are strings starting with U+0001, so they are exactly the
- * keys in [U+0001, U+0002). Everything else is a chunk.
- */
 const META_KEY_RANGE_LOW = String.fromCharCode(META_PREFIX_CODE);
 const META_KEY_RANGE_HIGH = String.fromCharCode(META_PREFIX_CODE + 1);
 
@@ -150,7 +112,6 @@ function readStoreStats(
 		let chunkCount = 0;
 		let byteSize = 0;
 
-		// Counts come from the index: no stored value is read or cloned.
 		const total = store.count();
 		const meta = store.count(
 			IDBKeyRange.bound(META_KEY_RANGE_LOW, META_KEY_RANGE_HIGH, false, true),
@@ -180,7 +141,6 @@ function readStoreStats(
 				try {
 					transaction.abort();
 				} catch {
-					// Already finished.
 				}
 			};
 

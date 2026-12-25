@@ -13,7 +13,6 @@ export class JetSkiControls implements IControls<BoatControlEntity> {
 
 	#player: Player;
 
-	// Scratch vectors for per-frame #tick (avoids allocation)
 	readonly #_angularLeft = vec3Zero();
 	readonly #_angularRight = vec3Zero();
 	readonly #_forward = vec3Zero();
@@ -136,7 +135,6 @@ export class JetSkiControls implements IControls<BoatControlEntity> {
 		}
 		this.#controlledEntity.getBoatPositionToRef(this.#_position);
 		const position = this.#_position;
-		// Lite `Mesh` has no rotationQuaternion — derive heading from currentYaw.
 		Matrix.RotationYToRef(
 			this.#controlledEntity.currentYaw,
 			JetSkiControls.#rotationMatrix,
@@ -159,7 +157,6 @@ export class JetSkiControls implements IControls<BoatControlEntity> {
 		);
 		scaleVec3(this.#_forward, this.#pushStrength);
 
-		// Sprint cancels push
 		if (this.#pressedKeysHas(JetSkiControls.KEY_SPRINT)) {
 			this.#_forward.x = 0;
 			this.#_forward.y = 0;

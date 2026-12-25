@@ -1,10 +1,3 @@
-/**
- * Message protocol between BrowserChunkPool (main thread) and
- * serverChunk.worker. Mirrors the Node pool's task kinds and result
- * shaping (compressBlocks output), but self-contained so neither side
- * imports Node worker modules. Kind values match
- * server/src/workers/workerProtocol.ts PendingTaskKindType.
- */
 
 export const IntegratedTaskKind = {
 	Single: 0,

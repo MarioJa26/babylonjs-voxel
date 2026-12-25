@@ -76,13 +76,6 @@ const _ctxScratch: BlockMutationContext = {
 	nextBlockState: 0,
 };
 
-// PERF: multi-slot chunk cache.  A single _lastChunk entry misses ~50% of the
-// time for AABB sweeps that span up to 2 chunks per axis, forcing a BigInt
-// packCoords getChunkFast on every boundary crossing.  A small ring of recent
-// (cx,cy,cz)->Chunk entries keeps the miss rate near zero after warmup.  On a
-// hit we also re-validate isLoaded so a disposed (stale) entry is refreshed
-// instead of being returned — strictly safer than the old single-entry cache,
-// which could return a disposed chunk until the next miss.
 const _RESOLVE_SLOTS = 8;
 const _rcx = new Int32Array(_RESOLVE_SLOTS).fill(0x7fffffff);
 const _rcy = new Int32Array(_RESOLVE_SLOTS).fill(0x7fffffff);
@@ -109,28 +102,18 @@ function resolveCoords(
 	scratch.localY = worldToBlockCoord(worldY);
 	scratch.localZ = worldToBlockCoord(worldZ);
 
-	// Start at the most recently written slot, newest first: AABB sweeps
-	// touch the same chunk many times in a row, so the newest entry is almost
-	// always the one asked for and the common case becomes one comparison.
 	let i = _rcursor === 0 ? _RESOLVE_SLOTS - 1 : _rcursor - 1;
 
 	for (let n = 0; n < _RESOLVE_SLOTS; n++) {
 		if (_rcx[i] === chunkX && _rcy[i] === chunkY && _rcz[i] === chunkZ) {
 			const c = _rchunk[i];
 			if (c?.isLoaded) {
-				// The slot is keyed by coordinate but holds an object reference,
-				// and Chunk objects are pooled: a disposed chunk is unlinked and
-				// may be re-registered at entirely different coordinates. A slot
-				// can therefore hold a chunk that has since moved, in which case
-				// the key still looks correct while the value is wrong. Verify
-				// the chunk still lives at the coordinates it is filed under.
 				if (c.chunkX === chunkX && c.chunkY === chunkY && c.chunkZ === chunkZ) {
 					scratch.chunk = c;
 					return scratch;
 				}
 				break;
 			}
-			// Stale/disposed entry — fall through and refresh this slot.
 		}
 
 		i = i === 0 ? _RESOLVE_SLOTS - 1 : i - 1;
@@ -215,12 +198,6 @@ export class ChunkWorldMutations {
 			: 0;
 	}
 
-	// PERF: single-resolve block+state reader.  The old
-	// getBlockAndStateByWorldCoords path resolved the chunk twice (once for
-	// the block id, once for the state), paying a BigInt packCoords getChunkFast
-	// on every chunk-boundary crossing.  This resolves once and reads both
-	// fields from the same chunk, also reporting whether the chunk is loaded
-	// (so callers can treat unloaded terrain as solid).
 	public getBlockAndStateAtWorldCoordsInto(
 		worldX: number,
 		worldY: number,
@@ -272,8 +249,6 @@ export class ChunkWorldMutations {
 			return false;
 		}
 
-		// Copy all scratch-derived values into locals before callbacks.
-		// Adapter callbacks may perform nested lookups/mutations that reuse _coordScratch.
 		const chunkX = coords.chunkX;
 		const chunkY = coords.chunkY;
 		const chunkZ = coords.chunkZ;
@@ -324,8 +299,6 @@ export class ChunkWorldMutations {
 			return false;
 		}
 
-		// Copy all scratch-derived values into locals before callbacks.
-		// Adapter callbacks may perform nested lookups/mutations that reuse _coordScratch.
 		const chunkX = coords.chunkX;
 		const chunkY = coords.chunkY;
 		const chunkZ = coords.chunkZ;
@@ -406,10 +379,6 @@ export function getBlockStateByWorldCoords(
 		: 0;
 }
 
-// PERF: single-resolve block+state reader.  The old getBlockAndStateByWorldCoords
-// path called resolveCoords twice (once for the block id, once for the state),
-// paying a BigInt packCoords getChunkFast on every chunk-boundary crossing.  This
-// resolves the chunk ONCE and reads both fields from the same resolved chunk.
 export type BlockAndStateLoadedOut = {
 	blockId: number;
 	blockState: number;

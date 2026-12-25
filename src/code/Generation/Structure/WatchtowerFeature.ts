@@ -20,11 +20,6 @@ const HOT_BIOMES = new Set([
 	BIOME_ID.OASIS,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const WATCHTOWER_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 707070001,
@@ -96,7 +91,6 @@ export class WatchtowerFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.StoneTileWall,
 		);
-		// mid floor
 		b.box(
 			cx - hx,
 			baseY + 6,
@@ -106,7 +100,6 @@ export class WatchtowerFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.SlateFloor,
 		);
-		// battlements
 		b.shell(
 			cx - hx,
 			baseY + height + 1,

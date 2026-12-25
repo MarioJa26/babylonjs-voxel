@@ -1,4 +1,3 @@
-// MeshPipeline/core/VoxelMaskExtractor.ts
 
 import { isLiquidSourceId } from "../../Liquid/LiquidRegistry";
 import {

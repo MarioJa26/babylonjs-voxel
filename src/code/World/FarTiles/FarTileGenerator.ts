@@ -19,22 +19,12 @@ import {
 	getFarTileLevels,
 } from "./FarTileLadder";
 
-/**
- * Worker-side far-tile mesh generator.
- *
- * Produces decimated voxel-style geometry directly from terrain height and
- * biome functions, without materializing full-resolution voxel arrays.
- */
 
 const TREE_SCAN_STRIDE = 4;
 
 const DEFAULT_TOP_TILE_X = 14;
 const DEFAULT_TOP_TILE_Y = 0;
 
-/*
- * Texture metadata is immutable after module initialization. Cache the values
- * used in hot paths instead of recalculating them for every tile or tree.
- */
 const FACE_NAME_COUNT = FaceName.Count;
 const TOP_FACE_OFFSET = FaceName.Top;
 const ALL_FACE_OFFSET = FaceName.All;
@@ -44,11 +34,6 @@ const TEXTURE_COUNT = Math.min(BlockFaceTileX.length, BlockFaceTileY.length);
 export interface FarTileGenerateRequest {
 	requestId: number;
 
-	/**
-	 * Ladder-generation token echoed back in the result. The manager bumps it
-	 * on reset/rebuild and rejects results that carry an old token, so faces
-	 * generated against a discarded ladder can never be meshed.
-	 */
 	generation: number;
 
 	levelIndex: number;
@@ -67,26 +52,17 @@ export interface FarTileResult {
 }
 
 interface HeightLattice {
-	/** Number of unpadded height samples per axis. */
 	n: number;
 
-	/** Distance between samples in blocks. */
 	step: number;
 
-	/** Number of samples per padded row. */
 	padded: number;
 
-	/** Reused height buffer. Only the current lattice range is valid. */
 	heights: Float64Array<ArrayBufferLike>;
 
-	/** Maximum corner height for each terrain cell. */
 	cellMax: Float64Array<ArrayBufferLike>;
 }
 
-/*
- * Retained between worker requests. These buffers grow only when a larger
- * far-tile level requires additional storage.
- */
 let latticeHeightBuffer: Float64Array<ArrayBufferLike> = new Float64Array(1024);
 
 let latticeCellMaxBuffer: Float64Array<ArrayBufferLike> = new Float64Array(
@@ -104,10 +80,6 @@ function ensureFloat64Capacity(
 	return new Float64Array(Math.max(requiredLength, buffer.length * 2));
 }
 
-/**
- * Returns the maximum of the four height samples forming the cell whose
- * upper-left corner is at `topLeftIndex`.
- */
 function getCellMaximum(
 	heights: Float64Array,
 	topLeftIndex: number,
@@ -124,10 +96,6 @@ function getCellMaximum(
 	return upperMaximum > lowerMaximum ? upperMaximum : lowerMaximum;
 }
 
-/**
- * Samples heights on a lattice padded by one ring so tile-boundary neighbor
- * heights come from real terrain instead of duplicated edge values.
- */
 function buildHeightLattice(
 	originX: number,
 	originZ: number,
@@ -151,18 +119,10 @@ function buildHeightLattice(
 	let heightIndex = 0;
 	let worldZ = originZ - step;
 
-	/*
-	 * Include one sample ring around the tile. Boundary side faces can then
-	 * compare against genuine neighboring terrain rather than copied edges.
-	 */
 	for (let latticeZ = -1; latticeZ <= sampleCount; latticeZ++) {
 		let worldX = originX - step;
 
 		for (let latticeX = -1; latticeX <= sampleCount; latticeX++) {
-			/*
-			 * Integerize once. Cell maxima, side extents, and tree anchors
-			 * consequently use integer Y values.
-			 */
 			heights[heightIndex++] = Math.floor(
 				getFinalTerrainHeight(worldX, worldZ),
 			);
@@ -195,10 +155,6 @@ function buildHeightLattice(
 	};
 }
 
-/**
- * Returns the nearest interior lattice sample for a local block coordinate.
- * This preserves the rounded-and-clamped tree placement behavior.
- */
 function sampleLatticeHeight(
 	lattice: HeightLattice,
 	localX: number,
@@ -225,12 +181,6 @@ function sampleLatticeHeight(
 	return lattice.heights[(gridZ + 1) * lattice.padded + gridX + 1];
 }
 
-/**
- * Packs a block's "all faces" texture coordinates into one integer.
- *
- * The low byte contains tile X and the next byte contains tile Y. A negative
- * result means that the block has no valid texture entry.
- */
 function getPackedBlockTile(blockId: number): number {
 	if (blockId < 0) {
 		return -1;
@@ -264,9 +214,6 @@ function createResult(
 	};
 }
 
-/**
- * Generates a decimated terrain mesh for one far-distance tile.
- */
 export function generateFarTile(
 	request: FarTileGenerateRequest,
 ): FarTileResult {
@@ -284,10 +231,6 @@ export function generateFarTile(
 	const cellsPerAxis = sizeBlocks / step;
 	const cellCount = cellsPerAxis * cellsPerAxis;
 
-	/*
-	 * Most terrain cells emit a top and approximately one exposed side.
-	 * FaceWriter can grow if high-frequency terrain exceeds this estimate.
-	 */
 	const opaque = new FaceWriter(cellCount * 2);
 	const water = new FaceWriter(cellCount);
 
@@ -320,10 +263,6 @@ export function generateFarTile(
 		) {
 			const cellMaximum = cellMaxima[cellIndex];
 
-			/*
-			 * Preserve existing behavior: submerged cells emit only a water
-			 * surface and avoid biome and texture lookups.
-			 */
 			if (cellMaximum < seaLevel) {
 				water.emit(
 					x0,
@@ -357,9 +296,6 @@ export function generateFarTile(
 				tileY = BlockFaceTileY[textureIndex];
 			}
 
-			/*
-			 * Top face.
-			 */
 			opaque.emit(
 				x0,
 				cellMaximum,
@@ -374,9 +310,6 @@ export function generateFarTile(
 				KIND_OPAQUE,
 			);
 
-			/*
-			 * Negative Z neighbor.
-			 */
 			const negativeZMaximum =
 				cellZ > 0
 					? cellMaxima[cellIndex - cellsPerAxis]
@@ -398,9 +331,6 @@ export function generateFarTile(
 				);
 			}
 
-			/*
-			 * Positive Z neighbor.
-			 */
 			const positiveZMaximum =
 				cellZ < lastCell
 					? cellMaxima[cellIndex + cellsPerAxis]
@@ -422,9 +352,6 @@ export function generateFarTile(
 				);
 			}
 
-			/*
-			 * Negative X neighbor.
-			 */
 			const negativeXMaximum =
 				cellX > 0
 					? cellMaxima[cellIndex - 1]
@@ -446,9 +373,6 @@ export function generateFarTile(
 				);
 			}
 
-			/*
-			 * Positive X neighbor.
-			 */
 			const positiveXMaximum =
 				cellX < lastCell
 					? cellMaxima[cellIndex + 1]
@@ -480,10 +404,6 @@ export function generateFarTile(
 	return createResult(request, opaque, water);
 }
 
-/**
- * Stamps simplified trees at the same world positions used by normal terrain
- * generation.
- */
 function stampTrees(
 	out: FaceWriter,
 	lattice: HeightLattice,
@@ -495,9 +415,6 @@ function stampTrees(
 ): void {
 	const stride = step > TREE_SCAN_STRIDE ? step : TREE_SCAN_STRIDE;
 
-	/*
-	 * Canopy dimensions depend only on the tile's scan stride.
-	 */
 	let canopyRadius = stride >> 2;
 
 	if (canopyRadius < 2) {
@@ -531,9 +448,6 @@ function stampTrees(
 				continue;
 			}
 
-			/*
-			 * Lattice heights were already floored while sampling.
-			 */
 			const surfaceY = sampleLatticeHeight(lattice, localX, localZ);
 
 			if (surfaceY < seaLevel) {
@@ -560,10 +474,6 @@ function stampTrees(
 
 			let heightOffset = 0;
 
-			/*
-			 * Avoid the hash multiplications when the selected tree type has
-			 * no height variance.
-			 */
 			if (variance > 0) {
 				const hash =
 					(Math.imul(worldX, 374761393) ^ Math.imul(worldZ, 678446653)) >>> 0;
@@ -663,9 +573,6 @@ function stampTrees(
 
 			const leafTileY = (packedLeafTile >>> 8) & 0xff;
 
-			/*
-			 * Canopy top.
-			 */
 			out.emit(
 				canopyX,
 				canopyBase + 4,
@@ -680,9 +587,6 @@ function stampTrees(
 				KIND_OPAQUE,
 			);
 
-			/*
-			 * Negative Z canopy face.
-			 */
 			out.emit(
 				canopyX,
 				canopyBase,
@@ -697,9 +601,6 @@ function stampTrees(
 				KIND_OPAQUE,
 			);
 
-			/*
-			 * Positive Z canopy face.
-			 */
 			out.emit(
 				canopyX,
 				canopyBase,
@@ -714,9 +615,6 @@ function stampTrees(
 				KIND_OPAQUE,
 			);
 
-			/*
-			 * Negative X canopy face.
-			 */
 			out.emit(
 				canopyX,
 				canopyBase,
@@ -731,9 +629,6 @@ function stampTrees(
 				KIND_OPAQUE,
 			);
 
-			/*
-			 * Positive X canopy face.
-			 */
 			out.emit(
 				canopyX + canopySize,
 				canopyBase,

@@ -18,11 +18,6 @@ const TEMPERATE_BIOMES = new Set([
 	BIOME_ID.SAVANNAH,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const WINDMILL_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 858585001,
@@ -83,7 +78,6 @@ export class WindmillFeature implements IWorldFeature {
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 		const baseY = b.footprintGround(cx, cz, hx, hz).min;
 
-		// stone base
 		b.foundation(cx, cz, hx, hz, baseY, BlockType.Cobblestone03);
 		b.shell(
 			cx - hx,
@@ -94,7 +88,6 @@ export class WindmillFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.StoneTileWall,
 		);
-		// wood upper
 		b.shell(
 			cx - hx,
 			baseY + 6,
@@ -104,7 +97,6 @@ export class WindmillFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.WoodPlankWall,
 		);
-		// cap roof
 		b.box(
 			cx - hx,
 			baseY + 12,
@@ -115,7 +107,6 @@ export class WindmillFeature implements IWorldFeature {
 			BlockType.RoofSlates02,
 		);
 
-		// blades: a cross of RoughWood on the +x face
 		const hubY = baseY + 9;
 		b.column(cx + hx + 1, hubY - 4, cz, 9, BlockType.RoughWood);
 		b.column(cx + hx + 1, hubY, cz - 4, 9, BlockType.RoughWood);

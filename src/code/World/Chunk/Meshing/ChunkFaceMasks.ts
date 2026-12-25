@@ -60,7 +60,6 @@ const _faceBitLUT = new Uint8Array([
 	FACE_PZ,
 ]);
 
-// Minimum number of air voxels on a chunk face required for connectivity.
 const FACE_CONNECT_THRESHOLD = 16;
 
 function getFaceBit(axis: number, dir: number): number {

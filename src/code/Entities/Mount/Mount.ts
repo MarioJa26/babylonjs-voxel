@@ -5,13 +5,6 @@ import { Quaternion, vec3Zero } from "@/code/Lib/Math";
 import type { IPlayerBody } from "@/code/Player/Body/PlayerBody";
 import type MountOptions from "./MountOptions";
 
-/**
- * Minimal interface for the Player properties that Mount needs.
- * Avoids a direct import of Player, breaking the Mount ↔ Player cycle.
- *
- * Exported so the owner (Player) can register the `isMountableUser`
- * predicate below without importing Player back into this module.
- */
 export interface IMountableUser {
 	readonly playerVehicle: IPlayerBody;
 	readonly playerCamera: { zoomIn(): void; zoomOut(): void };
@@ -24,23 +17,14 @@ export class Mount implements IMountable {
 	public vehicle: Mesh;
 	#keyBoardControls: IControls<unknown>;
 
-	// Mount position and rotation offset relative to vehicle
 	#mountOffset: Vec3;
 	#mountRotationOffset: Quat;
 
-	// Track if physics is disabled
 	#physicsDisabled = false;
 	#scratchPos = vec3Zero();
 	#scratchRot = new Quaternion(0, 0, 0, 1);
-	// PERF: reused vehicle-rotation input — updateMountedPosition runs every
-	// frame while mounted, and vec4()/Quaternion.Identity() each allocated a
-	// fresh object per call.
 	#scratchVehicleRot = new Quaternion(0, 0, 0, 1);
 
-	/**
-	 * Predicate to check if a value is a mountable user.
-	 * Set by Player (or other callers) to avoid Mount importing Player.
-	 */
 	static isMountableUser: (value: unknown) => value is IMountableUser = ((
 		v: unknown,
 	): v is IMountableUser => false) as (
@@ -67,11 +51,6 @@ export class Mount implements IMountable {
 		return this.user !== null;
 	}
 
-	/**
-	 * Mount a user to the vehicle
-	 * @param user The user to mount (currently only Player is supported)
-	 * @returns True if mounting was successful, false otherwise
-	 */
 	mount(user: unknown): boolean {
 		if (Mount.isMountableUser(user)) {
 			return this.#mountVehicle(user);
@@ -85,10 +64,6 @@ export class Mount implements IMountable {
 		const player = this.user;
 		const vehicle = player.playerVehicle;
 
-		// Prevent stuck keys on scheme switch: clear the outgoing (vehicle)
-		// keys and the incoming (walking) keys. A movement key held across
-		// the transition (e.g. W held while pressing E) would otherwise stay
-		// stuck in the other scheme's set and drive input with no key held.
 		player.keyboardControls.pressedKeys.clear();
 		player.keyboardControls = player.defaultKeyboardControls;
 		player.keyboardControls.pressedKeys.clear();
@@ -117,7 +92,6 @@ export class Mount implements IMountable {
 	setMountOffset(offset: Vec3): void {
 		this.#mountOffset = offset;
 
-		// Update position if someone is mounted
 		if (this.user) {
 			this.updateMountedPosition();
 		}
@@ -126,35 +100,23 @@ export class Mount implements IMountable {
 	setMountRotationOffset(rotationOffset: Quat): void {
 		this.#mountRotationOffset = rotationOffset;
 
-		// Update position if someone is mounted
 		if (this.user) {
 			this.updateMountedPosition();
 		}
 	}
 
-	/**
-	 * Update the vehicle's position and rotation
-	 * This should be called in the vehicle's update loop
-	 */
 	update(): void {
 		if (this.user && this.#physicsDisabled) {
 			this.updateMountedPosition();
 		}
 	}
 
-	/**
-	 * Mount a player to the vehicle
-	 * @param player The player to mount
-	 * @returns True if mounting was successful, false otherwise
-	 */
 	#mountVehicle(player: IMountableUser): boolean {
 		if (this.user) {
 			if (this.user === player) this.dismount();
 			return false;
 		}
 
-		// Prevent stuck keys on scheme switch (see dismount): a key held
-		// while boarding must not linger in either scheme's pressed set.
 		player.keyboardControls.pressedKeys.clear();
 		this.#keyBoardControls.pressedKeys.clear();
 
@@ -168,9 +130,6 @@ export class Mount implements IMountable {
 		return true;
 	}
 
-	/**
-	 * Update the mounted player's position based on vehicle position and mount offset
-	 */
 	private updateMountedPosition(): void {
 		if (!this.user) return;
 		const playerBody = this.user.playerVehicle;
@@ -183,8 +142,6 @@ export class Mount implements IMountable {
 		} else {
 			this.#scratchVehicleRot.copyFromFloats(0, 0, 0, 1);
 		}
-		// mountRotationOffset is the lightweight Quat shape; the math helper
-		// only reads x/y/z/w, so a structural cast keeps this alloc-free.
 		this.#scratchVehicleRot.multiplyToRef(
 			this.#mountRotationOffset as unknown as Quaternion,
 			this.#scratchRot,
@@ -196,7 +153,6 @@ export class Mount implements IMountable {
 		player.characterController.setVelocity(vec3Zero());
 		player.clearControlState();
 		player.isMounted = true;
-		// Disable gravity effect by setting a flag
 		this.#physicsDisabled = true;
 	}
 

@@ -14,7 +14,6 @@ import { getFaceAtlasTile } from "@/code/World/Texture/BlockTextures";
 import { FaceName } from "@/code/World/Texture/FaceName";
 import type { CubeIconOptions } from "./Types/InventoryTypes";
 
-// ─── Frozen defaults ───
 const R_DEFAULT = 25;
 const RY_DEFAULT = 16;
 const SIZE_DEFAULT = 64;
@@ -22,33 +21,25 @@ const TOP_SHADE = 1.24;
 const LEFT_SHADE = 0.79;
 const RIGHT_SHADE = 0.37;
 
-// Vertical pixels per world unit. Box coordinates already encode partial
-// heights (slab = 0.5), so the projection must stay at true scale.
 const UNIT_HEIGHT = 30;
 
 const TILE = 25;
 const TILE_SQ = TILE * TILE;
 const TILE_BYTES = TILE_SQ << 2;
 
-// ─── Normal map state (graphics setting, read when icons are built) ───
 function _isNormalMapEnabled(): boolean {
 	return SETTING_PARAMS.ENABLE_DETAILED_LIGHTING;
 }
 
-// ─── Atlas URLs ───
 const NORMAL_ATLAS_URL = "/texture/normal_atlas.png";
 const DIFFUSE_ATLAS_URL = "/texture/diffuse_atlas.png";
 
-// ─── Atlas images ───
 let _normalImg: HTMLImageElement | null = null;
 let _normalReady = false;
 
 let _diffuseImg: HTMLImageElement | null = null;
 let _diffuseReady = false;
 
-// ─── Offscreen atlas canvases ───
-// Diffuse must keep alpha: cutout textures (plants) become opaque black
-// otherwise once baked into lit/shaded tiles.
 const _diffuseCanvas = document.createElement("canvas");
 const _diffuseCtx = _diffuseCanvas.getContext("2d", {
 	willReadFrequently: true,
@@ -61,9 +52,6 @@ const _normalCtx = _normalCanvas.getContext("2d", {
 	alpha: false,
 })!;
 
-// ─── Lit tile cache ───
-// Indexed as tileY * _atlasCols + tileX.
-// Dimension-aware indexing avoids the old implicit "max 32 columns" assumption.
 let _atlasCols = 0;
 let _atlasRows = 0;
 let _litTileCache: (HTMLCanvasElement | null)[] = [];
@@ -81,7 +69,6 @@ function _resizeLitCacheFromDiffuseAtlas(): void {
 	_litTileCacheVersion++;
 }
 
-// ─── Fixed light direction ───
 const _LX = 0.267;
 const _LY = -0.6;
 const _LZ = 0.54;
@@ -91,7 +78,6 @@ const _ONE_MINUS_AMBIENT = 1 - _AMBIENT;
 const _POWER = 1.5;
 const _BOOST = 2.0;
 
-// ─── Brightness LUT ───
 const _BRIGHTNESS_LUT = new Float32Array(256);
 
 for (let i = 0; i < 256; i++) {
@@ -100,7 +86,6 @@ for (let i = 0; i < 256; i++) {
 	_BRIGHTNESS_LUT[i] = lit ** _POWER * _BOOST;
 }
 
-// ─── Reused output buffer for building lit tiles ───
 let _outImageData: ImageData | null = null;
 let _outCanvas: HTMLCanvasElement | null = null;
 let _outCtx: CanvasRenderingContext2D | null = null;
@@ -115,20 +100,11 @@ function _ensureOutBuffer(): void {
 	_outImageData = _outCtx.createImageData(TILE, TILE);
 }
 
-// ─── Atlas loading ───
 let _diffuseFailed = false;
 let _normalFailed = false;
 
 let _atlasesReadyResolve: (() => void) | null = null;
 
-/**
- * Resolves once icon shading is fully available: the diffuse atlas canvas is
- * ready and the normal atlas is ready too (when normal maps are enabled), so
- * baked tiles include the normal-map lighting. Callers (Item) use this to
- * redraw icons that were rendered before the atlases finished loading and
- * therefore missed their lit-shading pass. Atlas load errors also resolve so
- * the redraw falls back to unlit shading instead of never firing.
- */
 export const iconAtlasesReadyPromise: Promise<void> = new Promise<void>(
 	(resolve) => {
 		_atlasesReadyResolve = resolve;
@@ -233,7 +209,7 @@ function _buildLitTile(srcX: number, srcY: number): HTMLCanvasElement | null {
 	const outData = _outImageData!.data;
 
 	for (let i = 0; i < TILE_BYTES; i += 4) {
-		const nx = normData[i] * 0.00784313725490196 - 1; // 2/255
+		const nx = normData[i] * 0.00784313725490196 - 1;
 		const ny = normData[i + 1] * 0.00784313725490196 - 1;
 		const nz = normData[i + 2] * 0.00784313725490196 - 1;
 
@@ -262,8 +238,6 @@ function _buildLitTile(srcX: number, srcY: number): HTMLCanvasElement | null {
 	return tileCanvas;
 }
 
-// ─── Shade fill cache ───
-// 0.00..1.63 in 0.01 steps.
 const _SHADE_CACHE_SIZE = 164;
 const _shadeCache: (string | undefined)[] = new Array(_SHADE_CACHE_SIZE);
 
@@ -275,8 +249,6 @@ function getShadeFill(shade: number): string {
 	let cached = _shadeCache[idx];
 	if (cached !== undefined) return cached;
 
-	// Important: compute from quantised shade, not the original shade.
-	// This keeps cache entries stable for out-of-range values too.
 	const qShade = idx * 0.01;
 
 	cached =
@@ -288,11 +260,6 @@ function getShadeFill(shade: number): string {
 	return cached;
 }
 
-// ─── Shaded tile cache ───
-// Bakes the per-face shade into an isolated TILE-sized copy using
-// source-atop compositing, so cutout alpha survives (filling the whole
-// destination quad would tint transparent pixels and previously drawn
-// geometry behind them).
 const _shadedTileCache = new Map<number, HTMLCanvasElement>();
 
 function _getShadedTile(
@@ -336,7 +303,6 @@ function _getShadedTile(
 	return tile;
 }
 
-// ─── Reusable face buffer ───
 type IconQuadBuffer = {
 	count: number;
 	depth: Float64Array;
@@ -408,10 +374,6 @@ function _pushIconQuad(
 	buffer.shade[index] = shade;
 }
 
-/**
- * The icon usually has only a small number of faces. Insertion sort avoids
- * the comparator calls and temporary object movement of Array.prototype.sort.
- */
 function _sortIconQuadsByDepth(buffer: IconQuadBuffer): void {
 	const { count, depth, coords, texture, shade } = buffer;
 
@@ -480,14 +442,6 @@ function _sortIconQuadsByDepth(buffer: IconQuadBuffer): void {
 	}
 }
 
-/**
- * Draws a Minecraft-style isometric icon for an arbitrary multi-box block
- * shape. Each box of the shape definition is projected with the classic
- * dimetric cube projection (visible faces: +Y top, +Z left, +X right) at
- * true block scale, so stairs, slabs, fences, panes, walls etc. all show
- * their real proportions. Individual faces are depth-sorted so intersecting
- * boxes (cross walls) visibly overlap.
- */
 export function drawCubeIcon(
 	ctx: CanvasRenderingContext2D,
 	blockId: number | null,
@@ -509,8 +463,6 @@ export function drawCubeIcon(
 	const H = UNIT_HEIGHT;
 	const ry2 = ry + ry;
 
-	// Diagonal cross plants render edge-on in this projection; show their
-	// sprite flat instead, matching how they read in the world.
 	if (blockId !== null && isCrossDiagonalBlockId(blockId)) {
 		_drawFlatSprite(ctx, blockId, size);
 		return;
@@ -520,8 +472,6 @@ export function drawCubeIcon(
 	let outlineBoxes: readonly ShapeBox[] | null;
 
 	if (blockId !== null && isCrossBlockId(blockId)) {
-		// Axis-aligned cross: two thin intersecting walls so the icon shows
-		// them overlapping, mirroring the world emitter's crossed quads.
 		const t = 0.0625;
 		const c = 0.5 - t * 0.5;
 
@@ -542,16 +492,12 @@ export function drawCubeIcon(
 		outlineBoxes = boxes;
 	}
 
-	// Highest point of the shape: anchors the vertical projection so flipped
-	// or partial shapes (top slabs, wall slices) stay aligned in the frame.
 	let bboxMaxY = 0;
 	for (let i = 0; i < boxes.length; i++) {
 		if (boxes[i].max[1] > bboxMaxY) bboxMaxY = boxes[i].max[1];
 	}
 	if (bboxMaxY <= 0) bboxMaxY = 1;
 
-	// Projected content bounds: centers the actual shape silhouette inside
-	// the icon canvas instead of assuming a full cube footprint.
 	let minSx = Infinity;
 	let maxSx = -Infinity;
 	let minSy = Infinity;
@@ -592,9 +538,6 @@ export function drawCubeIcon(
 	const topTX = topTile !== null ? topTile[0] * TILE : 0;
 	const topTY = topTile !== null ? topTile[1] * TILE : 0;
 
-	// Face slots must match the world naming (FaceName.West is the +X face,
-	// FaceName.South the +Z face — see getFaceName), otherwise a block with
-	// per-face tiles such as the anvil shows the wrong art on the icon.
 	const leftTile =
 		getFaceAtlasTile(blockId, FaceName.South) ??
 		getFaceAtlasTile(blockId, FaceName.Side);
@@ -610,9 +553,6 @@ export function drawCubeIcon(
 	const rightTX = rightTile !== null ? rightTile[0] * TILE : topTX;
 	const rightTY = rightTile !== null ? rightTile[1] * TILE : topTY;
 
-	// Collect every visible face as an independent quad, then depth-sort so
-	// faces of intersecting boxes interleave instead of whole boxes hiding
-	// each other. Depth approximates distance to the (+X,+Y,+Z) camera.
 	const quads = _ensureIconQuadCapacity(boxes.length * 3);
 
 	for (let i = 0; i < boxes.length; i++) {
@@ -629,14 +569,6 @@ export function drawCubeIcon(
 		const yMid = (y0 + y1) * 0.5;
 		const zMid = (z0 + z1) * 0.5;
 
-		// Isometric projection:
-		//   sx = (x - z) * R + offX
-		//   sy = (bboxMaxY - y) * H + (x + z) * ry + offY
-		// Unique silhouette corners:
-		//   A back-top (x0,y1,z0)   B right-top (x1,y1,z0)
-		//   C front-top (x1,y1,z1)  D left-top (x0,y1,z1)
-		//   E right-bot (x1,y0,z0)  F front-bot (x1,y0,z1)
-		//   G left-bot  (x0,y0,z1)
 		const ax = (x0 - z0) * R + offX;
 		const ay = (bboxMaxY - y1) * H + (x0 + z0) * ry + offY;
 		const bx = (x1 - z0) * R + offX;
@@ -734,8 +666,6 @@ export function drawCubeIcon(
 	ctx.strokeStyle = "rgba(0,0,0,0.5)";
 	ctx.lineWidth = 1.5;
 
-	// Projected silhouette hexagon of each box, in stroke order:
-	// back-top, right-top, right-bottom, front-bottom, left-bottom, left-top.
 	const hexes = new Array<number[]>(outlineBoxes.length);
 	for (let i = 0; i < outlineBoxes.length; i++) {
 		hexes[i] = _projectHexagon(outlineBoxes[i], R, ry, H, bboxMaxY, offX, offY);
@@ -760,8 +690,6 @@ export function drawCubeIcon(
 			continue;
 		}
 
-		// Compound shape: draw each hexagon edge in short runs, culling
-		// the parts buried inside another box so no internal seams show.
 		for (let edge = 0; edge < 6; edge++) {
 			const nextEdge = (edge + 1) % 6;
 			const ax = points[edge * 2];
@@ -809,9 +737,6 @@ export function drawCubeIcon(
 	}
 }
 
-/**
- * Projects a shape box to its isometric silhouette hexagon (flat [x,y,...]).
- */
 function _projectHexagon(
 	box: ShapeBox,
 	R: number,
@@ -844,9 +769,6 @@ function _projectHexagon(
 	];
 }
 
-/**
- * Ray-cast point-in-polygon test against a flat [x,y,...] hexagon.
- */
 function _pointInHexagon(px: number, py: number, pts: number[]): boolean {
 	let inside = false;
 	for (let i = 0, j = 10; i < 12; j = i, i += 2) {
@@ -863,9 +785,6 @@ function _pointInHexagon(px: number, py: number, pts: number[]): boolean {
 	return inside;
 }
 
-/**
- * Draws a plant-style block as its flat cutout sprite, centered.
- */
 function _drawFlatSprite(
 	ctx: CanvasRenderingContext2D,
 	blockId: number,
@@ -881,7 +800,6 @@ function _drawFlatSprite(
 	const s = Math.round(size * 0.72);
 	const o = ((size - s) * 0.5) | 0;
 
-	// Shade 1 = neutral: keeps the sprite unshaded.
 	const shaded = _getShadedTile(srcX, srcY, 1);
 
 	if (shaded !== null) {
@@ -892,12 +810,6 @@ function _drawFlatSprite(
 	}
 }
 
-/**
- * Draws one textured quad with optional normal-map lighting.
- * The texture u-axis maps onto edge A→B and the v-axis onto edge A→D.
- * Callers gate on iconAtlasesReadyPromise, so the shaded tile is expected to
- * exist; the gray fill is only a defensive fallback.
- */
 function _drawQuad(
 	ctx: CanvasRenderingContext2D,
 	x0: number,
@@ -936,7 +848,4 @@ function _drawQuad(
 	ctx.restore();
 }
 
-// ─── EAGER LOAD ───
-// Icon rendering waits on atlas readiness, so the fetch must start at module
-// init — drawCubeIcon only runs after the readiness promise resolves.
 _ensureAtlases();

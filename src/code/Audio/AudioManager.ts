@@ -1,12 +1,5 @@
 import { loadGameSettings, saveGameSettings } from "@/code/UI/GameSettings";
 
-/**
- * Central WebAudio manager: one lazy AudioContext, one master gain, and
- * runtime volume/mute state persisted through GameSettings.
- *
- * All functions safely degrade when WebAudio or localStorage is unavailable.
- * Module initialization does not access browser-only APIs.
- */
 
 const DEFAULT_MASTER_VOLUME = 0.8;
 const GAIN_TRANSITION_SECONDS = 0.02;
@@ -29,12 +22,6 @@ function clamp01(value: number): number {
 	return value;
 }
 
-/**
- * Loads persisted audio state at most once.
- *
- * Marking settings as loaded before calling loadGameSettings prevents repeated
- * attempts if storage is unavailable or the stored data is malformed.
- */
 function loadPersistedAudio(): void {
 	if (settingsLoaded) {
 		return;
@@ -48,14 +35,9 @@ function loadPersistedAudio(): void {
 		masterVolume = clamp01(settings.masterVolume);
 		muted = Boolean(settings.muted);
 	} catch {
-		// Keep runtime defaults.
 	}
 }
 
-/**
- * Persists the current audio state without allowing storage failures to
- * affect gameplay.
- */
 function persistAudio(): void {
 	try {
 		if (typeof localStorage === "undefined") {
@@ -69,7 +51,6 @@ function persistAudio(): void {
 
 		saveGameSettings(settings);
 	} catch {
-		// Audio and storage errors must never interrupt gameplay.
 	}
 }
 
@@ -77,9 +58,6 @@ function getEffectiveVolume(): number {
 	return muted ? 0 : masterVolume;
 }
 
-/**
- * Applies the current effective volume to an existing audio graph.
- */
 function applyGain(): void {
 	const ctx = sharedCtx;
 	const gain = masterGain;
@@ -91,8 +69,6 @@ function applyGain(): void {
 	const targetVolume = getEffectiveVolume();
 	const gainParam = gain.gain;
 
-	// Prevent previously scheduled transitions from competing with a new
-	// volume or mute update.
 	gainParam.cancelScheduledValues(ctx.currentTime);
 	gainParam.setTargetAtTime(
 		targetVolume,
@@ -101,9 +77,6 @@ function applyGain(): void {
 	);
 }
 
-/**
- * Lazily creates and resumes the shared WebAudio graph.
- */
 function ensureContext(): AudioContext | null {
 	loadPersistedAudio();
 
@@ -119,9 +92,6 @@ function ensureContext(): AudioContext | null {
 			gain.gain.value = getEffectiveVolume();
 			gain.connect(ctx.destination);
 
-			// Assign only after the complete audio graph has been created.
-			// This avoids retaining a partially initialized context if setup
-			// throws.
 			sharedCtx = ctx;
 			masterGain = gain;
 		}
@@ -129,10 +99,7 @@ function ensureContext(): AudioContext | null {
 		const ctx = sharedCtx;
 
 		if (ctx.state === "suspended") {
-			// Browser autoplay policies may reject resume until a user gesture.
-			// Absorb that rejection so it does not become unhandled.
 			void ctx.resume().catch(() => {
-				// The next audio request can attempt to resume again.
 			});
 		}
 
@@ -182,12 +149,6 @@ export function setMuted(value: boolean): void {
 	persistAudio();
 }
 
-/**
- * Pushes already-loaded boot settings into the audio runtime.
- *
- * This marks settings as loaded so a subsequent lazy access cannot overwrite
- * the supplied runtime values with storage data.
- */
 export function applyAudioSettings(settings: {
 	masterVolume: number;
 	muted: boolean;
@@ -207,12 +168,6 @@ export function applyAudioSettings(settings: {
 	applyGain();
 }
 
-/**
- * Returns the shared master output for sound effects.
- *
- * Returns null if WebAudio is unavailable or audio is muted. Callers should
- * treat null as a request to remain silent.
- */
 export function getAudioOutput(): GainNode | null {
 	loadPersistedAudio();
 
@@ -227,9 +182,6 @@ export function getAudioOutput(): GainNode | null {
 	return masterGain;
 }
 
-/**
- * Creates a mono white-noise buffer for procedural sound effects.
- */
 export function makeNoiseBuffer(seconds: number): AudioBuffer | null {
 	const ctx = ensureContext();
 

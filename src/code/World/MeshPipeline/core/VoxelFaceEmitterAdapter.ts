@@ -1,4 +1,3 @@
-// World/MeshPipeline/core/VoxelFaceEmitterAdapter.ts
 
 import { unpackBlockId } from "../../Chunk/DataStructures/BlockEncoding";
 import {
@@ -80,11 +79,6 @@ function needsRawDim(blockId: number, width: number, height: number): boolean {
 }
 
 type SplitTransparentSession = MeshBuildSession & {
-	/**
-	 * Optional GPU-optimized transparent buckets.
-	 *
-	 * When absent, transparent faces continue to use quadTransparent.
-	 */
 	quadWater?: QuadBuffer;
 	quadCutout?: QuadBuffer;
 };
@@ -92,12 +86,6 @@ type SplitTransparentSession = MeshBuildSession & {
 export class VoxelFaceEmitterAdapter {
 	private readonly _session: SplitTransparentSession;
 
-	/**
-	 * Reusable numeric origin state.
-	 *
-	 * This replaces the module-level mutable origin object, avoiding object
-	 * property sharing between adapter instances without allocating per face.
-	 */
 	private _originX = 0;
 	private _originY = 0;
 	private _originZ = 0;
@@ -118,15 +106,12 @@ export class VoxelFaceEmitterAdapter {
 		const materialType = MATERIAL_TYPE_LUT[blockId] as MaterialType;
 		const isTransparent = materialType === MaterialType.WaterOrGlass;
 
-		// Liquids flow and sink by level, so they reuse the water face path
-		// (geometry + level packing). The render bucket decides the material.
 		const liquid = isTransparent ? getLiquidDefinitionByBlockId(blockId) : null;
 		const isWaterBody = liquid !== null && liquid.renderBucket === "water";
 
 		const session = this._session;
 		const step = session.lodStep;
 
-		// Reduced-LOD liquid side faces create distant shoreline artifacts.
 		if (step > 1 && liquid !== null && axis !== 1) {
 			return;
 		}
@@ -149,7 +134,6 @@ export class VoxelFaceEmitterAdapter {
 		const faceIndex = (axis << 1) | back;
 		const faceName = getFaceNameByIndex(faceIndex);
 
-		// Reduced-LOD meshes represent every source shape as a full cube.
 		if (step > 1) {
 			this.emitCubeFace(out, axis, desc, blockId, back, light, ao, faceName);
 			return;
@@ -211,9 +195,6 @@ export class VoxelFaceEmitterAdapter {
 		}
 	}
 
-	/**
-	 * Updates the reusable origin fields without allocating an object.
-	 */
 	private setOrigin(
 		axis: number,
 		back: number,
@@ -258,8 +239,6 @@ export class VoxelFaceEmitterAdapter {
 
 		this.setOrigin(axis, back, desc, step);
 
-		// Front faces advance one cell to the shared face plane.
-		// Back faces are already positioned on the plane by setOrigin().
 		const offset = (1 ^ back) * step;
 
 		let x = this._originX;
@@ -297,22 +276,9 @@ export class VoxelFaceEmitterAdapter {
 		const meshGridSize =
 			session.meshGridSize > 0 ? session.meshGridSize : session.size;
 
-		/*
-		 * The +axis face plane of the last slice sits at exactly `size`, which
-		 * is outside the u8 position range (max 255/8 = 31.875). This is true
-		 * whether or not the neighbor chunk is loaded: a full build emits the
-		 * outer boundary face even with no neighbor, and packing
-		 * size * POS_SCALE = 256 overflows the coordinate byte into the next
-		 * one (e.g. +X wraps to x = 0, i.e. the east wall lands on the west
-		 * edge). So encode clamped at the last representable position and let
-		 * the boundary material sentinel restore the true plane, neighbor or
-		 * not.
-		 */
 		const isBoundary = desc.slice === meshGridSize - 1;
 
 		if (isBoundary) {
-			// Encode at the last representable position. The boundary
-			// material sentinel tells the shader to restore the true plane.
 			if (x > ENCODED_POSITION_MAX) {
 				x = ENCODED_POSITION_MAX;
 			}
@@ -442,10 +408,6 @@ export class VoxelFaceEmitterAdapter {
 		const descHeight = desc.height * step;
 		const rawDim = needsRawDim(blockId, descWidth, descHeight) ? 1 : 0;
 
-		// In-plane axes:
-		// axis X -> u=Y, v=Z
-		// axis Y -> u=Z, v=X
-		// axis Z -> u=X, v=Y
 		const u = axis === 2 ? 0 : axis + 1;
 		const v = axis === 0 ? 2 : axis - 1;
 
@@ -497,8 +459,6 @@ export class VoxelFaceEmitterAdapter {
 		faceBit: number,
 		isWaterBody: boolean,
 	): void {
-		// The shape cache uses only the packed ID/state region. Water flags
-		// must still be forwarded unchanged to emitWaterQuad().
 		const shapeKey = packedBlock & PACKED_ID_STATE_MASK;
 		const boxes = getRuntimeShapeBoxes(shapeKey);
 		const boxCount = boxes.length;

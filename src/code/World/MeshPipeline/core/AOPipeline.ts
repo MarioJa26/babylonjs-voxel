@@ -1,4 +1,3 @@
-// MeshPipeline/core/AOPipeline.ts
 
 import { BLOCK_ID_BITS } from "../../Chunk/DataStructures/BlockEncoding";
 import {
@@ -8,13 +7,6 @@ import {
 } from "./BlockInfoCache";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
 
-/**
- * Maps block IDs to AO opacity:
- *   1 = solid, non-partial block
- *   0 = transparent or partial block
- *
- * Built eagerly so computeAO only performs byte loads in the hot path.
- */
 export const AO_OPAQUE_LUT: Uint8Array = (() => {
 	const lut = new Uint8Array(1 << BLOCK_ID_BITS);
 
@@ -27,19 +19,6 @@ export const AO_OPAQUE_LUT: Uint8Array = (() => {
 	return lut;
 })();
 
-/**
- * Four 2-bit AO corner values packed into one byte.
- *
- * Occupancy-mask layout:
- *   bit 0: -u
- *   bit 1: +u
- *   bit 2: -v
- *   bit 3: +v
- *   bit 4: -u-v
- *   bit 5: +u-v
- *   bit 6: +u+v
- *   bit 7: -u+v
- */
 const AO_LUT: Uint8Array = (() => {
 	const lut = new Uint8Array(256);
 
@@ -64,12 +43,6 @@ const AO_LUT: Uint8Array = (() => {
 	return lut;
 })();
 
-/**
- * Computes the packed AO value for the four corners of a face.
- *
- * faceX/faceY/faceZ identify the outside cell immediately in front of the
- * emitted face. uAxis and vAxis are the two in-plane axes of that face.
- */
 export function computeAO(
 	session: MeshBuildSession,
 	faceX: number,
@@ -87,7 +60,6 @@ export function computeAO(
 	const baseIdx =
 		faceX + 1 + (faceY + 1) * session.ps + (faceZ + 1) * session.ps2;
 
-	// Reuse these indices for both edge and diagonal samples.
 	const minusUIdx = baseIdx - uOff;
 	const plusUIdx = baseIdx + uOff;
 

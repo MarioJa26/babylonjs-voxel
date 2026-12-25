@@ -8,17 +8,6 @@ import type {
 	RotationType3D,
 } from "../Generation/NoiseAndParameters/FastNoise/FastNoiseLite";
 
-// ---------------------------------------------------------------------------
-// WASM SIMD noise backend.
-//
-// Wraps the AssemblyScript kernels compiled to src/code/wasm/kernels.wasm
-// (built by scripts/build-wasm.mjs). Implements NoiseInstance so it can be
-// swapped in via setNoiseBackend() in FastNoiseFactory.
-//
-// I/O is intentionally kept out of this module: callers hand over the raw
-// wasm bytes (node: fs.readFileSync; browser: fetch + arrayBuffer). This keeps
-// the module free of node builtins so it typechecks and bundles cleanly.
-// ---------------------------------------------------------------------------
 
 export const NOISE_TYPE_OPEN_SIMPLEX_2 = 1;
 
@@ -26,9 +15,9 @@ export function transformTypeFor(
 	noiseType: NoiseType,
 	rotationType3D: RotationType3D,
 ): number {
-	if (rotationType3D === 1) return 1; // ImproveXYPlanes
-	if (rotationType3D === 2) return 2; // ImproveXZPlanes
-	if (noiseType === 1 || noiseType === 2) return 3; // DefaultOpenSimplex2
+	if (rotationType3D === 1) return 1;
+	if (rotationType3D === 2) return 2;
+	if (noiseType === 1 || noiseType === 2) return 3;
 	return 0;
 }
 
@@ -189,29 +178,18 @@ export class WasmFastNoise implements NoiseInstance {
 	private seed: number;
 	private noiseType: NoiseType = 1;
 	private rotationType3D: RotationType3D = 0;
-	// PERF: Derived from noiseType + rotationType3D; recomputed only when either
-	// changes (setup time) instead of on every 3D sample/fill call, where it's
-	// invariant 99.9% of the time.
 	private transformType: number = transformTypeFor(1, 0);
 	private frequency = 1.0;
-	private fractalType: FractalType = 2; // Ridged (matches factory default)
+	private fractalType: FractalType = 2;
 	private octaves = 3;
 	private lacunarity = 2.0;
 	private gain = 0.5;
 	private weightedStrength = 0.0;
 	private pingPongStrength = 2.0;
 
-	// Cached full-memory view used to read batch results without allocating a
-	// per-call Float32Array (hot: surface_density_band is called once per
-	// column, 256x per chunk). Re-created if the wasm memory grows.
 	private memF32: Float32Array | null = null;
 	private memByteLength = 0;
 
-	// PERF: `subarray` allocates a fresh view object on every readBatch call, and
-	// SurfaceDensity runs once per column (1024/chunk) always with the same
-	// scratch pointer and length once ensureScratch has settled. Caching the
-	// view keyed on (ptr, length) removes ~1k short-lived typed arrays per
-	// chunk layer. Falls back to allocating when the geometry changes.
 	private batchView: Float32Array | null = null;
 	private batchViewPtr = -1;
 	private batchViewLen = -1;
@@ -228,7 +206,6 @@ export class WasmFastNoise implements NoiseInstance {
 		if (this.memF32 === null || this.memByteLength !== mem.buffer.byteLength) {
 			this.memF32 = new Float32Array(mem.buffer);
 			this.memByteLength = mem.buffer.byteLength;
-			// The cached subarray views point into the old (detached) buffer.
 			this.batchView = null;
 			this.batchViewPtr = -1;
 			this.batchViewLen = -1;
@@ -518,10 +495,6 @@ export class WasmFastNoise implements NoiseInstance {
 	}
 }
 
-/**
- * Instantiates the kernels.wasm bytes and returns a NoiseBackend whose
- * instances are WasmFastNoise wrappers.
- */
 export function createWasmNoiseBackend(bytes: Uint8Array): NoiseBackend {
 	const ab = (bytes.buffer as ArrayBuffer).slice(
 		bytes.byteOffset,

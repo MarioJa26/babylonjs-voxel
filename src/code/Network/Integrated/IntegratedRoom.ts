@@ -1,14 +1,3 @@
-/**
- * IntegratedRoom — runs the real VoxelRoom in the tab (solo mode).
- *
- * The room class is built on IntegratedRoomBase instead of Colyseus Room;
- * one LoopbackRoomClient stands in for the network peer. Server→client
- * bytes are copied and delivered on a microtask (the room reuses encoder
- * buffers, and synchronous delivery during onJoin would re-enter the
- * NetClient mid-connect); client→server bytes call straight into the
- * room's binary handler. Loaded lazily by NetClient so the singleplayer
- * bundle never includes the server room.
- */
 
 import { initServerConfig } from "../../../../server/src/config/ServerConfig";
 import {
@@ -21,7 +10,6 @@ import {
 import { ChunkGenerationService } from "../../../../server/src/world/ChunkGenerationService";
 import { BrowserChunkPool } from "./BrowserChunkPool";
 
-/** Colyseus ClientState.JOINED. */
 const CLIENT_STATE_JOINED = 1;
 const CLIENT_STATE_LEAVING = 4;
 
@@ -47,11 +35,6 @@ export class LoopbackRoomClient implements VoxelRoomClient {
 
 export class IntegratedRoomBase implements VoxelRoomBase {
 	maxClients = 4;
-	/**
-	 * No wire in a loopback, so chunk bytes are sent raw instead of being
-	 * deflated here and inflated in the same process. The client already
-	 * decodes the raw ChunkData/ChunkDataBatch message types.
-	 */
 	deflateChunks = false;
 	private readonly clientSet = new Set<LoopbackRoomClient>();
 	private binaryHandler:
@@ -95,13 +78,6 @@ export interface IntegratedRoomHost {
 	leave(): Promise<void>;
 }
 
-/**
- * Create the room for one solo session. Config is initialized from
- * defaults + this world's seed (no server.properties in a browser), and
- * generation runs on BrowserChunkPool workers. World storage lands in
- * the same IndexedDB-backed ChunkStorage singleplayer uses, under the
- * integrated world's own name.
- */
 export async function startIntegratedRoom(
 	worldName: string,
 	seed: string,
@@ -118,8 +94,6 @@ export async function startIntegratedRoom(
 	);
 
 	const RoomClass = createVoxelRoomClass(IntegratedRoomBase);
-	// The factory's return type is narrowed to the VoxelRoomBase interface,
-	// so assert the concrete base methods (addClient/deliver/...) back on.
 	const room = new RoomClass() as unknown as VoxelRoomInstance &
 		IntegratedRoomBase;
 	await room.onCreate({ worldName, seed });

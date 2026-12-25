@@ -23,9 +23,6 @@ export class LightDirtyPump {
 	private readIdx = 0;
 	private freeList: LightDirtyEntry[] = [];
 
-	/**
-	 * Header slot -> highest pending sequence number reported for that slot.
-	 */
 	private slotPendingSeq = new Map<number, number>();
 
 	reportDirty(seq: number, dirtySlots: Uint32Array): void {
@@ -80,13 +77,6 @@ export class LightDirtyPump {
 
 		this.readIdx = readIdx;
 
-		/*
-		 * Recycle only entries consumed during this invocation.
-		 *
-		 * Recycling from index zero would add previously recycled entries to
-		 * the free-list again whenever the queue had not yet been compacted.
-		 * That could let one envelope be reused for multiple queued reports.
-		 */
 		const freeList = this.freeList;
 
 		for (let i = startReadIdx; i < readIdx; i++) {

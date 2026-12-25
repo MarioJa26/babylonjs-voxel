@@ -37,7 +37,6 @@ export class MeshResultQueue {
 		};
 	}
 
-	/** Backpressure overwrite: replace the oldest unread slot in place. */
 	overwriteOldest(data: FullMeshMessage, workerIndex: number): void {
 		if (this.count === 0) {
 			this.push(data, workerIndex);
@@ -57,7 +56,6 @@ export class MeshResultQueue {
 		const data = this.items[index]!;
 		const workerIndex = this.workerIdx[index] ?? 0;
 
-		// Release the potentially large mesh message as soon as it is consumed.
 		this.items[index] = undefined;
 		this.workerIdx[index] = 0;
 
@@ -75,14 +73,7 @@ export class MeshResultQueue {
 		return { data, workerIndex };
 	}
 
-	/**
-	 * Retained for call-site compatibility.
-	 *
-	 * The circular buffer has no consumed prefix, so explicit compaction is
-	 * no longer necessary.
-	 */
 	compactIfNeeded(): void {
-		// No-op.
 	}
 
 	private physicalIndex(offset: number): number {

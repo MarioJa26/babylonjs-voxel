@@ -1,18 +1,6 @@
-/**
- * Live-chunk census for the memory HUD. A heap snapshot showed ~73k Chunk
- * shells retaining ~2.9 GB; this breakdown identifies which LOD band /
- * voxel state owns them without needing a snapshot.
- *
- * Engine perf: debug-HUD path only (not per-frame, not per-voxel). Iterates
- * loaded chunks with plain property reads and bounded per-LOD getter calls —
- * no allocation except the single result object. The manual
- * opaque/water/cutout summation deliberately avoids a temp-array alloc per
- * cached entry.
- */
 
 import { isStaleLodMesh } from "../LOD/LodCurrency";
 
-// Minimal structural view — Chunk satisfies this without exposing privates.
 export interface CensusMeshData {
 	readonly faceData: Uint8Array;
 }
@@ -26,17 +14,9 @@ export interface CensusLODMesh {
 export interface CensusChunk {
 	readonly hasVoxelData: boolean;
 	readonly lodLevel: number;
-	/**
-	 * LOD the rendered mesh was actually built at (-1 = no mesh). A chunk whose
-	 * `appliedMeshLod` differs from `lodLevel` is rendering the WRONG LOD -
-	 * the coarse mesh left over from before the chunk moved in closer.
-	 */
 	readonly appliedMeshLod: number;
-	/** A remesh is requested and has not been applied yet. */
 	readonly remeshQueued: boolean;
-	/** A build was superseded while in flight; the re-run is latched. */
 	readonly rerunRemeshAfterInflight: boolean;
-	/** The chunk's mesh does not match its voxel data. */
 	readonly isDirty: boolean;
 	getCachedLODMesh(lod: number): CensusLODMesh | null;
 }
@@ -47,21 +27,15 @@ export interface ChunkCensus {
 	lodLow: number;
 	lodMid: number;
 	lodHigh: number;
-	/** Chunks whose rendered mesh LOD does not match their decided LOD. */
 	staleLod: number;
-	/** Stale chunks that still have a remesh request outstanding. */
 	staleQueued: number;
-	/** Stale chunks with the superseded-build rerun latch set. */
 	staleLatched: number;
-	/** Stale chunks whose mesh is still marked dirty. */
 	staleDirty: number;
-	/** Stale chunks whose rendered mesh is COARSER than the decided LOD. */
 	staleTooCoarse: number;
 	cachedMeshEntries: number;
 	cachedMeshBytes: number;
 }
 
-/** Per-chunk detail for a stale-LOD chunk, for diagnostics. */
 export interface StaleChunkDetail {
 	chunkX: number;
 	chunkY: number;
@@ -122,11 +96,6 @@ export function getChunkCensus(
 			lodHigh++;
 		}
 
-		/*
-		 * Stale-LOD detector. `lodLevel` is the DECIDED level and is advanced
-		 * before the rebuild lands, so a mismatch here means the chunk is
-		 * still showing the mesh of its previous (coarser) LOD.
-		 */
 		if (isStaleLodMesh(chunk)) {
 			staleLod++;
 			if (chunk.remeshQueued) staleQueued++;

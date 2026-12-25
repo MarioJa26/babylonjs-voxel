@@ -1,7 +1,3 @@
-/**
- * Power networks: cable components, their supply and demand, and the
- * per-machine power factor used for brownouts.
- */
 
 import type { TrackedMachine } from "./MachineState";
 import {
@@ -30,20 +26,11 @@ const NEIGHBORS: ReadonlyArray<readonly [number, number, number]> = [
 type PowerComponent = {
 	consumers: TrackedMachine[];
 	generators: TrackedMachine[];
-	/** Sum of the demand of everything on the component; constant per layout. */
 	demand: number;
 };
 
 let powerComponents: PowerComponent[] = [];
 
-/**
- * Group tracked machines into the cable networks they touch.
- *
- * Cables form connected components; a component's supply is the output of
- * burning generators adjacent to it, its demand the draw of adjacent machines.
- * The flood fill depends only on WHICH machines are tracked, so it runs when
- * the tracked set changes; updatePower then only re-reads burn state.
- */
 export function rebuildPowerStructure(): void {
 	clearPowerStructureDirty();
 	powerComponents = [];
@@ -61,7 +48,6 @@ export function rebuildPowerStructure(): void {
 	for (const [startKey, start] of cablePositions) {
 		if (visited.has(startKey)) continue;
 
-		// Flood the cable component.
 		const component: TrackedMachine[] = [];
 		const queue = [start];
 		visited.add(startKey);
@@ -77,7 +63,6 @@ export function rebuildPowerStructure(): void {
 			}
 		}
 
-		// Machines and generators touching this component.
 		const members = new Map<number, TrackedMachine>();
 		for (const cable of component) {
 			for (const [ox, oy, oz] of NEIGHBORS) {
@@ -103,13 +88,7 @@ export function rebuildPowerStructure(): void {
 	}
 }
 
-/**
- * Refresh each machine's power factor from the cached component layout.
- * Machines not touching a cable get 0 and fall back to their own fuel.
- */
 export function updatePower(): void {
-	// Power may have changed for anyone: wake every sleeping machine so it
-	// re-evaluates against the new factor (once a second, so this is cheap).
 	for (let i = 0; i < activeMachines.length; i++) {
 		activeMachines[i].power = 0;
 		activeMachines[i].sleep = 0;
@@ -125,13 +104,11 @@ export function updatePower(): void {
 	}
 }
 
-/** Rebuild when the tracked set changed, then refresh factors. */
 export function refreshPower(): void {
 	if (isPowerStructureDirty()) rebuildPowerStructure();
 	updatePower();
 }
 
-/** Drop the cached components (teardown; the next refresh rebuilds). */
 export function clearPowerState(): void {
 	powerComponents = [];
 }

@@ -1,21 +1,3 @@
-/**
- * Yield control back to the event loop without paying the minimum delay
- * `setTimeout(fn, 0)` incurs in browsers — first call is ~1ms, and per the
- * HTML spec, timers nested 5+ deep get clamped to a 4ms floor. A batch with
- * many windows can hit that clamp on every boundary, adding real latency to
- * something that's meant to be a cheap "let the browser breathe" checkpoint.
- *
- * A MessageChannel round trip dispatches as an ordinary macrotask with no
- * such floor, so this stays close to true zero-delay regardless of nesting.
- * Shared module-level channel: concurrent callers coalesce onto the same
- * port and get flushed together, which is strictly less overhead than one
- * channel per call site.
- *
- * IMPORTANT: this yields to a *macrotask*, not a microtask. Use it for
- * continuation points that must let the event loop breathe (rendering,
- * input, rAF) — a chain re-arming through `queueMicrotask` instead would
- * spin forever in `Run microtasks` and starve the main thread.
- */
 let yieldPort: MessagePort | null = null;
 let yieldResolvers: Array<() => void> = [];
 
@@ -38,17 +20,6 @@ export function yieldToEventLoop(): Promise<void> {
 	});
 }
 
-/**
- * Map `items` through `fn` with bounded concurrency: processes in waves of
- * `waveSize`, yielding to the event loop (macrotask) between waves.
- *
- * A large batch of promise-heavy work fanned out with a single Promise.all
- * (e.g. hundreds of CompressionStream pipelines completing at once) drains
- * as one giant microtask burst and can monopolize the main thread even
- * though each individual operation is cheap. Splitting into waves keeps
- * each microtask drain small and lets rendering/input interleave between
- * waves; the MessageChannel yield keeps the per-wave overhead near zero.
- */
 export async function mapInWaves<T, R>(
 	items: readonly T[],
 	waveSize: number,

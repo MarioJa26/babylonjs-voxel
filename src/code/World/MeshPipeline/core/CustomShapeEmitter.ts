@@ -1,4 +1,3 @@
-// World/MeshPipeline/core/CustomShapeEmitter.ts
 
 import {
 	unpackBlockId,
@@ -54,9 +53,6 @@ type ShapeBox = {
 	faceMask: number;
 };
 
-/**
- * Returns the face bit for an axis and direction without table lookups.
- */
 function getFaceBit(axis: number, back: number): number {
 	if (axis === 0) {
 		return back !== 0 ? FACE_NX : FACE_PX;
@@ -69,15 +65,7 @@ function getFaceBit(axis: number, back: number): number {
 	return back !== 0 ? FACE_NZ : FACE_PZ;
 }
 
-/**
- * Emits all non-greedy custom shapes.
- *
- * Greedy-compatible blocks are skipped because they are handled by the greedy
- * pipeline. Border blocks are processed only for faces pointing into the
- * current chunk.
- */
 export function emitCustomShapes(session: MeshBuildSession): void {
-	// Reduced-LOD builds represent custom shapes as full greedy cubes.
 	if (session.lodStep > 1 || session.needsCustomCount === 0) {
 		return;
 	}
@@ -97,8 +85,6 @@ export function emitCustomShapes(session: MeshBuildSession): void {
 	const waterOut = session.quadWater ?? transparentOut;
 	const cutoutOut = session.quadCutout ?? transparentOut;
 
-	// getBlock is already an instance-bound arrow function, so it can be
-	// forwarded directly without allocating a wrapper closure per build.
 	const fenceGetBlock = session.getBlock;
 
 	for (let listIndex = 0; listIndex < session.needsCustomCount; listIndex++) {
@@ -110,8 +96,6 @@ export function emitCustomShapes(session: MeshBuildSession): void {
 		const x = remainder - (y + 1) * ps - 1;
 		const packed = blocks[paddedIndex];
 
-		// needsCustom should guarantee a nonzero custom block, but
-		// retain this guard for stale or externally supplied grids.
 		if (packed === 0) continue;
 
 		const flags = getCachedFlags(packed);
@@ -207,8 +191,6 @@ export function emitCustomShapes(session: MeshBuildSession): void {
 			out,
 		);
 
-		// A cauldron holding liquid gets a flat surface quad inside
-		// its opening (same idea as the top face of a liquid column).
 		if (blockId === BlockType.Cauldron) {
 			emitCauldronLiquidSurface(
 				x,
@@ -223,12 +205,6 @@ export function emitCustomShapes(session: MeshBuildSession): void {
 	}
 }
 
-/**
- * Emits all enabled faces for a cached collection of shape boxes.
- *
- * Current-block classification is passed in so it is computed once per voxel,
- * rather than once for every box face.
- */
 function emitShapeBoxes(
 	session: MeshBuildSession,
 	voxelX: number,
@@ -366,9 +342,6 @@ function emitShapeBoxes(
 	}
 }
 
-/**
- * Emits a cross shape as two intersecting axis-aligned planes.
- */
 function emitCrossShapeAtBlock(
 	x: number,
 	y: number,
@@ -454,9 +427,6 @@ function emitCrossShapeAtBlock(
 	);
 }
 
-/**
- * Emits a true diagonal X-shaped cross.
- */
 function emitCrossDiagonalAtBlock(
 	x: number,
 	y: number,
@@ -542,9 +512,6 @@ function emitCrossDiagonalAtBlock(
 	);
 }
 
-/**
- * Emits a wider crossed billboard for LOD2+ vegetation.
- */
 function emitLOD2CrossBillboard(
 	x: number,
 	y: number,
@@ -699,9 +666,6 @@ function emitBoxFace(
 				if (sourceBlockId !== neighborSourceBlockId) {
 					preserveTransparentInterface = true;
 				} else {
-					// Same-source glass has no visible internal face.
-					// Different-height liquid columns still need the
-					// interface.
 					if (!isLiquidSourceId(sourceBlockId)) {
 						return;
 					}
@@ -781,16 +745,6 @@ function emitBoxFace(
 	);
 }
 
-/**
- * Emits the flat liquid surface inside a cauldron opening.
- *
- * The surface height comes from the fill amount (eighths of a block, all
- * representable at POS_SCALE = 8) and the span is the interior footprint
- * (3/16 .. 13/16, matching the pot walls). The quad borrows the liquid's
- * own block id for tile lookup, so it samples the liquid's atlas tile with
- * the liquid's tint/shader bucket — water into the water bucket, lava/oil
- * into the cutout bucket.
- */
 function emitCauldronLiquidSurface(
 	voxelX: number,
 	voxelY: number,
@@ -823,7 +777,6 @@ function emitCauldronLiquidSurface(
 
 	const out = liquid.renderBucket === "water" ? waterOut : cutoutOut;
 
-	// Interior footprint: walls sit at 3/16, so the liquid spans 10/16.
 	const INTERIOR_MIN = 3 / 16;
 	const INTERIOR_SPAN = 10 / 16;
 

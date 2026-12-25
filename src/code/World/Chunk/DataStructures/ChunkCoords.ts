@@ -1,9 +1,3 @@
-// ---------------------------------------------------------------------------
-// ChunkCoords
-//
-// Packs three signed 21-bit coordinates into one bigint.
-// Valid non-wrapping range per axis: -1_048_576 to 1_048_575.
-// ---------------------------------------------------------------------------
 
 const COORD_AXIS_BITS = 21n;
 const COORD_AXIS_MASK = (1n << COORD_AXIS_BITS) - 1n;

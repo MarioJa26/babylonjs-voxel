@@ -1,12 +1,3 @@
-/**
- * RemoteContainerManager — client side of server-authoritative crates.
- *
- * Registers a binary handler on the NetClient (same pattern as
- * RemoteItemManager) and turns ContainerState / ContainerSlotUpdate /
- * ContainerRejected messages into callbacks consumed by PlayerHud. The
- * server owns every slot; this manager only transports snapshots, live
- * deltas, and rejections — it never invents inventory contents.
- */
 
 import type { NetClient } from "../NetClient";
 import { ClientHandlerBinding, PendingOpenBroker } from "../PendingOpenBroker";
@@ -57,7 +48,6 @@ export interface RemoteContainerCallbacks {
 	onRejected?: (rejection: RemoteContainerRejection) => void;
 }
 
-/** ms to wait for a ContainerState before failing the open. */
 const OPEN_TIMEOUT_MS = 8000;
 
 function posKey(x: number, y: number, z: number): string {
@@ -90,8 +80,6 @@ export class RemoteContainerManager {
 	private readonly pendingOpen = new PendingOpenBroker<RemoteContainerState>();
 
 	constructor(private readonly client: NetClient) {
-		// A reconnect starts fresh server state: fail any in-flight open so
-		// the HUD never hangs on a loading crate, and let viewers re-open.
 		this.binding = new ClientHandlerBinding(
 			client,
 			(data) => this.handleBinaryMessage(data),
@@ -103,12 +91,6 @@ export class RemoteContainerManager {
 		this.callbacks = callbacks;
 	}
 
-	/**
-	 * Request to view a crate. Resolves with the authoritative snapshot, or
-	 * rejects on ContainerRejected / timeout / disconnect. Only one open is
-	 * tracked at a time (the crate UI shows a single crate); a new request
-	 * supersedes the previous one.
-	 */
 	open(x: number, y: number, z: number): Promise<RemoteContainerState> {
 		if (!this.client.isConnected) {
 			return Promise.reject(new Error("not connected"));
@@ -137,13 +119,6 @@ export class RemoteContainerManager {
 		this.client.sendContainerClose(x, y, z);
 	}
 
-	/**
-	 * Hand one item to the crate (belt/machine sink). Fire-and-forget from
-	 * the caller's side: the server applies the same first-empty-or-matching
-	 * slot rule as the singleplayer insert, persists, and fans the slot
-	 * update out to viewers. Returns false when disconnected so the caller
-	 * keeps the item on its belt instead of losing it.
-	 */
 	sendInsert(x: number, y: number, z: number, itemId: number): boolean {
 		if (!this.client.isConnected) return false;
 		this.client.sendContainerInsert(x, y, z, itemId);
@@ -158,8 +133,6 @@ export class RemoteContainerManager {
 				this.decoder.setBuffer(data);
 				this.decoder.readUint8();
 				const state = decodeContainerStateInto(this.decoder, this.stateScratch);
-				// Copy out of the scratch: decode reuses the slots array shape
-				// per message and the HUD retains the snapshot.
 				const snapshot: RemoteContainerState = {
 					x: state.x,
 					y: state.y,

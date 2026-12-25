@@ -11,71 +11,40 @@ import {
 	SETTING_PARAMS,
 } from "@/code/World/Settings/SETTINGS_PARAMS";
 
-/**
- * Locally persisted game options (localStorage). The main-menu Options screen
- * writes them; the engine applies them once at boot.
- */
 
 export interface GameSettings {
 	renderDistance: number;
 	verticalRenderDistance: number;
 	fov: number;
 	mouseSensitivity: number;
-	/** Multiplier on window.devicePixelRatio for the render canvas. */
 	renderScale: number;
-	/** 4x MSAA on the main surface (costly; see SETTING_PARAMS.ENABLE_MSAA). */
 	msaaEnabled: boolean;
-	/** Normal-map sampling and reflections for terrain, held blocks and icons. */
 	detailedLightingEnabled: boolean;
-	/** Master audio volume 0..1 (see AudioManager). */
 	masterVolume: number;
-	/** Mute all game audio. */
 	muted: boolean;
-	/** Crosshair texture id, "001".."200" (see CrosshairOptions). */
 	crosshairId: string;
-	/** Crosshair rendered size in px. */
 	crosshairSize: number;
-	/** Crosshair tint color as #rrggbb. */
 	crosshairColor: string;
-	/** Whether the crosshair image is shown at all. */
 	crosshairVisible: boolean;
-	/** Whether hits flash the hit marker. */
 	hitmarkerEnabled: boolean;
-	/** First-person held-item walk bob amplitude, 0 (off) .. 1 (full). */
 	heldItemBobAmplitude: number;
-	/** Overall brightness multiplier, 0.25 (very dark) .. 2.0 (very bright). */
 	brightness: number;
-	/** LOD-band offsets (chunks) keyed by SETTING_PARAMS name. */
 	lodOffsets: Partial<Record<LodOffsetKey, number>>;
-	/** Distant-terrain impostor radius in chunks (applies on next load). */
 	distantRenderDistance: number;
-	/** Far-tile horizon in chunks; 0 disables the far-tile system. */
 	farTileDistance: number;
-	/** Radius (blocks) in which factory machines tick and belt items render. */
 	machineScanRadius: number;
-	/** Radius (blocks) for the 2D item markers above belts; 0 hides them. */
 	beltMarkerRadius: number;
 }
 
 const STORAGE_KEY = "b102.settings.v1";
 
-/**
- * Lower-cost defaults for phones/tablets, applied only when the player has
- * not saved settings yet (a saved choice always wins). Phones are
- * fragment-bound: halve the render scale, stream fewer chunks, shorten the
- * far horizon and drop the normal-map/reflection pass.
- */
 const TOUCH_DEFAULTS: Partial<GameSettings> = {
 	renderScale: 0.5,
 	renderDistance: 2,
 	verticalRenderDistance: 3,
 	detailedLightingEnabled: false,
 	distantRenderDistance: 64,
-	// Far tiles are the dominant view-distance cost; 0 disables them.
 	farTileDistance: 0,
-	// Only LOD0/LOD1: bands 2..5 get a zero offset. Rules match
-	// innermost-first, so the LOD1 ring always wins before them and the
-	// outer bands never match - chunk creation stops at the LOD1 edge.
 	lodOffsets: {
 		LOD_2_OFFSET: 0,
 		LOD_3_OFFSET: 0,
@@ -117,7 +86,6 @@ function clamp(v: number, min: number, fallback: number, max: number): number {
 	return Math.min(max, Math.max(min, v));
 }
 
-/** Validate persisted LOD offsets against the known keys and a sane range. */
 function loadLodOffsets(
 	raw: Partial<Record<LodOffsetKey, number>> | undefined,
 ): Partial<Record<LodOffsetKey, number>> {
@@ -249,7 +217,6 @@ export function saveGameSettings(settings: GameSettings): void {
 	localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
 }
 
-/** Push persisted settings into the shared runtime params (pre-boot). */
 export function applyGameSettingsToEngine(
 	settings: GameSettings,
 ): GameSettings {

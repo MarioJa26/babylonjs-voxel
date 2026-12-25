@@ -580,7 +580,6 @@ export class PlayerLoopController {
 		queueMicrotask(this.#flushFrame);
 	}
 
-	// Bound once so committing a frame does not allocate a closure.
 	#flushFrame = (): void => {
 		if (this.#disposed) {
 			return;
@@ -607,8 +606,6 @@ export class PlayerLoopController {
 			this.#offSpawnPrepared();
 			this.#offSpawnPrepared = null;
 		}
-		// A null previous hook must be restored too, or the static keeps this
-		// controller (and everything it references) alive.
 		if (this.#chunkHookInstalled) {
 			this.#chunkHookInstalled = false;
 			Chunk.onChunkLoaded = this.#previousOnChunkLoaded!;
@@ -924,7 +921,6 @@ export class PlayerLoopController {
 		const cy = worldToChunkCoord(pos.y);
 		const cz = worldToChunkCoord(pos.z);
 		this.updateChunksAroundPlayer(cx, cy, cz, pos);
-		// try/catch cannot see a rejected promise, so attach a handler.
 		processFrameBudgetedStreamingWork(cx, cy, cz).catch(this.#onStreamingError);
 		frameProfiler.end("streaming");
 	}
@@ -992,8 +988,6 @@ export class PlayerLoopController {
 		}
 
 		const now = performance.now();
-		// Spikes refresh sooner, but not on every slow frame: the full HUD
-		// rebuild is costly enough to prolong a run of spikes.
 		const minInterval = spike
 			? PlayerLoopController.DEBUG_HUD_SPIKE_INTERVAL_MS
 			: PlayerLoopController.DEBUG_HUD_INTERVAL_MS;
@@ -1566,11 +1560,6 @@ export class PlayerLoopController {
 	}
 }
 
-/*
- * Capture hook for chunk-streaming flight benchmarks. Mirrors __b102Profiler
- * in FrameProfiler.ts: no per-frame cost, and only reads the existing debug
- * counters when a capture harness calls it.
- */
 if (typeof window !== "undefined") {
 	(window as unknown as Record<string, unknown>).__b102ChunkCapture =
 		(): Record<string, unknown> => {

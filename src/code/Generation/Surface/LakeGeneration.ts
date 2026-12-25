@@ -1,29 +1,3 @@
-/**
- * Terrain-shaped lakes at arbitrary altitudes.
- *
- * A lake is a natural depression flooded up to its spill point: the water
- * surface is the lowest point on the basin's rim (minus one), so the outline
- * is exactly the terrain contour at that level and every basin settles at its
- * own altitude. Nothing here picks a water level by hand.
- *
- * The basin flood runs on the TRUE generated surface (the 3D density sign
- * flip, i.e. `topSurfaceY`), not the 2D base heightmap: the base can sit tens
- * of blocks below the real terrain, and a lake extracted from it would be
- * buried inside a hillside. The sampler is injected by SurfaceGenerator via
- * configureLakeGeneration().
- *
- * Ownership is region-based so generation stays chunk-independent: each
- * 128x128 block region owns a handful of hash-chosen seeds and floods each
- * basin inside a fixed ball around its seed. A region's lake map is padded by
- * 64 blocks so neighbouring regions can answer for any column they query.
- *
- * Two entry points exist because the streaming guard runs on the main thread
- * and cannot afford the true-surface flood:
- *  - getLakeWaterLevelAt()  exact level, used by the surface water fill.
- *  - getLakeColumnTopY()    cheap conservative upper bound for the sky guard:
- *    a lake's surface is at most (2D height at the seed + density influence
- *    range + MAX_DEPTH), because the flood never rises above its seed.
- */
 
 import { BIOME_ID } from "../Biome/BiomeTypes";
 import { GenerationParams } from "../NoiseAndParameters/GenerationParams";
@@ -35,53 +9,25 @@ import {
 
 export type HeightSampler = (x: number, z: number) => number;
 
-// ---------------------------------------------------------------------------
-// Tuning
-// ---------------------------------------------------------------------------
 
-/** Side length of one lake-owning region, in blocks. */
 const REGION_SIZE = 128;
-/** How far a region's lake map reaches past its core (blocks). */
 const MARGIN = 64;
 const PADDED = REGION_SIZE + MARGIN * 2;
 const PADDED_AREA = PADDED * PADDED;
 
 const SEEDS_PER_REGION = 6;
-/** Percent of hash-chosen seeds that survive (lake districts, not every pit). */
 const SEED_CHANCE = 85;
-/** Water sits at most this far above the basin's lowest point. */
 const MAX_DEPTH = 8;
-/** Reject basins shallower than this at the seed. */
 const MIN_DEPTH = 2;
 const MIN_AREA = 16;
 const MAX_AREA = 512;
-/**
- * Safety cap on flood pops. The flood ball (radius 40) holds at most 81x81
- * cells, so this only trips on pathological inputs.
- */
 const MAX_EXPLORED = 8192;
 const MAX_LAKES_PER_REGION = 2;
-/** Lakes must clear the ocean so they read as inland water. */
 const SEA_MARGIN = 3;
-/**
- * Flood-expansion radius around a seed. The lake is guaranteed to stay inside
- * this ball, which bounds both the map padding and the cheap guard.
- */
 const LAKE_RADIUS = 40;
-/**
- * Ring around a lake where cave carving is suppressed, and the vertical band
- * around the water surface that is protected. Without it, caves eat the rim
- * that contains the lake and the water/lava pours into them.
- */
 const SEAL_RADIUS = 2;
 export const LAKE_SHORE_GUARD_DEPTH = 32;
 
-/**
- * True when worldY lies in the cave-guard band of a lake whose water surface
- * is `lakeLevel`: the waterline, one block above it, and the pool wall down to
- * LAKE_SHORE_GUARD_DEPTH below it. Pure predicate shared by the surface and
- * underground cave carvers.
- */
 export function isLakeShoreGuarded(lakeLevel: number, worldY: number): boolean {
 	return (
 		lakeLevel > 0 &&
@@ -94,29 +40,16 @@ const REGION_CACHE_MAX = 48;
 
 const SEA_LEVEL = GenerationParams.SEA_LEVEL;
 
-// Bogs sit at (or barely above) sea level and are nearly flat, so the generic
-// basin filters reject almost every pool. Wetland biomes get a much wider
-// acceptance: every hash seed counts, shallow pools are allowed, and the
-// sea-level margin is dropped (the surface still has to clear the ocean).
 const BOG_EXTRA_LAKES = 2;
 
 function isBogBiome(biomeId: number): boolean {
 	return biomeId === BIOME_ID.PEAT_BOG || biomeId === BIOME_ID.PERMAFROST_BOG;
 }
 
-// ---------------------------------------------------------------------------
-// True-surface sampler (injected)
-// ---------------------------------------------------------------------------
 
 let _trueSurface: HeightSampler | null = null;
 let _influenceRange = 32;
 
-/**
- * Supply the true-surface sampler used for basin extraction, plus the maximum
- * distance the real surface can deviate from the 2D heightmap (used by the
- * guard). Call from SurfaceGenerator's constructor. Pass null to disable
- * exact lakes (e.g. on the main thread); the guard keeps working.
- */
 export function configureLakeGeneration(
 	sampler: HeightSampler | null,
 	influenceRange: number,
@@ -126,9 +59,6 @@ export function configureLakeGeneration(
 	resetLakeCache();
 }
 
-// ---------------------------------------------------------------------------
-// Scratch (generation is synchronous per thread)
-// ---------------------------------------------------------------------------
 
 const _reach = new Int32Array(PADDED_AREA);
 const _reachStamp = new Uint32Array(PADDED_AREA);
@@ -138,33 +68,16 @@ const _popped = new Int32Array(MAX_EXPLORED);
 const _buckets: number[][] = [];
 let _stamp = 0;
 
-// 4-neighbourhood: a lake must not leak diagonally through a corner where the
-// two side cells are higher.
 const NEIGHBOUR_DX = [-1, 1, 0, 0];
 const NEIGHBOUR_DZ = [0, 0, -1, 1];
 
-// ---------------------------------------------------------------------------
-// Pure basin extraction (headless-importable, used by tests)
-// ---------------------------------------------------------------------------
 
 export type LakeBasin = {
 	level: number;
-	/** Local indices into the padded box; valid until the next extraction. */
 	cells: Int32Array;
 	cellCount: number;
 };
 
-/**
- * Flood the depression containing (seedX, seedZ) up to its spill point.
- *
- * `sample` supplies terrain heights, `baseX/baseZ` anchor the padded box the
- * returned cells are indexed against (PADDED x PADDED), and the flood is
- * confined to a LAKE_RADIUS ball around (centerX, centerZ) (normally the
- * hash-chosen seed point, so the guard can bound the result).
- *
- * Returns null when the seed is not in an acceptable basin (too shallow,
- * at/below sea level, or nothing below the depth cap).
- */
 export function extractLakeBasin(
 	sample: HeightSampler,
 	baseX: number,
@@ -194,7 +107,6 @@ export function extractLakeBasin(
 
 	_stamp = (_stamp + 1) >>> 0;
 	if (_stamp === 0) {
-		// Stamp wrapped: clear both stamp arrays so stale entries can't alias.
 		_reachStamp.fill(0);
 		_heightStamp.fill(0);
 		_stamp = 1;
@@ -226,7 +138,6 @@ export function extractLakeBasin(
 			_popped[poppedCount++] = idx;
 
 			if (k > maxDepth) {
-				// First escape above the depth cap: everything below is bounded.
 				spill = h0 + k;
 				break outer;
 			}
@@ -234,10 +145,6 @@ export function extractLakeBasin(
 			const lx = idx % PADDED;
 			const lz = (idx / PADDED) | 0;
 
-			// The ball is a search limit, not a wall: the first cell popped at
-			// its edge gives the minimax distance to that edge, which is the
-			// spill point for the lake we mark. (Any unmarked neighbour of the
-			// marked set has height >= spill, so the lake is still contained.)
 			if (Math.abs(lx + baseX - centerX) >= LAKE_RADIUS) {
 				spill = h0 + k;
 				break outer;
@@ -246,8 +153,6 @@ export function extractLakeBasin(
 				spill = h0 + k;
 				break outer;
 			}
-			// Padded-box border: same treatment (normally unreachable because
-			// the ball is smaller than the margin).
 			if (lx === 0 || lz === 0 || lx === PADDED - 1 || lz === PADDED - 1) {
 				spill = h0 + k;
 				break outer;
@@ -275,8 +180,6 @@ export function extractLakeBasin(
 					if (bk <= maxDepth + 1) {
 						_buckets[bk].push(ni);
 					} else {
-						// A wall above the depth cap still bounds a lake at the
-						// cap; remember it and keep looking for a lower rim.
 						escapeAboveCap = true;
 					}
 				}
@@ -285,10 +188,8 @@ export function extractLakeBasin(
 		bucket.length = 0;
 	}
 
-	// Every bucket must be drained for the next flood.
 	for (let k = 0; k < bucketCount; k++) _buckets[k].length = 0;
 
-	// A wall above the cap still bounds a lake at the cap.
 	if (escapeAboveCap && spill > cap + 1) spill = cap + 1;
 
 	if (rejected || spill === Number.POSITIVE_INFINITY) return null;
@@ -297,8 +198,6 @@ export function extractLakeBasin(
 	if (level - h0 < minDepth) return null;
 	if (level <= SEA_LEVEL + seaMargin) return null;
 
-	// Popped cells are ordered by non-decreasing reach, so the cells at or
-	// below `level` form a prefix. Truncate oversized basins to maxArea.
 	let count = 0;
 	while (count < poppedCount && _reach[_popped[count]] <= level) count++;
 	if (count < minArea) return null;
@@ -312,11 +211,6 @@ export function extractLakeBasin(
 	return { level, cells: _popped, cellCount: count };
 }
 
-/**
- * Walk downhill from (x, z) until no strictly lower neighbour exists,
- * staying inside the given rectangle. Deterministic: neighbours are tried in
- * a fixed order and ties never move.
- */
 export function descendToLocalMin(
 	sample: HeightSampler,
 	x: number,
@@ -331,8 +225,6 @@ export function descendToLocalMin(
 	let cz = z;
 	let ch = sample(cx, cz);
 
-	// Each step strictly lowers the height, so the loop is bounded by the
-	// terrain's vertical range.
 	for (let steps = 0; steps < 8192 && ch > stopBelow; steps++) {
 		let bestX = cx;
 		let bestZ = cz;
@@ -360,9 +252,6 @@ export function descendToLocalMin(
 	return { x: cx, z: cz, height: ch };
 }
 
-// ---------------------------------------------------------------------------
-// Seed selection (hash-only, shared by generation and the guard)
-// ---------------------------------------------------------------------------
 
 type LakeSeed = { x: number; z: number; h2d: number };
 
@@ -377,7 +266,6 @@ function seedHash(regionX: number, regionZ: number, k: number, seed: number) {
 	return (h ^ (h >>> 16)) >>> 0;
 }
 
-/** Unique numeric key for a region pair (worlds fit well inside 2^21 regions). */
 function regionKey(regionX: number, regionZ: number): number {
 	return regionX * 4194304 + (regionZ + 2097152);
 }
@@ -401,10 +289,6 @@ function evictIfFull<K, V>(map: Map<K, V>, limit: number): void {
 	if (!oldest.done) map.delete(oldest.value);
 }
 
-/**
- * Hash-chosen seed points owned by a region (no terrain sampling yet).
- * `h2d` is filled lazily by the guard.
- */
 function getSeedPoints(regionX: number, regionZ: number): LakeSeed[] {
 	ensureLakeSeed();
 	const key = regionKey(regionX, regionZ);
@@ -429,19 +313,11 @@ function getSeedPoints(regionX: number, regionZ: number): LakeSeed[] {
 	return seeds;
 }
 
-// ---------------------------------------------------------------------------
-// Region lake map
-// ---------------------------------------------------------------------------
 
 type LakeRegion = {
-	/**
-	 * PADDED x PADDED. 0 = none, 1..127 = lake id, 128 + id = cave-seal ring
-	 * of lake id.
-	 */
 	map: Uint8Array;
 	levels: Int32Array;
 	lakeCount: number;
-	/** World-space AABB per lake, ring included: minX, maxX, minZ, maxZ. */
 	bounds: Int32Array;
 };
 
@@ -479,11 +355,8 @@ function buildRegion(regionX: number, regionZ: number): LakeRegion {
 			maxX,
 			minZ,
 			maxZ,
-			// Below the ocean it can never become an inland lake; stop early.
 			bog ? SEA_LEVEL : SEA_LEVEL + SEA_MARGIN,
 		);
-		// A basin whose lowest point is at/below the ocean can't become an
-		// inland lake. Bogs sit at sea level, so they only need to clear it.
 		const minFloor = bog ? SEA_LEVEL : SEA_LEVEL + SEA_MARGIN + 1;
 		if (min.height < minFloor) continue;
 
@@ -510,8 +383,6 @@ function buildRegion(regionX: number, regionZ: number): LakeRegion {
 		});
 	}
 
-	// Deeper/higher basins claim their cells first; a lower basin that
-	// overlaps an accepted one is skipped (it would be submerged anyway).
 	candidates.sort((a, b) => b.level - a.level);
 
 	let maxLakes = MAX_LAKES_PER_REGION;
@@ -557,8 +428,6 @@ function buildRegion(regionX: number, regionZ: number): LakeRegion {
 		);
 	}
 
-	// Cave-seal ring: a 2-block collar around every lake so a cave can't
-	// undermine the rim that contains the water. Encoded as 128 + lake id.
 	for (let lz = 0; lz < PADDED; lz++) {
 		for (let lx = 0; lx < PADDED; lx++) {
 			const idx = lx + lz * PADDED;
@@ -598,11 +467,7 @@ function getRegion(regionX: number, regionZ: number): LakeRegion {
 	return built;
 }
 
-// ---------------------------------------------------------------------------
-// Public queries
-// ---------------------------------------------------------------------------
 
-/** Water surface of the lake at (x, z), or 0 when the column is dry land. */
 export function getLakeWaterLevelAt(x: number, z: number): number {
 	const regionX = Math.floor(x / REGION_SIZE);
 	const regionZ = Math.floor(z / REGION_SIZE);
@@ -626,10 +491,6 @@ export function getLakeWaterLevelAt(x: number, z: number): number {
 	return best;
 }
 
-/**
- * Water level of the lake whose cave-guard ring covers (x, z), or 0. Also
- * returns the level inside the lake itself.
- */
 export function getLakeShoreLevelAt(x: number, z: number): number {
 	const regionX = Math.floor(x / REGION_SIZE);
 	const regionZ = Math.floor(z / REGION_SIZE);
@@ -653,12 +514,6 @@ export function getLakeShoreLevelAt(x: number, z: number): number {
 	return best;
 }
 
-/**
- * Conservative highest water Y near (x, z), or -1 when no lake can reach the
- * column. The basin flood never rises above its seed, so
- * `level <= trueSurface(seed) + MAX_DEPTH <= 2D(seed) + influence + MAX_DEPTH`,
- * and every lake cell is within LAKE_RADIUS of the seed.
- */
 export function getLakeColumnTopY(x: number, z: number): number {
 	const regionX = Math.floor(x / REGION_SIZE);
 	const regionZ = Math.floor(z / REGION_SIZE);
@@ -686,10 +541,6 @@ export function getLakeColumnTopY(x: number, z: number): number {
 	return best;
 }
 
-/**
- * OR the lake cave-seal columns of a chunk into `out` (same convention as
- * fillMineshaftSealMask) and report the protected Y range.
- */
 export function fillLakeSealMask(
 	chunkX: number,
 	chunkZ: number,
@@ -704,9 +555,6 @@ export function fillLakeSealMask(
 	const chunkMinY = chunkY * chunkSize;
 	const chunkMaxY = chunkMinY + chunkSize - 1;
 
-	// A region's lake map is padded MARGIN blocks past its core, so a lake
-	// owned by a neighbouring region can reach into this chunk. Scan one
-	// region further out on each side, exactly like the per-column query.
 	const regionX0 = Math.floor(chunkMinX / REGION_SIZE) - 1;
 	const regionX1 = Math.floor(chunkMaxX / REGION_SIZE) + 1;
 	const regionZ0 = Math.floor(chunkMinZ / REGION_SIZE) - 1;
@@ -738,8 +586,6 @@ export function fillLakeSealMask(
 	}
 
 	if (minY > maxY) return { hasSeal: false, minY: 0, maxY: -1 };
-	// No overlap with this chunk layer: nothing to seal, and skip the
-	// per-column map reads.
 	if (maxY < chunkMinY || minY > chunkMaxY) {
 		return { hasSeal: false, minY: 0, maxY: -1 };
 	}
@@ -755,7 +601,6 @@ export function fillLakeSealMask(
 	return { hasSeal: true, minY, maxY };
 }
 
-/** Drop every cached region; used when the world seed changes (and tests). */
 export function resetLakeCache(): void {
 	_cachedSeed = -1;
 	_seedPointCache.clear();

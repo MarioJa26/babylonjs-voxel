@@ -99,14 +99,12 @@ export const BIOME_REGISTRY: Record<BIOME_ID, Biome> = {
 	[BIOME_ID.BASALT_DELTAS]: BASALT_DELTAS,
 	[BIOME_ID.SAVANNAH]: SAVANNAH,
 
-	// Cold / Arctic
 	[BIOME_ID.FROZEN_OCEAN]: FROZEN_OCEAN,
 	[BIOME_ID.ICE_SPIKES]: ICE_SPIKES,
 	[BIOME_ID.SNOWY_PLAINS]: SNOWY_PLAINS,
 	[BIOME_ID.PERMAFROST_BOG]: PERMAFROST_BOG,
 	[BIOME_ID.GLACIER]: GLACIER,
 
-	// Temperate
 	[BIOME_ID.TEMPERATE_RAINFOREST]: TEMPERATE_RAINFOREST,
 	[BIOME_ID.MAPLE_FOREST]: MAPLE_FOREST,
 	[BIOME_ID.BIRCH_FOREST]: BIRCH_FOREST,
@@ -115,7 +113,6 @@ export const BIOME_REGISTRY: Record<BIOME_ID, Biome> = {
 	[BIOME_ID.PEAT_BOG]: PEAT_BOG,
 	[BIOME_ID.WETLANDS]: WETLANDS,
 
-	// Hot / Arid
 	[BIOME_ID.BADLANDS]: BADLANDS,
 	[BIOME_ID.RED_ROCK_CANYON]: RED_ROCK_CANYON,
 	[BIOME_ID.OASIS]: OASIS,
@@ -123,54 +120,44 @@ export const BIOME_REGISTRY: Record<BIOME_ID, Biome> = {
 	[BIOME_ID.DUNE_SEA]: DUNE_SEA,
 	[BIOME_ID.SCORCHED_SAVANNAH]: SCORCHED_SAVANNAH,
 
-	// Tropical
 	[BIOME_ID.MANGROVE]: MANGROVE,
 	[BIOME_ID.BAMBOO_FOREST]: BAMBOO_FOREST,
 	[BIOME_ID.TROPICAL_ISLAND]: TROPICAL_ISLAND,
 	[BIOME_ID.CLOUD_FOREST]: CLOUD_FOREST,
 
-	// Underground / Geological
 	[BIOME_ID.MUSHROOM_FIELDS]: MUSHROOM_FIELDS,
 	[BIOME_ID.CRYSTAL_CAVES]: CRYSTAL_CAVES,
 	[BIOME_ID.OBSIDIAN_FLATS]: OBSIDIAN_FLATS,
 	[BIOME_ID.GEOTHERMAL_FIELD]: GEOTHERMAL_FIELD,
 
-	// Coastal / Aquatic
 	[BIOME_ID.CORAL_REEF]: CORAL_REEF,
 	[BIOME_ID.KELP_FOREST]: KELP_FOREST,
 	[BIOME_ID.TIDAL_FLATS]: TIDAL_FLATS,
 	[BIOME_ID.ARCHIPELAGO]: ARCHIPELAGO,
 
-	// Rare / Exotic
 	[BIOME_ID.ANCIENT_RUINS_BIOME]: ANCIENT_RUINS_BIOME,
 	[BIOME_ID.PETRIFIED_FOREST]: PETRIFIED_FOREST,
 
-	// Mountain / Highland
 	[BIOME_ID.ALPINE_MEADOW]: ALPINE_MEADOW,
 	[BIOME_ID.ROCKY_HIGHLANDS]: ROCKY_HIGHLANDS,
 	[BIOME_ID.MESA_PLATEAU]: MESA_PLATEAU,
 	[BIOME_ID.CLOUD_PEAKS]: CLOUD_PEAKS,
 	[BIOME_ID.VOLCANIC_CALDERA]: VOLCANIC_CALDERA,
 
-	// Cold / Arctic (new)
 	[BIOME_ID.FROZEN_TUNDRA_PLAINS]: FROZEN_TUNDRA_PLAINS,
 	[BIOME_ID.AURORA_TUNDRA]: AURORA_TUNDRA,
 
-	// Temperate (new)
 	[BIOME_ID.CHERRY_BLOSSOM_FOREST]: CHERRY_BLOSSOM_FOREST,
 	[BIOME_ID.AUTUMN_FOREST]: AUTUMN_FOREST,
 	[BIOME_ID.PINE_FOREST]: PINE_FOREST,
 	[BIOME_ID.FERN_GULLY]: FERN_GULLY,
 
-	// Hot / Arid (new)
 	[BIOME_ID.CRACKED_EARTH]: CRACKED_EARTH,
 	[BIOME_ID.DUST_BOWL]: DUST_BOWL,
 
-	// Aquatic / Coastal (new)
 	[BIOME_ID.DEEP_OCEAN_TRENCH]: DEEP_OCEAN_TRENCH,
 	[BIOME_ID.BIOLUMINESCENT_BAY]: BIOLUMINESCENT_BAY,
 
-	// Exotic / Rare (new)
 	[BIOME_ID.ASHEN_WASTELAND]: ASHEN_WASTELAND,
 };
 
@@ -184,17 +171,14 @@ export function getBiomeFor(
 	const SEA = GenerationParams.SEA_LEVEL;
 	const heightAboveSea = terrainShapedHeight - SEA;
 
-	// ── Deep ocean trench ─────────────────────────────────────────────────────
 	if (continentalness < -0.9) {
 		return DEEP_OCEAN_TRENCH;
 	}
 
-	// ── Open ocean ────────────────────────────────────────────────────────────
 	if (continentalness < -0.27 && heightAboveSea < 0) {
 		if (temperature < 0.2) return FROZEN_OCEAN;
 		if (temperature > 0.6) return CORAL_REEF;
 		if (temperature < 0.45) return KELP_FOREST;
-		// ── Archipelago ───────────────────────────────────────────────────────────
 		if (
 			continentalness < -0.8 &&
 			continentalness > -0.84 &&
@@ -206,21 +190,13 @@ export function getBiomeFor(
 		return OCEAN;
 	}
 
-	/*
-	// ── Hard gate: nothing below sea level gets a land biome ─────────────────
-	if (terrainShapedHeight < SEA) {
-		return OCEAN;
-	}
-	*/
 
-	// ── Shore band above water ────────────────────────────────────────────────
 	if (continentalness < -0.2) {
 		if (temperature < 0.25) return TIDAL_FLATS;
 		if (temperature < 0.4) return ROCKY_SHORE;
 		return SANDY_SHORE;
 	}
 
-	// ── Bioluminescent Bay ────────────────────────────────────────────────────
 	if (
 		continentalness >= -0.5 &&
 		continentalness < 0.0 &&
@@ -230,11 +206,9 @@ export function getBiomeFor(
 		humidity > 0.5 &&
 		humidity < 0.7
 	) {
-		//return BIOLUMINESCENT_BAY;
 		return SWAMP;
 	}
 
-	// ── Extreme altitude / far inland ─────────────────────────────────────────
 	if (continentalness > 0.75) {
 		if (temperature < 0.3) return GLACIER;
 		if (temperature < 0.55) return TUNDRA_MOUNTAINS;
@@ -242,7 +216,6 @@ export function getBiomeFor(
 		return TUNDRA_MOUNTAINS;
 	}
 
-	// ── Mountain / Highland biomes ────────────────────────────────────────────
 	if (heightAboveSea > 50 && continentalness > 0.4) {
 		if (temperature < 0.25) return CLOUD_PEAKS;
 		if (temperature > 0.85) return VOLCANIC_CALDERA;
@@ -260,7 +233,6 @@ export function getBiomeFor(
 		if (humidity > 0.45) return ALPINE_MEADOW;
 	}
 
-	// ── Freezing temperature ──────────────────────────────────────────────────
 	if (temperature < 0.2) {
 		if (heightAboveSea > 40) return ICE_SPIKES;
 		if (humidity < 0.15) return FROZEN_TUNDRA_PLAINS;
@@ -284,7 +256,6 @@ export function getBiomeFor(
 		return TUNDRA;
 	}
 
-	// ── Waterlogged / low-lying wet biomes ───────────────────────────────────
 	if (heightAboveSea < 8) {
 		if (humidity > 0.65) {
 			if (temperature > 0.6) return MANGROVE;
@@ -295,20 +266,17 @@ export function getBiomeFor(
 		if (humidity > 0.5 && temperature > 0.6) return MANGROVE;
 	}
 
-	// ── Near sea level — shore-adjacent flat biomes ───────────────────────────
 	if (heightAboveSea < 12) {
 		if (temperature > 0.7 && humidity < 0.1) return SALT_FLATS;
 		if (temperature > 0.55 && humidity < 0.4) return TIDAL_FLATS;
 		if (humidity > 0.55 && temperature < 0.5) return PEAT_BOG;
 	}
 
-	// ── Hot regions ───────────────────────────────────────────────────────────
 	if (temperature > 0.85) {
 		if (continentalness > 0.2 && continentalness < 0.6) return BASALT_DELTAS;
 		if (continentalness > -0.3) return VOLCANIC_WASTELAND;
 	}
 
-	// ── Ashen Wasteland ───────────────────────────────────────────────────────
 	if (
 		temperature > 0.75 &&
 		humidity < 0.1 &&
@@ -320,7 +288,6 @@ export function getBiomeFor(
 		return ASHEN_WASTELAND;
 	}
 
-	// ── Hot + dry gradients ───────────────────────────────────────────────────
 	if (temperature > 0.67) {
 		if (humidity < 0.08) {
 			if (heightAboveSea < 20) return DUST_BOWL;
@@ -354,7 +321,6 @@ export function getBiomeFor(
 		return JUNGLE;
 	}
 
-	// ── Temperate wet biomes ──────────────────────────────────────────────────
 	if (humidity > 0.65) {
 		if (heightAboveSea < 15) return SWAMP;
 		if (temperature > 0.55) return GROVE;
@@ -367,7 +333,6 @@ export function getBiomeFor(
 		return TEMPERATE_RAINFOREST;
 	}
 
-	// ── Fern Gully ────────────────────────────────────────────────────────────
 	if (
 		humidity > 0.5 &&
 		temperature > 0.4 &&
@@ -378,7 +343,6 @@ export function getBiomeFor(
 		return FERN_GULLY;
 	}
 
-	// ── Rare / exotic biomes ──────────────────────────────────────────────────
 	if (
 		humidity > 0.45 &&
 		humidity < 0.58 &&
@@ -445,10 +409,8 @@ export function getBiomeFor(
 		return TROPICAL_ISLAND;
 	}
 
-	// ── Temperate dry ─────────────────────────────────────────────────────────
 	if (humidity < 0.24) return PLAINS;
 
-	// ── Temperate standard ────────────────────────────────────────────────────
 	if (temperature < 0.5) return GRASS_LAND;
 
 	if (

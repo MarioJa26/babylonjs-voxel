@@ -3,7 +3,6 @@ import blocksRaw from "../../../data/blocks.json";
 import { MAX_SHAPE_VARIANT_SOURCE_ID } from "../Texture/BlockMaterial";
 import { BlockType } from "../Texture/BlockType";
 
-// Face mask bits: +X=0, -X=1, +Y=2, -Y=3, +Z=4, -Z=5
 export const FACE_PX = 1 << 0;
 export const FACE_NX = 1 << 1;
 export const FACE_PY = 1 << 2;
@@ -18,7 +17,6 @@ export type ShapeBox = {
 	min: [number, number, number];
 	max: [number, number, number];
 
-	/** Bitmask of faces that should be rendered. Defaults to FACE_ALL. */
 	faceMask: number;
 };
 
@@ -53,22 +51,6 @@ const SHAPE_SCALE = 16;
 const BLOCK_ID_CAPACITY = 65536;
 const VIRTUAL_BLOCK_ID_START = 500;
 
-/**
- * Highest source block id that gets virtual shape entries in the shape map.
- *
- * Must be the same cap `ShapeVariantGenerator` applies when it creates the
- * variant *definitions*. The two are separate loops over the same data, so
- * capping only one of them leaves the map claiming variants the registry never
- * built.
- *
- * Source blocks 101-104 (ruby / sapphire / emerald ore, TempleGlyph) would
- * otherwise map to virtual ids 1000-1019 — exactly the hand-authored wooden,
- * stone and iron tool item ids. That writes slab/stairs/half_wall/pane/fence
- * entries over the tool range, so a tool id resolves to a gem ore's shape and
- * `getAtlasTile` returns the gem's atlas tile: tools render as ore blocks and
- * stop behaving like tools. The generator was already capped at 100; the shape
- * map was not, which is what let the overwrite through.
- */
 const MAX_SHAPE_SOURCE_ID = MAX_SHAPE_VARIANT_SOURCE_ID;
 
 const VIRTUAL_SHAPES = [
@@ -277,10 +259,6 @@ const loadBlockShapeMap = (
 
 	map.fill(cubeIndex);
 
-	/*
-	 * Resolve these once rather than performing Map.get for every cube block
-	 * and every virtual shape.
-	 */
 	const virtualShapeIndices: VirtualShapeIndex[] = [];
 
 	for (let offset = 0; offset < VIRTUAL_SHAPES.length; offset++) {
@@ -324,7 +302,6 @@ const loadBlockShapeMap = (
 				continue;
 			}
 
-			// Preserve registration behavior for all finite resolved IDs.
 			ids.add(id);
 
 			const isMappableId =
@@ -334,11 +311,6 @@ const loadBlockShapeMap = (
 				map[id] = shapeIndex;
 			}
 
-			/*
-			 * Virtual variants are generated only from valid positive integer
-			 * source IDs. This also prevents fractional or negative virtual IDs
-			 * from being added to the registration set.
-			 */
 			if (
 				shapeIndex !== cubeIndex ||
 				!Number.isInteger(id) ||
@@ -429,11 +401,6 @@ export function areShapesInitialized(): boolean {
 	return _shapeDefinitions !== null && _shapeByBlockId !== null;
 }
 
-/**
- * Returns true only for IDs that are explicitly registered blocks, including
- * mason-table virtual shape variants. Non-block items return false even though
- * getShapeForBlockId falls back to the cube shape.
- */
 export function isRegisteredBlockId(id: number | null): boolean {
 	return id !== null && _registeredBlockIds?.has(id) === true;
 }

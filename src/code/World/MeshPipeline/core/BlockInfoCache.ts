@@ -1,23 +1,4 @@
-// MeshPipeline/core/BlockInfoCache.ts
 
-// Unified per-packed-block cache.
-//
-// Previously the pipeline kept FOUR separate dense caches keyed by the same
-// packed-block value (FLAGS_ID_CACHE in BlockFlags.ts, plus SHAPE_INFO_CACHE,
-// RUNTIME_BOX_CACHE and GREEDY_COMPAT_CACHE in ShapePipeline.ts), and
-// BlockFlags.buildEntry re-derived shape info that ShapePipeline already held.
-// A single cell on the hot path could therefore probe several cache
-// structures and pay duplicated derivation work.
-//
-// This module owns ONE cache: a Uint32 entry per packed value holding
-// (ready | isCube | blockId | flags), with parallel arrays for the lazily
-// built BlockShapeInfo and runtime shape boxes. Every accessor is a single
-// probe; building an entry computes flags, isCube, shape info, boxes and
-// greedy-compatibility exactly once, and every accessor shares that result.
-//
-// The cache is immutable after fill (block data itself never changes inside a
-// worker build), so module-level storage is safe: entries are computed lazily
-// and never mutated once written.
 
 import {
 	unpackBlockId,
@@ -54,9 +35,6 @@ import {
 } from "../../Texture/BlockMaterial";
 import { type BlockShapeInfo, MaterialType } from "../types/MeshTypes";
 
-// ---------------------------------------------------------------------------
-// Block flag bits (derived once per packed value, stored in the cache entry)
-// ---------------------------------------------------------------------------
 
 export const FLAG_SOLID = 1 << 0;
 export const FLAG_TRANSPARENT = 1 << 1;
@@ -67,13 +45,6 @@ export const FLAG_CUSTOM_CROSS = 1 << 5;
 export const FLAG_CUSTOM_CROSS_DIAGONAL = 1 << 6;
 export const FLAG_CUSTOM_FENCE = 1 << 7;
 
-// ---------------------------------------------------------------------------
-// Cache entry layout (Int32 per packed value):
-//   bit 31     = ready
-//   bit 30     = isCube
-//   bits 16-25 = block id (BLOCK_ID_BITS = 10)
-//   bits 0-15  = flags
-// ---------------------------------------------------------------------------
 
 const DENSE_CACHE_SIZE = 1 << 16;
 const DENSE_CACHE_MASK = DENSE_CACHE_SIZE - 1;
@@ -84,9 +55,6 @@ const FIC_ID_SHIFT = 16;
 const FIC_ID_MASK = 0x3ff << FIC_ID_SHIFT;
 const FIC_FLAGS_MASK = 0xffff;
 
-// The ready bit is the sign bit. Keeping entries signed lets the dense hot
-// path test readiness with one numeric comparison instead of carrying every
-// ready value as an unsigned 32-bit number/double.
 const ENTRIES = new Int32Array(DENSE_CACHE_SIZE);
 const SHAPES: (BlockShapeInfo | undefined)[] = new Array(DENSE_CACHE_SIZE).fill(
 	undefined,
@@ -95,13 +63,8 @@ const BOXES: (readonly ShapeBounds[] | undefined)[] = new Array(
 	DENSE_CACHE_SIZE,
 ).fill(undefined);
 
-// Dense closed-face masks (6 bits, FACE_PX..FACE_NZ) parallel to ENTRIES.
-// PERF: lets hot paths read closedFaceMask as a typed-array load instead of
-// fetching the BlockShapeInfo object. Filled in buildEntry for dense keys;
-// sparse overflow keys (> 0xffff) must keep using getShapeInfo().
 export const CLOSED_FACES_LUT = new Uint8Array(DENSE_CACHE_SIZE);
 
-// Sparse overflow fallback (only for packed keys beyond the dense range).
 const ENTRIES_OVERFLOW = new Map<number, number>();
 const SHAPES_OVERFLOW = new Map<number, BlockShapeInfo>();
 const BOXES_OVERFLOW = new Map<number, readonly ShapeBounds[]>();
@@ -110,15 +73,8 @@ function canUseDenseCache(packed: number): boolean {
 	return packed >= 0 && packed <= DENSE_CACHE_MASK;
 }
 
-// ---------------------------------------------------------------------------
-// Glass-specific flag — set for block IDs that are glass (not water).
-// Used by VoxelMaskExtractor for transparent interface preference.
-// ---------------------------------------------------------------------------
 
 const GLASS_BLOCK_IDS = new Set([60, 61]);
-// Sized to cover base + virtual mason IDs so hot paths can index directly
-// without bounds guards. Virtual glass variants (e.g. glass stairs) inherit
-// their source material — see BlockMaterial.ts.
 export const GLASS_ID_LUT = (() => {
 	const lut = new Uint8Array(2048);
 	for (const id of GLASS_BLOCK_IDS) {
@@ -136,13 +92,9 @@ export function isGlassBlock(blockId: number): boolean {
 	if (id >= 0 && id < GLASS_ID_LUT.length) {
 		if (GLASS_ID_LUT[id] !== 0) return true;
 	}
-	// Fallback for IDs beyond the LUT: resolve virtual -> source.
 	return isGlassBlockId(id);
 }
 
-// ---------------------------------------------------------------------------
-// Material / tint LUTs (indexed by block id, not packed value)
-// ---------------------------------------------------------------------------
 
 const TINT_BUCKET_LUT_SIZE = 2048;
 const TINT_BUCKET_LUT: Uint8Array = new Uint8Array(TINT_BUCKET_LUT_SIZE).fill(
@@ -155,8 +107,6 @@ for (const id of [3, 8, 14, 23, 45, 46, 47]) TINT_BUCKET_LUT[id] = 2;
 for (const id of [10, 11, 12, 13, 22, 28, 31]) TINT_BUCKET_LUT[id] = 5;
 for (let id = 32; id <= 42; id++) TINT_BUCKET_LUT[id] = 5;
 
-// Virtual mason variants inherit their source tint (glass stairs tint like
-// glass, stone stairs tint like stone). Covers the current virtual range.
 for (let source = 1; source < 128; source++) {
 	const tint = TINT_BUCKET_LUT[source];
 	if (tint === 1) continue;
@@ -168,7 +118,6 @@ for (let source = 1; source < 128; source++) {
 		}
 	}
 }
-// Glass/water virtuals must be tint 4 even if the loop above missed them.
 for (const source of [WATER_BLOCK_ID, 60, 61]) {
 	for (const virtualId of getVirtualBlockIdsForSource(source)) {
 		if (virtualId >= 0 && virtualId < TINT_BUCKET_LUT_SIZE) {
@@ -177,19 +126,11 @@ for (const source of [WATER_BLOCK_ID, 60, 61]) {
 	}
 }
 
-/**
- * Packed tint lookup table for hot-path access.
- * Sized to cover base + virtual mason IDs. Built once at module load.
- */
 export const BlockTint: Uint8Array = new Uint8Array(TINT_BUCKET_LUT_SIZE);
 for (let id = 0; id < TINT_BUCKET_LUT_SIZE; id++) {
 	BlockTint[id] = TINT_BUCKET_LUT[id];
 }
 
-/**
- * Tint bucket with virtual -> source inheritance and OOB safety.
- * Use this instead of raw BlockTint[] indexing for virtual IDs.
- */
 export function getBlockTint(blockId: number): number {
 	if (typeof blockId !== "number" || !Number.isFinite(blockId)) return 1;
 	const id = Math.floor(blockId);
@@ -203,7 +144,6 @@ const MATERIAL_TYPE_LUT_SIZE = 2048;
 export const MATERIAL_TYPE_LUT: Uint8Array = new Uint8Array(
 	MATERIAL_TYPE_LUT_SIZE,
 );
-// Every liquid renders through the transparent (water/cutout) pipeline.
 for (const id of [WATER_BLOCK_ID, LAVA_BLOCK_ID, OIL_BLOCK_ID, 60, 61]) {
 	MATERIAL_TYPE_LUT[id] = MaterialType.WaterOrGlass;
 	for (const virtualId of getVirtualBlockIdsForSource(id)) {
@@ -214,10 +154,6 @@ for (const id of [WATER_BLOCK_ID, LAVA_BLOCK_ID, OIL_BLOCK_ID, 60, 61]) {
 }
 MATERIAL_TYPE_LUT[FIRE_BLOCK_ID] = MaterialType.Cutout;
 
-/**
- * Transparent/water bucket selection.
- * Virtual variants inherit their source material (glass stairs -> glass).
- */
 export function getMaterialType(blockId: number): MaterialType {
 	if (typeof blockId !== "number" || !Number.isFinite(blockId)) {
 		return MaterialType.Default;
@@ -226,8 +162,6 @@ export function getMaterialType(blockId: number): MaterialType {
 	if (id >= 0 && id < MATERIAL_TYPE_LUT.length) {
 		const viaLut = MATERIAL_TYPE_LUT[id];
 		if (viaLut !== MaterialType.Default) return viaLut as MaterialType;
-		// LUT hit for Default could still be a virtual of glass/water if the
-		// LUT range missed it — fall through to the source check below.
 	}
 	const source = getSourceBlockId(id);
 	if (
@@ -243,15 +177,9 @@ export function getMaterialType(blockId: number): MaterialType {
 	return MaterialType.Default;
 }
 
-// ---------------------------------------------------------------------------
-// Shape metadata derivation (shared by every cache accessor)
-// ---------------------------------------------------------------------------
 
 const EPS = 1e-6;
 
-/**
- * Empty shape info singleton to avoid reallocating identical objects.
- */
 const EMPTY_SHAPE_INFO: BlockShapeInfo = {
 	isCube: false,
 	isSliceCompatible: false,
@@ -266,11 +194,6 @@ type FaceRect = {
 	v1: number;
 };
 
-/**
- * Pre-allocated FaceRect pool to avoid per-push allocations.
- * Safe because computeClosedFaceMaskFromBoxes reads all rects
- * before the pool is reused.
- */
 const FACE_RECT_POOL: FaceRect[] = [];
 for (let i = 0; i < 64; i++) {
 	FACE_RECT_POOL.push({ u0: 0, u1: 0, v0: 0, v1: 0 });
@@ -281,7 +204,6 @@ function obtainFaceRect(): FaceRect {
 	if (_faceRectPoolIndex < FACE_RECT_POOL.length) {
 		return FACE_RECT_POOL[_faceRectPoolIndex++];
 	}
-	// Overflow: allocate (should not happen in practice)
 	const r: FaceRect = { u0: 0, u1: 0, v0: 0, v1: 0 };
 	FACE_RECT_POOL.push(r);
 	_faceRectPoolIndex++;
@@ -295,7 +217,6 @@ function resetFaceRectPool(): void {
 const _uEdgesScratch: number[] = [0, 1];
 const _vEdgesScratch: number[] = [0, 1];
 
-// PERF: Module-level FaceRect arrays reused across computeClosedFaceMaskFromBoxes calls.
 const pxArr: FaceRect[] = [];
 const nxArr: FaceRect[] = [];
 const pyArr: FaceRect[] = [];
@@ -303,16 +224,10 @@ const nyArr: FaceRect[] = [];
 const pzArr: FaceRect[] = [];
 const nzArr: FaceRect[] = [];
 
-/**
- * Clamp to [0,1]
- */
 function clamp01(v: number): number {
 	return Math.min(1, Math.max(0, v));
 }
 
-/**
- * Push a rectangle into a list (clamped, ordered, non-degenerate).
- */
 function pushRect(
 	rects: FaceRect[],
 	u0: number,
@@ -335,36 +250,24 @@ function pushRect(
 	rects.push(r);
 }
 
-/**
- * Returns true if the rect union fully covers [0,1]x[0,1].
- *
- * PERF: Optimized for small N (typical block shapes have 1-3 rects per face).
- * Uses direct geometric checks instead of the general O(n²) edge-sweep
- * algorithm for the common cases.
- */
 function doesRectUnionCoverUnitSquare(rects: FaceRect[]): boolean {
 	const n = rects.length;
 	if (n === 0) return false;
 
-	// Fast path: single rect must cover [0,1]x[0,1]
 	if (n === 1) {
 		const r = rects[0];
 		if (!r) return false;
 		return r.u0 <= EPS && r.u1 >= 1 - EPS && r.v0 <= EPS && r.v1 >= 1 - EPS;
 	}
 
-	// Fast path: two rects — check if either fully covers, or if they
-	// partition the square along one axis (horizontal or vertical split).
 	if (n === 2) {
 		const a = rects[0];
 		const b = rects[1];
 		if (!a || !b) return false;
-		// Single rect covers everything
 		if (a.u0 <= EPS && a.u1 >= 1 - EPS && a.v0 <= EPS && a.v1 >= 1 - EPS)
 			return true;
 		if (b.u0 <= EPS && b.u1 >= 1 - EPS && b.v0 <= EPS && b.v1 >= 1 - EPS)
 			return true;
-		// Vertical split: a covers left, b covers right
 		if (
 			a.v0 <= EPS &&
 			a.v1 >= 1 - EPS &&
@@ -375,7 +278,6 @@ function doesRectUnionCoverUnitSquare(rects: FaceRect[]): boolean {
 			b.u1 >= 1 - EPS
 		)
 			return true;
-		// Horizontal split: a covers bottom, b covers top
 		if (
 			a.u0 <= EPS &&
 			a.u1 >= 1 - EPS &&
@@ -386,12 +288,9 @@ function doesRectUnionCoverUnitSquare(rects: FaceRect[]): boolean {
 			b.v1 >= 1 - EPS
 		)
 			return true;
-		// L-shaped: check all 4 corners are covered by either rect
 		return doesTwoRectsCoverUnitSquare(a, b);
 	}
 
-	// Fast path: 3-4 rects — check if any single rect covers everything
-	// (common for cross/fence shapes with a full-cover face)
 	for (let i = 0; i < n; i++) {
 		const r = rects[i];
 		if (!r) continue;
@@ -399,9 +298,6 @@ function doesRectUnionCoverUnitSquare(rects: FaceRect[]): boolean {
 			return true;
 	}
 
-	// General case (5+ rects or complex 3-4 rect arrangements):
-	// Use edge-sweep algorithm. Bounded by at most 10 edges per axis
-	// (2 origin + 2 per rect), so O(10² × N) = O(N) effectively.
 	return doesRectUnionCoverUnitSquareGeneral(rects);
 }
 
@@ -412,9 +308,7 @@ const CORNERS: ReadonlyArray<readonly [number, number]> = [
 	[1, 1],
 ];
 
-/** Check if two L/T-shaped rects cover the unit square. */
 function doesTwoRectsCoverUnitSquare(a: FaceRect, b: FaceRect): boolean {
-	// All 4 corners of [0,1]x[0,1] must be covered by at least one rect.
 	for (const [u, v] of CORNERS) {
 		const inA =
 			u >= a.u0 - EPS && u <= a.u1 + EPS && v >= a.v0 - EPS && v <= a.v1 + EPS;
@@ -422,18 +316,11 @@ function doesTwoRectsCoverUnitSquare(a: FaceRect, b: FaceRect): boolean {
 			u >= b.u0 - EPS && u <= b.u1 + EPS && v >= b.v0 - EPS && v <= b.v1 + EPS;
 		if (!inA && !inB) return false;
 	}
-	// Corners covered — for convex shapes this is sufficient, but we need
-	// to also verify the center edge isn't missed. Check the intersection
-	// of the two rects' coverage on each edge.
-	// Actually for the unit square with only 2 rects, if all 4 corners
-	// are covered AND the rects overlap or touch, the full square is covered.
-	// Verify overlap/touch on at least one axis:
 	const uOverlap = Math.min(a.u1, b.u1) - Math.max(a.u0, b.u0) >= -EPS;
 	const vOverlap = Math.min(a.v1, b.v1) - Math.max(a.v0, b.v0) >= -EPS;
 	return uOverlap || vOverlap;
 }
 
-/** General edge-sweep coverage check for complex multi-rect arrangements. */
 function doesRectUnionCoverUnitSquareGeneral(rects: FaceRect[]): boolean {
 	_uEdgesScratch.length = 2;
 	_uEdgesScratch[0] = 0;
@@ -481,18 +368,10 @@ function doesRectUnionCoverUnitSquareGeneral(rects: FaceRect[]): boolean {
 	return true;
 }
 
-/**
- * Compute which voxel faces are fully closed by the transformed shape boxes.
- *
- * IMPORTANT:
- * We honor each transformed box's faceMask, so a face only contributes to closure
- * if that box actually exposes that face.
- */
 function computeClosedFaceMaskFromBoxes(boxes: readonly ShapeBounds[]): number {
 	if (boxes.length === 0) return 0;
 
 	resetFaceRectPool();
-	// PERF: Reuse module-level arrays instead of allocating 6 new arrays per call.
 	pxArr.length = 0;
 	nxArr.length = 0;
 	pyArr.length = 0;
@@ -505,7 +384,6 @@ function computeClosedFaceMaskFromBoxes(boxes: readonly ShapeBounds[]): number {
 		const max = box.max;
 		const faceMask = box.faceMask;
 
-		// +X / -X faces map to YZ
 		if ((faceMask & FACE_PX) !== 0 && max[0] >= 1 - EPS) {
 			pushRect(pxArr, min[1], max[1], min[2], max[2]);
 		}
@@ -513,7 +391,6 @@ function computeClosedFaceMaskFromBoxes(boxes: readonly ShapeBounds[]): number {
 			pushRect(nxArr, min[1], max[1], min[2], max[2]);
 		}
 
-		// +Y / -Y faces map to XZ
 		if ((faceMask & FACE_PY) !== 0 && max[1] >= 1 - EPS) {
 			pushRect(pyArr, min[0], max[0], min[2], max[2]);
 		}
@@ -521,7 +398,6 @@ function computeClosedFaceMaskFromBoxes(boxes: readonly ShapeBounds[]): number {
 			pushRect(nyArr, min[0], max[0], min[2], max[2]);
 		}
 
-		// +Z / -Z faces map to XY
 		if ((faceMask & FACE_PZ) !== 0 && max[2] >= 1 - EPS) {
 			pushRect(pzArr, min[0], max[0], min[1], max[1]);
 		}
@@ -541,9 +417,6 @@ function computeClosedFaceMaskFromBoxes(boxes: readonly ShapeBounds[]): number {
 	return mask;
 }
 
-/**
- * Helper: check whether the transformed runtime shape is a full unit cube.
- */
 function isFullCubeFromBoxes(
 	shapeBoxCount: number,
 	boxes: readonly ShapeBounds[],
@@ -565,16 +438,6 @@ function isFullCubeFromBoxes(
 	);
 }
 
-/**
- * Determine whether a packed block can safely participate in the fast greedy path.
- *
- * Greedy-compatible means:
- * - full cubes
- * - slice-compatible full-box shapes (slab-style shapes)
- *
- * Everything else (stairs, panes, fences, torches, crosses, sheets, etc.)
- * should be emitted in a separate custom-shape pass.
- */
 function isGreedyCompatibleFromShape(
 	blockId: number,
 	packedBlock: number,
@@ -585,12 +448,10 @@ function isGreedyCompatibleFromShape(
 
 	const shape = getShapeForBlockId(blockId);
 
-	// Full cube is always greedy-compatible.
 	if (shapeInfo.isCube) {
 		return true;
 	}
 
-	// Slice-compatible full-box shape (slab-style) is also greedy-compatible.
 	if (
 		shape.usesSliceState &&
 		shape.boxes.length === 1 &&
@@ -609,14 +470,6 @@ function isGreedyCompatibleFromShape(
 	return false;
 }
 
-/**
- * Build the full cached entry for a packed block:
- *   - Uint32 entry (ready | isCube | id | flags)
- *   - shape info + runtime boxes (parallel arrays)
- *
- * Every cache accessor funnels through here, so each derived value is
- * computed exactly once per packed value.
- */
 function buildEntry(packed: number): number {
 	const id = unpackBlockId(packed);
 	const blockState = unpackBlockState(packed);
@@ -624,9 +477,6 @@ function buildEntry(packed: number): number {
 	const boxes = getTransformedShapeBoxes(id, blockState);
 	const materialType = getMaterialType(id);
 
-	// Glass/water (including virtual stairs/slabs/...) are fully
-	// non-occluding like the base glass cube: closedMask 0 so neighbours
-	// never cull against them and light passes through.
 	const isGlassOrWater = materialType === MaterialType.WaterOrGlass;
 
 	const shapeInfo: BlockShapeInfo = {
@@ -676,11 +526,6 @@ function buildEntry(packed: number): number {
 	return entry | 0;
 }
 
-/**
- * Fetch the stored Uint32 entry for a packed value (building it on first
- * access). Returns 0 only for air (packed === 0) or unknown overflow keys
- * are handled via buildEntry above, so callers can treat 0 as "air".
- */
 function getEntry(packed: number): number {
 	if (!packed) return 0;
 
@@ -695,26 +540,13 @@ function getEntry(packed: number): number {
 	return buildEntry(packed);
 }
 
-// Entry bit layout exported for direct typed-array decoding in hot paths:
-//   flags = entry & 0xffff, id = (entry >>> 16) & 0x3ff, isCube bit 30.
 export const ENTRY_IS_CUBE = FIC_ISCUBE;
 
-/**
- * Full raw entry (ready | isCube | id | flags) — one probe gives hot paths
- * every per-block scalar without touching BlockShapeInfo objects.
- */
 export function getFullBlockEntry(packed: number): number {
 	return getEntry(packed);
 }
 
-// ---------------------------------------------------------------------------
-// Public accessors — each is a single cache probe
-// ---------------------------------------------------------------------------
 
-/**
- * Combined flags + id lookup — the hot path. Flags in the low 16 bits,
- * id in bits 16-25. Returns 0 only for air (packed === 0).
- */
 export function getCachedFlagsAndId(packed: number): number {
 	return getEntry(packed) & (FIC_FLAGS_MASK | FIC_ID_MASK);
 }
@@ -748,9 +580,6 @@ export function isGreedyCompatiblePackedBlock(packed: number): boolean {
 	return (getEntry(packed) & FLAG_GREEDY) !== 0;
 }
 
-/**
- * Runtime shape metadata consumed by the greedy/face/AO pipeline.
- */
 export function getShapeInfo(packed: number): BlockShapeInfo {
 	if (!packed) return EMPTY_SHAPE_INFO;
 
@@ -769,9 +598,6 @@ export function getShapeInfo(packed: number): BlockShapeInfo {
 	return SHAPES_OVERFLOW.get(packed) ?? EMPTY_SHAPE_INFO;
 }
 
-/**
- * Public runtime-box accessor with dense cache + sparse overflow fallback.
- */
 export function getRuntimeShapeBoxes(packed: number): readonly ShapeBounds[] {
 	if (!packed) return [];
 

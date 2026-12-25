@@ -1,8 +1,3 @@
-/**
- * Shared tabbed settings shell used by the main-menu Options screen and the
- * in-game pause Settings panel. Categories become tabs across the top with a
- * single scrollable panel below, like a typical game options menu.
- */
 
 import "@/style/settings-tabs.css";
 
@@ -12,13 +7,10 @@ export interface SettingsTabDefinition {
 }
 
 export interface SettingsTabs {
-	/** Wrapper containing the tab bar and the panel body. */
 	readonly element: HTMLElement;
 	readonly tabBar: HTMLElement;
 	readonly body: HTMLElement;
-	/** Panel element for a tab id (falls back to the first tab). */
 	readonly panel: (id: string) => HTMLElement;
-	/** Activate a tab by id. */
 	readonly select: (id: string) => void;
 }
 

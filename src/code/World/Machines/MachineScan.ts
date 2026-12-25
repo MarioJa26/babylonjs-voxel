@@ -1,15 +1,3 @@
-/**
- * Chunk-sliced discovery of machine blocks.
- *
- * Every loaded chunk in range is scanned ONCE (a few Y layers per frame) and
- * remembered. It is rescanned only when something invalidates it: a machine
- * is placed in it, or the player leaves and returns. This replaces an endless
- * world sweep that re-read the whole volume forever.
- *
- * Also owns block-presence validation: once discovered, a machine stays
- * tracked for the session, so the only thing that retires it is its block
- * actually being gone - never distance.
- */
 
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
@@ -41,24 +29,14 @@ import {
 	tracked,
 } from "./MachineState";
 
-/** Largest discovery/marker radius the settings allow. */
 const MAX_SCAN_RADIUS = 128;
 
-/**
- * Active scan radius from the persisted setting (8..128 blocks): the range in
- * which chunks are discovered.
- */
 function scanRadius(): number {
 	const value = SETTING_PARAMS.MACHINE_SCAN_RADIUS;
 	if (!Number.isFinite(value)) return 32;
 	return Math.max(8, Math.min(MAX_SCAN_RADIUS, Math.round(value)));
 }
 
-/**
- * Radius for belt item markers (0 = off). Independent of the simulation
- * radius: chunks are tracked out to whichever radius is larger, machines tick
- * everywhere once tracked, markers only render within this one.
- */
 export function markerRadius(): number {
 	const value = SETTING_PARAMS.BELT_MARKER_RADIUS;
 	if (!Number.isFinite(value)) return 32;
@@ -68,7 +46,6 @@ export function markerRadius(): number {
 const scannedChunks = new Set<string>();
 const pendingChunks: string[] = [];
 const pendingChunkSet = new Set<string>();
-/** Y layers scanned per frame (each layer is one 32x32 block sweep). */
 const SCAN_LAYERS_PER_FRAME = 8;
 let scanJob: {
 	key: string;
@@ -81,7 +58,6 @@ let lastEnqueueChunk = "";
 let lastEnqueueRadius = -1;
 let enqueueRetryTimer = 0;
 
-/** Block-presence re-validation cadence for tracked machines (seconds). */
 const VALIDATE_INTERVAL_SEC = 1;
 let validationTimer = 0;
 
@@ -90,12 +66,6 @@ export function chunkKeyOf(x: number, y: number, z: number): string {
 	return `${Math.floor(x / size)},${Math.floor(y / size)},${Math.floor(z / size)}`;
 }
 
-/**
- * Queue every loaded chunk in range that has not been scanned yet.
- *
- * Runs only when the player's chunk changes (plus explicit invalidation):
- * scanning is per chunk now, so standing still needs no re-enqueue.
- */
 function maybeEnqueueChunks(
 	px: number,
 	py: number,
@@ -104,13 +74,8 @@ function maybeEnqueueChunks(
 ): void {
 	const size = Chunk.SIZE;
 	const playerChunk = `${Math.floor(px / size)},${Math.floor(py / size)},${Math.floor(pz / size)}`;
-	// Track out to the larger of the two radii: markers can extend past the
-	// discovery radius.
 	const r = Math.max(scanRadius(), markerRadius());
 
-	// Re-offer once a second even while standing still: chunks (LOD 0 and 1,
-	// which keep voxel data) finish streaming in after the first enqueue, and
-	// their machines must be discovered without the player moving.
 	enqueueRetryTimer -= dtSec;
 	if (
 		playerChunk === lastEnqueueChunk &&
@@ -122,11 +87,7 @@ function maybeEnqueueChunks(
 	enqueueRetryTimer = 1;
 	lastEnqueueChunk = playerChunk;
 	lastEnqueueRadius = r;
-	// No topology invalidation here: a machine that is actually discovered
-	// marks the set changed itself (scanChunkStep). Marking on every enqueue
-	// rebuilt the whole belt graph once a second for nothing.
 
-	// Snapshot loaded chunk ids once per enqueue (at most once a second).
 	const loadedChunkIds = new Set<bigint>();
 	for (const chunk of Chunk.loadedChunks) loadedChunkIds.add(chunk.id);
 	const cx0 = Math.floor((px - r) / size);
@@ -141,9 +102,6 @@ function maybeEnqueueChunks(
 			for (let cx = cx0; cx <= cx1; cx++) {
 				const k = `${cx},${cy},${cz}`;
 				if (scannedChunks.has(k) || pendingChunkSet.has(k)) continue;
-				// Loaded check by chunk identity: a block probe returns 0 both
-				// for air and for unloaded chunks, so it would mark a chunk as
-				// scanned before it loaded and hide its machines forever.
 				if (!loadedChunkIds.has(packCoords(cx, cy, cz))) continue;
 				pendingChunkSet.add(k);
 				pendingChunks.push(k);
@@ -151,8 +109,6 @@ function maybeEnqueueChunks(
 		}
 	}
 
-	// Nearest chunks first: the factory you are standing in registers at
-	// once instead of after every far chunk.
 	const distanceSq = (chunkKey: string): number => {
 		const [cx, cy, cz] = chunkKey.split(",").map(Number);
 		const dx = cx * size + size / 2 - px;
@@ -167,7 +123,6 @@ function maybeEnqueueChunks(
 	);
 }
 
-/** Scan one Y layer of the current chunk job (one chunk at a time). */
 function scanChunkStep(): void {
 	if (scanJob === null) {
 		const next = pendingChunks.shift();
@@ -201,9 +156,6 @@ function scanChunkStep(): void {
 			const k = key(x, y, z);
 			if (tracked.has(k)) continue;
 
-			// Facing comes from the block: directional belts encode it in the
-			// id (arrow baked per direction), everything else in block state
-			// (the machine shape rotates with it).
 			const record = getMachineRecord(x, y, z, kind);
 			record.facing = (beltFacingForBlock(blockId) ??
 				splitterFacingForBlock(blockId) ??
@@ -221,13 +173,11 @@ function scanChunkStep(): void {
 	}
 }
 
-/** Drop a chunk from the scanned set so the next enqueue rescans it. */
 function invalidateChunkKey(chunkKey: string): void {
 	scannedChunks.delete(chunkKey);
 	lastEnqueueChunk = "";
 }
 
-/** Force a chunk to be rescanned (a machine was just placed in it). */
 export function invalidateMachineChunkAt(
 	x: number,
 	y: number,
@@ -241,13 +191,8 @@ export function invalidateMachineChunkAt(
 	}
 }
 
-// ─── Machine hosts (boats) ───
-// A host registers itself when created (BoatChunk constructor). The runtime
-// subscribes once per host, scans its local block grid and then follows its
-// block changes. Host machine records live with the host, not in the store.
 
 const hostUnsubscribes = new Map<MachineHost, () => void>();
-/** Scratch address for host coordinate conversion (never retained). */
 const hostAddress: MachineAddress = {
 	host: null,
 	x: 0,
@@ -295,7 +240,6 @@ function addHostMachine(
 	);
 }
 
-/** One-time full scan of a host's block grid (32^3, only on creation). */
 function scanHost(host: MachineHost): void {
 	for (let ly = 0; ly < Chunk.SIZE; ly++) {
 		for (let lz = 0; lz < Chunk.SIZE; lz++) {
@@ -315,7 +259,6 @@ function scanHost(host: MachineHost): void {
 	}
 }
 
-/** A block was placed/broken/rotated on a host: follow it. */
 function onHostBlockChanged(
 	host: MachineHost,
 	lx: number,
@@ -340,7 +283,6 @@ function onHostBlockChanged(
 
 	if (existing !== undefined) {
 		if (existing.kind === kind) {
-			// Rotation or same-machine swap: keep the record, update the block.
 			existing.blockId = blockId;
 			existing.record.facing = (beltFacingForBlock(blockId) ??
 				blockState & 3) as typeof existing.record.facing;
@@ -348,7 +290,6 @@ function onHostBlockChanged(
 			markBeltTopologyDirty();
 			return;
 		}
-		// A different machine kind: the old record does not apply.
 		host.forgetHostMachineRecord(lx, ly, lz);
 		tracked.delete(k);
 	}
@@ -367,7 +308,6 @@ function syncMachineHosts(): void {
 		);
 		scanHost(host);
 	}
-	// Drop hosts that were disposed (delete while iterating is safe).
 	for (const host of hostUnsubscribes.keys()) {
 		if (isMachineHostRegistered(host)) continue;
 		hostUnsubscribes.get(host)?.();
@@ -375,7 +315,6 @@ function syncMachineHosts(): void {
 	}
 }
 
-/** Machines validated per frame; a full pass takes ceil(N / this) frames. */
 const PRUNE_PER_FRAME = 256;
 let pruneIter: Iterator<TrackedMachine> | null = null;
 let pruneLoaded: Set<bigint> | null = null;
@@ -391,18 +330,6 @@ function isChunkLoadedNow(chunkId: bigint): boolean {
 	return false;
 }
 
-/**
- * Retire machines whose block is gone.
- *
- * Unloaded chunks read as air: validation skips them, or every machine in an
- * unloaded chunk would be mistaken for a broken one.
- *
- * Time-sliced: a pass starts once a second but only PRUNE_PER_FRAME machines
- * are checked per frame, so a large factory does not spend one frame checking
- * every block. The loaded-chunk snapshot is taken at the start of a pass, so a
- * "block is gone" verdict is re-checked against the live chunk list before
- * anything is forgotten (a chunk can unload mid-pass).
- */
 function prune(dtSec: number): void {
 	if (pruneIter === null) {
 		if (tracked.size === 0) return;
@@ -425,7 +352,6 @@ function prune(dtSec: number): void {
 		}
 		const machine = step.value;
 
-		// Host machines (boats) validate against the host grid, not chunks.
 		if (machine.host !== null) {
 			const host = machine.host;
 			if (
@@ -441,7 +367,6 @@ function prune(dtSec: number): void {
 			continue;
 		}
 
-		// Position never changes, so the packed chunk id is computed once.
 		let chunkId = machine.chunkId;
 		if (chunkId === null) {
 			chunkId = packCoords(
@@ -451,7 +376,6 @@ function prune(dtSec: number): void {
 			);
 			machine.chunkId = chunkId;
 		}
-		// Unloaded chunks read as air, not as a broken block.
 		if (!loaded.has(chunkId)) continue;
 
 		if (
@@ -462,32 +386,23 @@ function prune(dtSec: number): void {
 		if (!isChunkLoadedNow(chunkId)) continue;
 
 		forgetMachine(machine.x, machine.y, machine.z);
-		// Deleting the entry under a live Map iterator is safe.
 		tracked.delete(machine.key);
 		markTrackedSetChanged();
 	}
 }
 
-/**
- * One frame of discovery: enqueue new chunks, scan a few layers, validate.
- */
 export function updateMachineScan(
 	px: number,
 	py: number,
 	pz: number,
 	dtSec: number,
 ): void {
-	// Boats register themselves; follow any that appeared or were disposed.
 	syncMachineHosts();
 	maybeEnqueueChunks(px, py, pz, dtSec);
-	// Several layers per frame: a 32-layer chunk then registers in a few
-	// frames instead of half a second, which is what made machines take
-	// forever to appear at larger radii.
 	for (let i = 0; i < SCAN_LAYERS_PER_FRAME; i++) scanChunkStep();
 	prune(dtSec);
 }
 
-/** Forget every chunk scanned so far (world reload / teardown). */
 export function clearScanState(): void {
 	for (const unsubscribe of hostUnsubscribes.values()) unsubscribe();
 	hostUnsubscribes.clear();

@@ -4,27 +4,20 @@ import type { SavedChunkEntityData } from "@/code/World/Core/WorldStorage";
 export interface Mob {
 	position: Vec3;
 
-	/** Facing angle around Y in radians; rotates with wandering AI. */
 	readonly facingYaw: number;
 
-	/** Half-extents of the mob's hit box, matching its visual body. */
 	readonly hitHalfExtents: Vec3;
 
 	hp: number;
 	maxHp: number;
 	readonly mobType: string;
 
-	/**
-	 * False for player-spawned mobs. Set before registration and treated as
-	 * immutable while the mob remains in the registry.
-	 */
 	countsTowardMobCap: boolean;
 
 	takeDamage(amount: number, impactPosition?: Vec3): void;
 	setPlayerPosition(pos: Vec3): void;
 	dispose(): void;
 
-	/** True once disposed; stuck projectiles stop following after this. */
 	readonly isDisposed: boolean;
 
 	serializeForChunkReload(): SavedChunkEntityData | null;
@@ -39,32 +32,14 @@ export type MobSpawnConfig = {
 	despawnable?: boolean;
 	spawnYOffset?: number;
 
-	/**
-	 * Natural spawning only runs at night and skips the daylight skylight
-	 * gate. Spawn eggs ignore this setting.
-	 */
 	nightSpawn?: boolean;
 
-	/**
-	 * May also spawn underground in caves (dark solid floors) while the
-	 * player is in cave mode, regardless of the surface day/night cycle.
-	 */
 	caveSpawn?: boolean;
 
-	/**
-	 * Natural spawning only runs during the day. Spawn eggs ignore this
-	 * setting.
-	 */
 	daySpawn?: boolean;
 
-	/**
-	 * The spawn finder selects a mid-air cell rather than scanning ground.
-	 */
 	airSpawn?: boolean;
 
-	/**
-	 * Number of members created by a group-spawn event.
-	 */
 	flockSize?: {
 		min: number;
 		max: number;
@@ -112,26 +87,13 @@ export class MobRegistry {
 	#configs = new Map<string, MobSpawnConfig>();
 	#allMobs = new Set<Mob>();
 
-	/** Includes both natural and player-spawned mobs. */
 	#countsByType = new Map<string, number>();
 
-	/** Includes only mobs that count toward natural spawn caps. */
 	#naturalCountsByType = new Map<string, number>();
 	#naturalTotal = 0;
 
-	/**
-	 * Collision-free spatial hierarchy:
-	 *
-	 * cell X -> cell Y -> cell Z -> mobs
-	 */
 	#spatialGrid: SpatialGrid = new Map();
 
-	/**
-	 * Tracks the cell in which each mob is currently indexed.
-	 *
-	 * This makes removal reliable even when the mob's current position differs
-	 * from the position at which it was inserted.
-	 */
 	#indexedCells = new Map<Mob, CellPosition>();
 
 	register(config: MobSpawnConfig): void {
@@ -177,12 +139,6 @@ export class MobRegistry {
 		}
 	}
 
-	/**
-	 * Update a mob's spatial membership after its position changes.
-	 *
-	 * Calls that remain inside the same spatial cell perform no map mutation,
-	 * so this may safely be called after every movement update.
-	 */
 	updateMobPosition(mob: Mob): void {
 		const previous = this.#indexedCells.get(mob);
 
@@ -200,10 +156,6 @@ export class MobRegistry {
 
 		this.#removeFromCell(mob, previous.x, previous.y, previous.z);
 
-		/*
-		 * External movement logic could theoretically unregister the mob while
-		 * its position is being changed. Do not reinsert an unregistered mob.
-		 */
 		if (this.#allMobs.has(mob)) {
 			this.#insertIntoCell(mob, nextX, nextY, nextZ);
 		}
@@ -280,16 +232,11 @@ export class MobRegistry {
 		return this.#allMobs.size;
 	}
 
-	/** Number of mobs that count toward the natural mob cap. */
 	getNaturalTotal(): number {
 		return this.#naturalTotal;
 	}
 
 	disposeAll(): void {
-		/*
-		 * Avoid allocating `[...this.#allMobs]`. Fetching one mob at a time is
-		 * also safe when Mob.dispose() calls removeMob().
-		 */
 		while (this.#allMobs.size > 0) {
 			const result = this.#allMobs.values().next();
 
@@ -299,10 +246,6 @@ export class MobRegistry {
 
 			const mob = result.value;
 
-			/*
-			 * Delete first to guarantee forward progress even if this mob's
-			 * dispose implementation does not unregister itself.
-			 */
 			this.#allMobs.delete(mob);
 			mob.dispose();
 		}
@@ -320,10 +263,6 @@ export class MobRegistry {
 		let totalWeight = 0;
 		let fallback: MobSpawnConfig | null = null;
 
-		/*
-		 * First pass calculates the total without allocating an eligible
-		 * configuration array.
-		 */
 		for (const config of this.#configs.values()) {
 			const naturalCount = this.#naturalCountsByType.get(config.mobType) ?? 0;
 
@@ -345,10 +284,6 @@ export class MobRegistry {
 
 		let roll = Math.random() * totalWeight;
 
-		/*
-		 * Second pass performs weighted selection using constant temporary
-		 * memory.
-		 */
 		for (const config of this.#configs.values()) {
 			const naturalCount = this.#naturalCountsByType.get(config.mobType) ?? 0;
 
@@ -367,10 +302,6 @@ export class MobRegistry {
 			}
 		}
 
-		/*
-		 * Floating-point accumulation can theoretically leave a tiny positive
-		 * remainder after the second pass.
-		 */
 		return fallback;
 	}
 

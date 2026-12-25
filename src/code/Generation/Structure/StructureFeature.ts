@@ -10,11 +10,6 @@ import {
 } from "./RegionFeature";
 import { Structure, type StructureData } from "./Structure";
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const STRUCTURE_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 584661329,
@@ -24,14 +19,12 @@ export const STRUCTURE_REGION: RegionConfig = {
 };
 
 export class StructureSpawnerFeature implements IWorldFeature {
-	// Opulent House is 4 tall, placed at surface. Keep margin for neighbor surface range.
 	public readonly verticalBounds = {
 		minWorldY: -200,
 		maxWorldY: 500,
 	};
 
 	private static structures: Map<string, Structure> = new Map();
-	// PERF: Cached keys array — avoids Array.from() allocation on every generate() call.
 	private static structureNames: string[] = [];
 
 	constructor() {

@@ -46,14 +46,6 @@ export type InFlightProcessState = {
 	validLoadBatch: QueuedChunkRequest[];
 	nearRequests: QueuedChunkRequest[];
 	farRequests: QueuedChunkRequest[];
-	/**
-	 * Raw storage blobs for the near (voxel-bearing) requests.
-	 *
-	 * Blobs, not decoded data: the decode is a full chunk-volume copy, and
-	 * doing it inside the storage read produced one unbounded main-thread task
-	 * per batch. The decode happens in the apply stage, under the frame
-	 * budget, one chunk at a time.
-	 */
 	nearLoadedDataMap: Map<bigint, Uint8Array>;
 	farLoadedDataMap: Map<bigint, SavedChunkData>;
 	applyLoadedIndex: number;
@@ -63,19 +55,9 @@ export type InFlightProcessState = {
 
 	hydrateIds: bigint[];
 	hydrateChunks: Chunk[];
-	/** Raw storage blobs for the hydration requests — see nearLoadedDataMap. */
 	hydrateMap: Map<bigint, Uint8Array>;
 	hydrateIndex: number;
 
-	/**
-	 * Hydration targets skipped because the Chunk object they referenced had
-	 * been disposed and recycled onto different coordinates while the storage
-	 * read was in flight.
-	 *
-	 * Should be zero in normal operation. A rising count means chunks are being
-	 * unloaded faster than hydration resolves, which is the same pressure that
-	 * produces orphan chunks — worth surfacing rather than silently dropping.
-	 */
 	hydrationRecycledDrops: number;
 };
 
@@ -87,19 +69,10 @@ export type ChunkLoadingDebugStats = {
 	frameBudgetMs: number;
 	lastProcessMs: number;
 	totalProcessLoops: number;
-	// Orphan sweep (ChunkStreamingController.sweepOrphanedChunks): chunks that
-	// wanted to load but had lost their request, re-queued by the safety net.
-	// A non-zero "last" while the player is not moving means the streaming
-	// controller is dropping requests; "total" climbing steadily is the stall.
 	lastOrphanRescued: number;
 	totalOrphanRescued: number;
-	// Size of the orphan candidate set, which is now exactly what the sweep
-	// inspects. Should hover near zero; its cost replaces an O(all chunks) walk.
 	orphanCandidates: number;
 	totalOrphanCandidatesInspected: number;
-	// Hydration writes skipped because the Chunk object was recycled onto
-	// different coordinates mid-read. Zero in normal operation; a climbing total
-	// means unloads are outrunning hydration.
 	hydrationRecycledDrops: number;
 	lastLoadedFromStorage: number;
 	lastGenerated: number;

@@ -1,11 +1,3 @@
-// ---------------------------------------------------------------------------
-// DispatchAccounting: per-worker dispatch counters (extracted from
-// ChunkWorkerPool — Step 3a of the God-class split).
-//
-// Owns the per-worker dispatch counts, the recent-dispatch ring, and the
-// last-tick / total dispatch tallies. The pool keeps all other debug counters;
-// this class only tracks who was dispatched when.
-// ---------------------------------------------------------------------------
 import { RingBuffer } from "../DataStructures/RingBuffer";
 
 export class DispatchAccounting {
@@ -18,7 +10,6 @@ export class DispatchAccounting {
 		this.ring = new RingBuffer<number>(ringSize);
 	}
 
-	/** Called once per constructed worker to keep counts aligned by index. */
 	addWorker(): void {
 		this.counts.push(0);
 	}
@@ -32,7 +23,6 @@ export class DispatchAccounting {
 		this.ring.push(workerIndex);
 	}
 
-	/** End-of-tick bookkeeping: last-tick count + running total. */
 	commitTick(dispatchedThisTick: number): void {
 		this.lastCount = dispatchedThisTick;
 		this.totalCount += dispatchedThisTick;

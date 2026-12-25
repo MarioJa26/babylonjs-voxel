@@ -20,11 +20,6 @@ const SIZE3 = SIZE2 * SIZE;
 const TOP_LOCAL_Y = SIZE - 1;
 const MIN_GENERATION_WORLD_Y = 32;
 
-/*
- * Always large enough to hold one seed for every chunk cell.
- *
- * SIZE3 is normally 32³ = 32,768, so this produces a 32,768-entry queue.
- */
 const SEED_CAPACITY = Math.max(8, 1 << (32 - Math.clz32(SIZE3 - 1)));
 
 const STORAGE_UNREADABLE = 0;
@@ -43,10 +38,6 @@ export function seedSunlight(
 	uniformBlockId: number,
 	canReadBlocks: boolean,
 ): { length: number; seeds: Uint16Array } {
-	/*
-	 * The result must own a compact buffer, so this working queue is allocated
-	 * at maximum capacity and trimmed once at the end.
-	 */
 	const seedQueue = new Uint16Array(SEED_CAPACITY);
 
 	const worldBaseX = chunk.chunkX * SIZE;
@@ -61,11 +52,6 @@ export function seedSunlight(
 	const useGeneratorHeight =
 		!hasLoadedAbove && topWorldY >= MIN_GENERATION_WORLD_Y;
 
-	/*
-	 * When there is no loaded chunk above, cells below the generation floor
-	 * are not processed. Compute the lower local bound once instead of checking
-	 * worldBaseY + y during every Y iteration.
-	 */
 	const minimumLocalY = hasLoadedAbove
 		? 0
 		: Math.max(0, MIN_GENERATION_WORLD_Y - worldBaseY);
@@ -77,9 +63,6 @@ export function seedSunlight(
 		};
 	}
 
-	/*
-	 * Resolve the block storage representation once.
-	 */
 	let storageMode = STORAGE_UNREADABLE;
 	let directU8: Uint8Array | null = null;
 	let directU16: Uint16Array | null = null;
@@ -108,11 +91,6 @@ export function seedSunlight(
 	for (let x = 0; x < SIZE; x++) {
 		const worldX = worldBaseX + x;
 
-		/*
-		 * Y changes the flattened index by SIZE. Since SIZE is 32 and therefore
-		 * even, every block in one vertical palette column uses the same nibble:
-		 * even X uses the low nibble, odd X uses the high nibble.
-		 */
 		const paletteShift = (x & 1) << 2;
 
 		for (let z = 0; z < SIZE; z++) {
@@ -122,9 +100,6 @@ export function seedSunlight(
 			if (loadedAbove !== undefined) {
 				const aboveBlockPacked = loadedAbove.getBlockPacked(x, 0, z);
 
-				/*
-				 * Light enters this chunk through the above cell's lower face.
-				 */
 				if (isTransparent(aboveBlockPacked, 1, -1)) {
 					incomingSkyLight = loadedAbove.getSkyLight(x, 0, z);
 
@@ -142,11 +117,6 @@ export function seedSunlight(
 				}
 			}
 
-			/*
-			 * Flattening order:
-			 *
-			 * index = x + y * SIZE + z * SIZE²
-			 */
 			let index = x + z * SIZE2 + TOP_LOCAL_Y * SIZE;
 
 			for (let y = TOP_LOCAL_Y; y >= minimumLocalY; y--, index -= SIZE) {
@@ -161,11 +131,6 @@ export function seedSunlight(
 						const byte = paletteBlocks![index >>> 1];
 						const paletteIndex = (byte >>> paletteShift) & 0x0f;
 
-						/*
-						 * Preserve the original behavior for valid palette
-						 * indices. The fallback prevents undefined from flowing
-						 * into block decoding when cache data is malformed.
-						 */
 						blockPacked = palette![paletteIndex] ?? 0;
 						break;
 					}
@@ -183,9 +148,6 @@ export function seedSunlight(
 						break;
 				}
 
-				/*
-				 * Light cannot enter through this block's upper face.
-				 */
 				if (!isTransparent(blockPacked, 1, 1)) {
 					incomingSkyLight = 0;
 					sourceFiltersFullSun = false;
@@ -199,11 +161,6 @@ export function seedSunlight(
 				const blockId = unpackBlockId(blockPacked);
 				const filtersSun = filtersFullSunlight(blockId);
 
-				/*
-				 * Direct, unfiltered sunlight remains level 15 while travelling
-				 * vertically through blocks that do not filter full sunlight.
-				 * Otherwise it attenuates by one level.
-				 */
 				const cellSkyLight =
 					incomingSkyLight === 15 && !sourceFiltersFullSun && !filtersSun
 						? 15
@@ -220,17 +177,10 @@ export function seedSunlight(
 				light[index] =
 					(currentLight & lightPreserveMask) | (cellSkyLight << skyShift);
 
-				/*
-				 * Filter blocks do not become deferred lateral-propagation
-				 * seeds.
-				 */
 				if (!filtersSun) {
 					seedQueue[length++] = (x << 10) | (y << 5) | z;
 				}
 
-				/*
-				 * Light cannot leave through this block's lower face.
-				 */
 				if (!isTransparent(blockPacked, 1, -1)) {
 					incomingSkyLight = 0;
 					sourceFiltersFullSun = filtersSun;
@@ -243,11 +193,6 @@ export function seedSunlight(
 		}
 	}
 
-	/*
-	 * slice() creates the compact, independently owned result expected by
-	 * callers. Returning subarray() would retain and potentially transfer the
-	 * full maximum-capacity backing buffer.
-	 */
 	return {
 		length,
 		seeds: length === 0 ? new Uint16Array(0) : seedQueue.slice(0, length),

@@ -24,30 +24,17 @@ const PANIC_SPEED = 5.0;
 const PANIC_RADIUS = 5;
 const PANIC_RADIUS_SQ = PANIC_RADIUS * PANIC_RADIUS;
 
-/** Radians of walk-swing phase accumulated per meter of horizontal travel. */
 const WALK_STRIDE_FACTOR = 2.0;
-/** Phase decay rate (per second) when idle — legs ease back to rest. */
 const WALK_PHASE_DECAY = 6.0;
 
 const BREATH_MAX = 5.0;
 const DROWN_INTERVAL = 2.0;
 const DROWN_DAMAGE = 1;
-/**
- * Deepest voluntary step-down (blocks). Drops deeper than this would deal
- * fall damage (see FALL_DAMAGE_THRESHOLD in MobConfig), so grounded mobs
- * refuse to walk into them — the cliff guard stops and turns them instead.
- * Applies to wander drift and fleeing alike.
- */
 const MAX_SAFE_LEDGE_DROP = 3;
-/** Extra scan depth past MAX_SAFE_LEDGE_DROP before giving up on support. */
 const LEDGE_SCAN_SLACK = 2;
-/** Deepest water landing the guard still treats as a safe splash-down. */
 const LEDGE_WATER_SCAN_DEPTH = 12;
 const SWIM_BUOYANCY = 6.0;
 
-// PERF: shared scratch for the cliff-guard column scan. Each scan probes up to
-// LEDGE_WATER_SCAN_DEPTH voxels; the result is consumed within the iteration,
-// so one object keeps the scan allocation-free.
 const _ledgeScratch: ResolvedBlock = {
 	blockId: 0,
 	blockState: 0,
@@ -79,9 +66,6 @@ export abstract class NeutralMob extends BaseMob {
 	#fleeTimer = 0;
 	#breathTimer = BREATH_MAX;
 
-	// PERF: cliff-guard result cache (see #hasLethalDropAhead). A moving mob
-	// re-probes the same column for ~30 frames while a full scan costs up to
-	// 13 mutation-layer resolves per call.
 	#ledgePx = 0x7fffffff;
 	#ledgeFeetY = 0x7fffffff;
 	#ledgePz = 0x7fffffff;
@@ -101,36 +85,18 @@ export abstract class NeutralMob extends BaseMob {
 	abstract configureChunkLoader(scene: SceneContext): void;
 	abstract getWanderSpeed(): number;
 	abstract onDeath(): void;
-	/** Push the mob's current transform into its instance pool slots. */
 	protected abstract syncToInstances(): void;
 
-	/**
-	 * Squared radius (meters) within which a nearby player triggers panic.
-	 * Return 0 to disable proximity panic (e.g. sheep only panic on damage).
-	 */
 	protected getPanicRadiusSq(): number {
 		return PANIC_RADIUS_SQ;
 	}
 
-	/**
-	 * Called when the mob takes damage. Override to trigger a panic response
-	 * (e.g. sheep flee for a few seconds when hit).
-	 */
-	/**
-	 * Trigger a panic response: flee from the player for `duration` seconds.
-	 * Safe to call from onDamaged() or any other context.
-	 */
 	protected triggerPanic(duration: number): void {
 		this.#fleeTimer = Math.max(this.#fleeTimer, duration);
 	}
 
 	static readonly ticks = new MobTickSet<NeutralMob>(NeutralMob.tickAll);
 
-	// PERF: Pathfinding searches are budgeted globally (1500 expansions per
-	// 40ms in Pathfinding.ts). When several mobs search on the same frame they
-	// exhaust the window together, fail together, and retry together 0.5s
-	// later — a synchronized spike. Cap the number of searches that may START
-	// per tick; denied mobs simply re-attempt next frame as slots free up.
 	static #pathSlotsRemaining = 0;
 	private static readonly PATH_SLOTS_PER_TICK = 2;
 
@@ -157,12 +123,6 @@ export abstract class NeutralMob extends BaseMob {
 				Math.floor(pos.z / Chunk.SIZE),
 			);
 
-			// Match AquaticMob: skip when the chunk isn't loaded yet or
-			// has no voxel data, not just when it's missing or far-LOD.
-			// The collision sampler returns null for unloaded cells, so
-			// ticking on missing data would make the mob accumulate
-			// downward velocity forever (apparent freeze on the streaming
-			// seam). Far mobs are also stopped by the lodLevel > 1 gate.
 			if (!chunk?.isLoaded || !chunk.hasVoxelData || chunk.lodLevel > 1) {
 				continue;
 			}
@@ -253,13 +213,6 @@ export abstract class NeutralMob extends BaseMob {
 		return this.#headSubmergedCached;
 	}
 
-	/**
-	 * Executes one simulation step.
-	 *
-	 * This version avoids hot-path vector allocations, performs the central
-	 * support lookup once after movement, skips unnecessary trigonometry, and
-	 * consolidates several repeated path-state checks.
-	 */
 	tick(dt: number): void {
 		if (this.isDisposed) {
 			NeutralMob.ticks.remove(this);
@@ -328,10 +281,6 @@ export abstract class NeutralMob extends BaseMob {
 					this.#pickWanderTarget(pos);
 				}
 
-				/*
-				 * If no path slot was available, stateTimer intentionally remains
-				 * non-positive so the mob retries on the next simulation tick.
-				 */
 			}
 		}
 
@@ -358,10 +307,6 @@ export abstract class NeutralMob extends BaseMob {
 						this.#path.length !== 0 && this.#pathIndex < this.#path.length;
 
 					if (!hasActivePath) {
-						/*
-						 * Randomization prevents multiple swimming mobs from
-						 * synchronizing their pathfinding retries.
-						 */
 						this.#shoreSearchTimer = 0.4 + Math.random() * 0.4;
 					}
 				}
@@ -384,11 +329,6 @@ export abstract class NeutralMob extends BaseMob {
 					this.#waterWander(dt);
 				}
 			} else {
-				/*
-				 * Trigonometry is now evaluated only for direction-based movement.
-				 * The old temporary sinFacing and cosFacing variables were set on
-				 * every tick even though most branches never used them.
-				 */
 				velocity.x = Math.sin(this.facingAngle) * currentSpeed;
 				velocity.z = Math.cos(this.facingAngle) * currentSpeed;
 			}
@@ -465,10 +405,6 @@ export abstract class NeutralMob extends BaseMob {
 			this.#breathTimer = BREATH_MAX;
 		}
 
-		/*
-		 * The pre-movement grounded result is needed only to determine whether a
-		 * step-up may be attempted. Water pathing also permits stepping onto shore.
-		 */
 		const wasGrounded = this.isGrounded(pos);
 		const canStepUp = wasGrounded || (inWater && hasActivePath);
 
@@ -476,13 +412,6 @@ export abstract class NeutralMob extends BaseMob {
 		const moveY = velocity.y * dt;
 		let moveZ = velocity.z * dt;
 
-		/*
-		 * Cliff guard: a grounded mob on dry land never walks into a drop
-		 * deeper than MAX_SAFE_LEDGE_DROP — whether wandering, drifting, or
-		 * fleeing. Blocked mobs stop and turn so wander repicks instead of
-		 * pushing at the edge; the flee timer keeps running so a panicked
-		 * mob paces the edge rather than leaping off it.
-		 */
 		if (
 			!inWater &&
 			wasGrounded &&
@@ -518,10 +447,6 @@ export abstract class NeutralMob extends BaseMob {
 
 		let grounded = this.isGrounded(pos);
 
-		/*
-		 * Perform the post-movement central-support lookup once and reuse it for
-		 * both grounded correction and the final fall failsafe.
-		 */
 		const hasCentralSupport = inWater || this.hasCentralSupport(pos);
 
 		if (!hasCentralSupport) {
@@ -537,10 +462,6 @@ export abstract class NeutralMob extends BaseMob {
 		}
 
 		if (inWater) {
-			/*
-			 * Entering water breaks the fall and prevents delayed landing damage
-			 * after the mob exits.
-			 */
 			this.fallStartY = Number.NaN;
 		} else if (grounded) {
 			if (!Number.isNaN(this.fallStartY)) {
@@ -580,11 +501,6 @@ export abstract class NeutralMob extends BaseMob {
 			velocity.z = 0;
 		}
 
-		/*
-		 * Advance animation from actual horizontal displacement. The first tick
-		 * initializes the previous coordinates without treating spawn placement
-		 * as movement.
-		 */
 		if (Number.isNaN(this.prevX)) {
 			this.prevX = pos.x;
 			this.prevZ = pos.z;
@@ -607,13 +523,6 @@ export abstract class NeutralMob extends BaseMob {
 			this.prevZ = pos.z;
 		}
 
-		/*
-		 * Absolute unsupported-center failsafe.
-		 *
-		 * This now reuses a per-mob scratch vector instead of allocating a new
-		 * vec3Zero object every unsupported simulation tick.
-		 */
-		// hasCentralSupport already includes inWater (see above).
 		if (!hasCentralSupport) {
 			if (velocity.y > -2) {
 				velocity.y -= 2 * dt;
@@ -635,29 +544,11 @@ export abstract class NeutralMob extends BaseMob {
 		if (this.commitTick(dt)) return;
 	}
 
-	/**
-	 * Cliff guard: true when the ground at the mob's next horizontal step
-	 * falls away more than MAX_SAFE_LEDGE_DROP below its feet. Water counts
-	 * as a safe landing at any scanned depth (splash-downs never deal fall
-	 * damage), and unloaded columns count as safe so mobs never freeze at
-	 * chunk borders on missing data.
-	 *
-	 * PERF: result cache keyed by probe column + the blockRevisions of the
-	 * chunks covering the scan column (feetY down to feetY -
-	 * LEDGE_WATER_SCAN_DEPTH spans at most two 32-tall chunks). Any terrain
-	 * edit bumps blockRevision, and unload/load transitions flip
-	 * isLoaded/hasVoxelData (reads degrade to revision -1), so cache hits
-	 * reproduce the uncached scan exactly. The only uncovered input is
-	 * boat-deck motion, which can only yield water columns (scanned safe)
-	 * and self-corrects on the next column change.
-	 */
 	#hasLethalDropAhead(pos: Vec3, moveX: number, moveZ: number): boolean {
 		const stepLenSq = moveX * moveX + moveZ * moveZ;
 		if (stepLenSq <= 0) return false;
 
 		const stepLen = Math.sqrt(stepLenSq);
-		// Probe one full step ahead plus half a body width so wide mobs
-		// (sheep/cow) don't nose over the edge before the guard trips.
 		const lookAhead = stepLen + 0.5;
 		const px = Math.floor(pos.x + (moveX / stepLen) * lookAhead);
 		const pz = Math.floor(pos.z + (moveZ / stepLen) * lookAhead);
@@ -697,7 +588,6 @@ export abstract class NeutralMob extends BaseMob {
 		return result;
 	}
 
-	/** Uncached cliff-guard column scan; see #hasLethalDropAhead. */
 	#scanLedgeDropAhead(px: number, feetY: number, pz: number): boolean {
 		const solidScanDepth = MAX_SAFE_LEDGE_DROP + LEDGE_SCAN_SLACK;
 		for (let dy = 0; dy <= solidScanDepth; dy++) {
@@ -708,7 +598,6 @@ export abstract class NeutralMob extends BaseMob {
 			if (isCollidableBlock(r.blockId)) return dy > MAX_SAFE_LEDGE_DROP;
 		}
 
-		// No support in range — still safe if it's a splash-down into water.
 		for (let dy = solidScanDepth + 1; dy <= LEDGE_WATER_SCAN_DEPTH; dy++) {
 			resolveBlockAtWorldCoordsInto(px, feetY - dy, pz, _ledgeScratch);
 			const r = _ledgeScratch;

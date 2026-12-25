@@ -21,11 +21,6 @@ const HOT_BIOMES = new Set([
 	BIOME_ID.RED_ROCK_CANYON,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const PYRAMID_REGION: RegionConfig = {
 	regionSize: 18,
 	magicA: 2434567890,
@@ -88,7 +83,7 @@ export class PyramidFeature implements IWorldFeature {
 		const gate =
 			gateDir === 0 ? "x+" : gateDir === 1 ? "x-" : gateDir === 2 ? "z+" : "z-";
 
-		const height = baseRadius; // 1 block per step
+		const height = baseRadius;
 		for (let dy = 0; dy < height; dy++) {
 			const r = baseRadius - dy;
 			const block =
@@ -99,9 +94,7 @@ export class PyramidFeature implements IWorldFeature {
 				for (let dz = -r; dz <= r; dz++) {
 					const d2 = dx * dx + dz * dz;
 					if (d2 > r2) continue;
-					// hollow interior above the first few steps
 					if (dy >= 3 && d2 < inner2) continue;
-					// entrance gap at the base
 					if (
 						dy < 3 &&
 						((gate === "x+" && dx === r && Math.abs(dz) <= 1) ||
@@ -114,7 +107,6 @@ export class PyramidFeature implements IWorldFeature {
 				}
 			}
 		}
-		// capstone
 		b.set(px, ground + height, pz, BlockType.Glass01);
 	}
 }

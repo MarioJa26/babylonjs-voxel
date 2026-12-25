@@ -1,12 +1,3 @@
-/**
- * Equipment slot layout — pure data, no runtime dependencies.
- *
- * Lives apart from `Equipment` so `ArmorPanel` can render the same 31 slots
- * without importing the module that owns them. `Equipment -> ItemSlot ->
- * PlayerHud -> ArmorPanel` is already a chain; adding `ArmorPanel -> Equipment`
- * would close it into a cycle. Keeping the ids here means both sides read one
- * list and the graph stays a tree.
- */
 
 export type EquipmentGroup = "armor" | "underarmor" | "necklace" | "ring";
 
@@ -28,7 +19,6 @@ export const EQUIPMENT_SLOT_COUNT =
 	NECKLACE_SLOT_COUNT +
 	RING_SLOT_COUNT;
 
-/** Display name for each fixed slot. Accessories fall back to their group name. */
 const SLOT_LABELS: Readonly<Record<string, string>> = {
 	head: "Helmet",
 	chest: "Chestplate",
@@ -55,7 +45,6 @@ export function labelForSlotId(id: string): string {
 	);
 }
 
-/** Every equipment slot id, in render order. */
 export function getEquipmentSlotIds(): string[] {
 	const ids: string[] = [];
 	for (const id of ARMOR_SLOT_IDS) ids.push(id);
@@ -65,11 +54,6 @@ export function getEquipmentSlotIds(): string[] {
 	return ids;
 }
 
-/**
- * The four outer slots paired with their chain slots, for the 4-column layout.
- * Zipping by index is intentional: the two id lists are declared in matching
- * order.
- */
 export function getArmorColumnPairs(): { armor: string; underarmor: string }[] {
 	return ARMOR_SLOT_IDS.map((id, i) => ({
 		armor: id,

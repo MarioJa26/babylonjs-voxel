@@ -14,15 +14,6 @@ interface PaletteEntry {
 	item: Item | null;
 }
 
-/**
- * Minecraft-style creative palette: a scrollable grid appended below the
- * player's inventory rows that lists every registered item.
- *
- * Creative semantics:
- * - Dragging an item out of the palette leaves a fresh copy behind.
- * - Dropping an item onto the palette destroys it.
- * - Double-clicking a palette entry adds a full stack to the inventory.
- */
 export class CreativePalette {
 	readonly container: HTMLDivElement;
 
@@ -47,21 +38,17 @@ export class CreativePalette {
 
 		this.container.append(label, this.#grid);
 
-		// Use one delegated listener rather than one dblclick closure per slot.
 		this.#grid.addEventListener("dblclick", this.#handleDoubleClick);
 
-		// Restore palette entries affected by inventory operations.
 		this.#inventoryChangedId = inventory.onInventoryChangedObservable.add(
 			this.#refreshDrainedSlots,
 		);
 	}
 
-	/** Waits for the registry and shape variants, then fills the grid. */
 	async build(): Promise<void> {
 		await ensureItemRegistryLoaded();
 		await generateShapeVariants();
 
-		// Prevent an asynchronous build from repopulating a disposed palette.
 		if (this.#disposed) {
 			return;
 		}
@@ -138,7 +125,6 @@ export class CreativePalette {
 		for (let i = 0; i < definitions.length; i++) {
 			const definition = definitions[i];
 
-			// Skip air and invalid IDs.
 			if (definition.id < 1) {
 				continue;
 			}
@@ -174,14 +160,9 @@ export class CreativePalette {
 			visibleIndex++;
 		}
 
-		// Attach all generated rows in one DOM operation.
 		this.#grid.appendChild(fragment);
 	}
 
-	/**
-	 * Creates a new catalog copy when the previous Item object was removed
-	 * from the palette slot.
-	 */
 	#replaceSlotItem(entry: PaletteEntry): void {
 		entry.slot.clearItemSlots();
 		entry.item = null;
@@ -193,16 +174,9 @@ export class CreativePalette {
 			entry.slot.item = item;
 			entry.item = item;
 		} catch {
-			// Leave the slot empty if the registered item cannot be created.
 		}
 	}
 
-	/**
-	 * Restores only entries that were taken or partially drained.
-	 *
-	 * A partially drained stack is restored in place to avoid allocating a
-	 * new Item and redrawing the slot on every inventory change.
-	 */
 	#refreshDrainedSlots = (): void => {
 		if (this.#disposed) {
 			return;

@@ -149,8 +149,6 @@ function computeConnectivity(visited: Uint8Array, stack: Int32Array): number {
 	return connectivity;
 }
 
-// PERF: reused across calls instead of allocating ~160 KB per chunk. The
-// computation is synchronous and never reentrant, so module scratch is safe.
 const _visitedScratch = new Uint8Array(SIZE3);
 const _stackScratch = new Int32Array(SIZE3);
 

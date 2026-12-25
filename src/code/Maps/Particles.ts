@@ -197,8 +197,6 @@ export function addParticle(
 	pgrav[i] = gravityScale;
 	pflags[i] = collide === 1 ? COLLIDE_BIT : 0;
 
-	// Retain the explicit value to make the fade relationship clear and guard
-	// against accidental constant changes that produce a zero duration.
 	if (fadeDuration <= 0) {
 		pFadeInv[i] = 0;
 	}
@@ -255,10 +253,6 @@ export function initBlockBreakParticles(scene: SceneContext): Promise<void> {
 	}
 
 	initialization = initializeBillboard(scene).finally(() => {
-		/*
-		 * Permit a retry after failure. Once successful, billboard itself
-		 * prevents subsequent initialization.
-		 */
 		initialization = null;
 	});
 
@@ -456,11 +450,6 @@ function collideParticle(i: number, dt: number): void {
 		moveDebrisAxis(i, 1, dy);
 	}
 
-	/*
-	 * A downward Y collision may settle the particle. Horizontal movement is
-	 * intentionally still processed to preserve the original axis ordering
-	 * and final position.
-	 */
 	if (dz !== 0) {
 		moveDebrisAxis(i, 2, dz);
 	}

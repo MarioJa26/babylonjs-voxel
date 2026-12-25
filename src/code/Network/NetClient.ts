@@ -1,11 +1,3 @@
-/**
- * NetClient - connection manager for b102 multiplayer.
- *
- * Wraps the Colyseus SDK to provide:
- * - Connection lifecycle: connect, disconnect, reconnect
- * - Binary message send and receive for game data
- * - Event callbacks for player join/leave, state updates, block edits
- */
 
 import { ColyseusSDK } from "@colyseus/sdk";
 import { PLAYER_SKIN_PATH } from "../Player/Model/PlayerModel";
@@ -59,13 +51,6 @@ import {
 	type TntIgniteData,
 } from "./protocol/messages";
 
-/**
- * Sentinel `lastSequence` meaning "no state received for this player yet".
- *
- * Must not be a real sequence value. `isSequenceNewer(0, 0)` is false, so
- * initialising to 0 would cause every player's first state batch — which
- * carries sequence 0 — to be discarded as stale.
- */
 const NO_STATE_SEQUENCE = 0xffff;
 
 if (!isSequenceNewer(0, NO_STATE_SEQUENCE)) {
@@ -84,30 +69,14 @@ export interface RemotePlayer {
 	yaw: number;
 	pitch: number;
 	animation: number;
-	/** Server-synced avatar skin PNG (null until received). */
 	skinPng: Uint8Array | null;
 	heldItemId: number;
 	heldItemBlockState: number;
-	// Interpolation targets, yaw stored in degrees.
 	targetX: number;
 	targetY: number;
 	targetZ: number;
 	targetYaw: number;
-	/**
-	 * Highest `PlayerStateBatch` sequence already applied for this player.
-	 *
-	 * Per-player rather than global, because a player omitted from some batches
-	 * must not be blocked by a batch that carried none of its state.
-	 */
 	lastSequence: number;
-	/**
-	 * Wall-clock arrival time of the most recent accepted state batch, ms.
-	 *
-	 * This runs in a Colyseus message task, OUTSIDE the frame loop, so it uses
-	 * `performance.now()` directly. The shared FrameClock is not valid here —
-	 * its sample belongs to the last completed frame, which for a message task
-	 * may be arbitrarily stale.
-	 */
 	receivedAtMs: number;
 }
 
@@ -116,44 +85,14 @@ export interface NetClientCallbacks {
 	onDisconnected?: (code: number, reason?: string) => void;
 	onPlayerJoin?: (player: RemotePlayer) => void;
 	onPlayerLeave?: (sessionId: string, name?: string) => void;
-	/** Fired when a remote player's skin PNG arrives (or is re-sent). */
 	onPlayerSkin?: (player: RemotePlayer, png: Uint8Array) => void;
 	onPlayerStates?: (states: Map<string, RemotePlayer> | RemotePlayer[]) => void;
 	onBlockEdit?: (edit: BlockEditData) => void;
-	/**
-	 * Batched counterpart to `onBlockEdit`.
-	 *
-	 * When present it takes priority for `BlockEditBatch` messages and
-	 * `onBlockEdit` is NOT called for them. This is strongly preferred: a join
-	 * snapshot carries up to 2048 edits and an explosion crater carries its
-	 * whole sphere, and applying those one at a time means one lighting pass,
-	 * one neighbour walk and one remesh scheduling per edit instead of per
-	 * affected chunk.
-	 *
-	 * The view is a REUSED scratch buffer: read it synchronously and copy out
-	 * anything you need to keep.
-	 */
 	onBlockEditBatch?: (view: BlockEditBatchView) => void;
 	onBlockEditRejected?: (rejection: BlockEditRejectedData) => void;
-	/**
-	 * The server's authoritative record of an explosion: center, radius, a
-	 * dedup id, and a seed for deriving identical particles locally.
-	 *
-	 * Preferred over reacting to the craters' `BlockEditBatch`, because the
-	 * batch carries neither: it tells a client which blocks vanished but not
-	 * that they were one explosion, so a redelivery replays every effect.
-	 */
 	onExplosion?: (explosion: ExplosionData) => void;
-	/** Fired when another client ignites TNT (spawn a remote primed entity). */
 	onTntIgnite?: (ignite: TntIgniteData) => void;
 	onChatMessage?: (chat: ChatMessageData) => void;
-	/**
-	 * Server-authoritative world state.
-	 *
-	 * `rainIntensity` is the authoritative rain intensity, 0..1. Older
-	 * servers omit it, in which case it arrives as 0 (no rain). The client
-	 * eases towards it, so a new value never makes the rain jump.
-	 */
 	onWorldTime?: (timeOfDay: number, rainIntensity: number) => void;
 	onWorldConfig?: (config: WorldConfigData) => void;
 	onSpawnPosition?: (pos: {
@@ -262,13 +201,6 @@ export class NetClient {
 		pitch: 0,
 	};
 
-	/*
-	 * writeBlockEdit currently accepts an object. Reusing this object avoids
-	 * allocating one object for every block edit.
-	 *
-	 * This is safe as long as BinaryEncoder.writeBlockEdit consumes the fields
-	 * synchronously and does not retain the object reference.
-	 */
 	private readonly blockEditScratch: BlockEditData = {
 		sessionId: "",
 		x: 0,
@@ -281,27 +213,6 @@ export class NetClient {
 
 	private roomGeneration = 0;
 
-	/**
-	 * Monotonic identity of the current room/connection.
-	 *
-	 * PERF/RATIONALE: async work started against one room can outlive it — an
-	 * inflate, a cache write, a skin decode, a deferred GPU replacement. All of
-	 * those must answer "which room produced this operation?" before applying
-	 * their result, or a late completion from a room you already left will
-	 * corrupt the new one.
-	 *
-	 * Two independent guards exist and they answer different questions:
-	 *
-	 * - `connectionGeneration` answers WHICH ROOM. Capture it before an await;
-	 *   if it changed, the result belongs to a superseded room and must be
-	 *   dropped regardless of what it contains.
-	 * - Request object identity answers IS THIS STILL THE EXACT REQUEST. Two
-	 *   requests for the same chunk coordinates can be live at once, so
-	 *   coordinates alone are ambiguous.
-	 *
-	 * Keep the pending-object checks too — generation alone would let a stale
-	 * response for a re-requested coordinate resolve the new request.
-	 */
 	get connectionGeneration(): number {
 		return this.roomGeneration;
 	}
@@ -310,12 +221,6 @@ export class NetClient {
 
 	constructor(
 		private serverUrl: string = NetClient.defaultServerUrl(),
-		/**
-		 * Integrated in-tab server (solo): when set, connect() runs the
-		 * real VoxelRoom loopback-hosted in this tab instead of dialing a
-		 * network server. worldName is the room's storage world (its own
-		 * IndexedDB namespace, separate from singleplayer worlds).
-		 */
 		private readonly integrated: {
 			worldName: string;
 			seed: string;
@@ -352,12 +257,6 @@ export class NetClient {
 		const client = new ColyseusSDK(this.serverUrl);
 		this.client = client;
 
-		/*
-		 * detachCurrentRoom() already incremented the generation for the
-		 * superseded room. Reuse the resulting value instead of incrementing
-		 * again, which would otherwise advance the generation twice per
-		 * connect and make "which room" checks harder to reason about.
-		 */
 		const generation = this.roomGeneration;
 
 		try {
@@ -392,13 +291,6 @@ export class NetClient {
 		}
 	}
 
-	/**
-	 * Integrated solo mode: host the authoritative room in this tab and
-	 * talk to it through a fake Colyseus room object, so every manager
-	 * above (chunks, mobs, containers, stations) runs its unchanged
-	 * multiplayer path. The room chunk is imported lazily — singleplayer
-	 * and networked multiplayer never bundle it.
-	 */
 	private async connectIntegrated(
 		playerName: string,
 		generation: number,
@@ -462,10 +354,6 @@ export class NetClient {
 	}
 
 	private setupRoomHandlers(room: any, generation: number): void {
-		/*
-		 * These three closures are allocated once per connection. They capture
-		 * the room generation, which is necessary to reject stale events.
-		 */
 		room.onMessage("binary", (data: Uint8Array) => {
 			if (!this.isCurrentRoom(room, generation)) return;
 			this.handleBinaryMessage(data);
@@ -513,20 +401,6 @@ export class NetClient {
 	}
 
 	private handleBinaryMessage(data: Uint8Array): void {
-		/*
-		 * Snapshot handler references into reusable storage.
-		 *
-		 * Iterating binaryHandlers directly is unsafe when a handler removes
-		 * itself or another handler: Array.splice() shifts remaining entries,
-		 * which can skip the next handler or change which handler receives the
-		 * current packet.
-		 *
-		 * The scratch array avoids allocating handlers.slice() for every
-		 * network packet while guaranteeing that:
-		 * - handlers present at dispatch start receive this packet once;
-		 * - handlers added during dispatch wait until the next packet;
-		 * - removals during dispatch do not alter this packet's recipient set.
-		 */
 		const handlers = this.binaryHandlers;
 		const dispatch = this.binaryHandlerDispatchScratch;
 		const handlerCount = handlers.length;
@@ -545,10 +419,6 @@ export class NetClient {
 			}
 		}
 
-		/*
-		 * Release handler references promptly. The live registrations remain in
-		 * binaryHandlers; this array only represents the current dispatch.
-		 */
 		dispatch.length = 0;
 
 		if (data.byteLength === 0) return;
@@ -559,9 +429,6 @@ export class NetClient {
 		try {
 			const callbacks = this.callbacks;
 
-			// Loop to handle concatenated messages (e.g. server merges multiple
-			// PlayerJoin frames into one binary payload for late joiners).
-			// This is notification-driven: each join/skin is an event, not a poll.
 			while (dec.remaining > 0) {
 				const msgType = dec.readUint8();
 
@@ -613,7 +480,6 @@ export class NetClient {
 						break;
 
 					case MessageType.BlockEditBroadcast: {
-						// Reused scratch — safe: NetworkManager.applyRemoteBlockEdit copies fields synchronously (no retain). See NetworkManager:165.
 						const edit = decodeBlockEditBroadcastInto(
 							dec,
 							this.blockEditBroadcastScratch,
@@ -632,7 +498,6 @@ export class NetClient {
 					}
 
 					case MessageType.ChatMessage: {
-						// Reused scratch — safe: NetworkManager.onChatMessage copies name/message strings synchronously. Caller must not retain object.
 						const chat = dec.readChatMessageInto(this.chatMessageScratch);
 						callbacks.onChatMessage?.(chat);
 						break;
@@ -649,17 +514,11 @@ export class NetClient {
 						const batch = callbacks.onBlockEditBatch;
 
 						if (batch !== undefined) {
-							// Batch path: the consumer applies every edit inside one
-							// edit batch so lighting and remesh scheduling are
-							// deduplicated. See NetworkManager.applyRemoteBlockEdits.
 							this.blockEditBatchView.count = count;
 							batch(this.blockEditBatchView);
 							break;
 						}
 
-						// Compatibility path for consumers that have not adopted the
-						// batch callback. The same scratch edit is overwritten for
-						// each synchronous callback.
 						const single = callbacks.onBlockEdit;
 
 						if (single === undefined) {
@@ -686,33 +545,20 @@ export class NetClient {
 
 					case MessageType.WorldTime: {
 						const timeOfDay = dec.readFloat32();
-						/*
-						 * Rain intensity byte. Optional: the byte was added
-						 * after the original 5-byte format, so an older server
-						 * that sends only the f32 still decodes cleanly (it
-						 * simply never rains in multiplayer).
-						 */
 						const rainIntensity =
 							dec.remaining >= 1 ? dec.readUint8() / 255 : 0;
-						/*
-						 * Flags byte, also optional, reserved for future
-						 * WorldTime flags. The client deliberately ignores
-						 * it: the rain always eases towards the value.
-						 */
 						if (dec.remaining >= 1) dec.readUint8();
 						callbacks.onWorldTime?.(timeOfDay, rainIntensity);
 						break;
 					}
 
 					case MessageType.WorldConfig: {
-						// Reused scratch — safe: NetworkManager.onWorldConfig copies seed string synchronously (NetworkManager:186). Caller must copy if retaining.
 						const cfg = decodeWorldConfigInto(dec, this.worldConfigScratch);
 						callbacks.onWorldConfig?.(cfg);
 						break;
 					}
 
 					case MessageType.SpawnPosition: {
-						// Reused scratch — safe: NetworkManager.onSpawnPosition copies via setSpawnPosition/restoreSavedPosition (no retain). See NetClient:398.
 						const pos = decodeSpawnPositionInto(dec, this.spawnPositionScratch);
 						callbacks.onSpawnPosition?.(pos);
 						break;
@@ -724,27 +570,19 @@ export class NetClient {
 					case MessageType.ChunkDataDeflatedBatch:
 					case MessageType.ChunkUnchanged:
 					case MessageType.ChunkUnchangedBatch:
-						// Handled by RemoteChunkProvider via addBinaryHandler.
-						// Payload is variable-length; we cannot skip it without
-						// decoding, so stop the loop and let the delegated handler
-						// own the buffer.
 						return;
 
 					case MessageType.MobSpawn:
 					case MessageType.MobUpdateBatch:
 					case MessageType.MobDespawn:
-						// Handled by RemoteMobManager via addBinaryHandler.
 						return;
 
 					case MessageType.MobDamage:
-						// Handled by RemoteMobManager via addBinaryHandler. Consume the
-						// fixed-size payload so relayed hit effects do not log as unknown.
 						dec.readUint16();
 						dec.readFloat32();
 						break;
 
 					case MessageType.MobImpact:
-						// Handled by RemoteMobManager via addBinaryHandler.
 						dec.readUint16();
 						dec.readFloat32();
 						dec.readFloat32();
@@ -755,30 +593,23 @@ export class NetClient {
 					case MessageType.ItemSpawn:
 					case MessageType.ItemUpdateBatch:
 					case MessageType.ItemDespawn:
-						// Handled by RemoteItemManager via addBinaryHandler.
 						return;
 
 					case MessageType.ContainerState:
 					case MessageType.ContainerSlotUpdate:
 					case MessageType.ContainerRejected:
-						// Handled by RemoteContainerManager via addBinaryHandler.
 						return;
 
 					case MessageType.ArrowSpawn:
-						// Handled by Arrow.ensureNetworkHandler via addBinaryHandler.
 						return;
 
 					case MessageType.TntIgnite: {
-						// Reused scratch - safe: the callback consumes fields
-						// synchronously (NetworkManager spawns the entity).
 						const ignite = decodeTntIgniteInto(dec, this.tntIgniteScratch);
 						callbacks.onTntIgnite?.(ignite);
 						break;
 					}
 
 					case MessageType.ExplosionBroadcast: {
-						// Reused scratch - safe: the callback copies what it needs
-						// synchronously (NetworkManager dedups and derives).
 						const explosion = decodeExplosionBroadcastInto(
 							dec,
 							this.explosionScratch,
@@ -791,7 +622,6 @@ export class NetClient {
 						console.warn(
 							`[NetClient] Unknown message type: 0x${msgType.toString(16)}`,
 						);
-						// Unknown payload length — stop to avoid desync.
 						return;
 				}
 			}
@@ -803,10 +633,6 @@ export class NetClient {
 	private handlePlayerStateBatch(dec: BinaryDecoder): void {
 		const states = this.batchScratch;
 
-		// The helper RETURNS the entry count; the batch sequence is the out
-		// param. Using the count as the sequence rejected every batch whose
-		// player count matched the previous one (the common case), freezing
-		// remote players right after spawn.
 		decodePlayerStateBatchEntriesInto(dec, states, this.stateScratch);
 
 		const sequence = this.stateScratch.sequence;
@@ -821,11 +647,6 @@ export class NetClient {
 		const ownIndex = this.ownIndex;
 		const warnedUnknownIndices = this.warnedUnknownIndices;
 
-		/*
-		 * Every entry in this packet has the same arrival time. Sampling once also
-		 * prevents players later in a large batch from receiving slightly newer
-		 * timestamps solely because of their position in the packet.
-		 */
 		const receivedAtMs = performance.now();
 		const yawScale = 360 / 255;
 
@@ -871,10 +692,6 @@ export class NetClient {
 			acceptedCount++;
 		}
 
-		/*
-		 * Notify presentation code only when at least one remote player changed.
-		 * Unknown, local-only, and entirely stale batches need no renderer work.
-		 */
 		if (acceptedCount !== 0) {
 			this.callbacks.onPlayerStates?.(this.remotePlayers);
 		}
@@ -904,7 +721,6 @@ export class NetClient {
 			player.pitch = 0;
 			player.animation = 0;
 
-			// A rejoin must not retain the previous connection's skin or item.
 			player.skinPng = null;
 			player.heldItemId = 0;
 			player.heldItemBlockState = 0;
@@ -914,8 +730,6 @@ export class NetClient {
 			player.targetZ = 0;
 			player.targetYaw = 0;
 
-			// A rejoin starts a fresh server-side sequence stream, so the old
-			// high-water mark would reject the new room's first batches as stale.
 			player.lastSequence = NO_STATE_SEQUENCE;
 		} else {
 			player = {
@@ -935,10 +749,6 @@ export class NetClient {
 				targetY: 80,
 				targetZ: 0,
 				targetYaw: 0,
-				// "Nothing received yet", not a real sequence. The server's first
-				// batch carries sequence 0, and isSequenceNewer(0, 0) is false —
-				// initialising to 0 would silently drop every player's first
-				// state. 0xffff makes 0 compare as newer instead.
 				lastSequence: NO_STATE_SEQUENCE,
 				receivedAtMs: 0,
 			};
@@ -958,12 +768,6 @@ export class NetClient {
 		const existing = this.playersByIndex[index];
 
 		if (existing === undefined) {
-			/*
-			 * A leave for an index we never saw (duplicate leave, or a stale
-			 * frame from a previous room) has no session to report. Dropping
-			 * it avoids presentation code trying to remove a player with an
-			 * empty session ID.
-			 */
 			this.warnedUnknownIndices.delete(index);
 			return;
 		}
@@ -976,8 +780,6 @@ export class NetClient {
 		const activeIndex = activePlayers.indexOf(existing);
 
 		if (activeIndex !== -1) {
-			// Removal order is not observable, so swap-removal avoids shifting
-			// every following player.
 			const lastIndex = activePlayers.length - 1;
 			activePlayers[activeIndex] = activePlayers[lastIndex];
 			activePlayers.pop();
@@ -1056,10 +858,6 @@ export class NetClient {
 		const room = this.getConnectedRoom();
 		if (room === null) return;
 
-		/*
-		 * This object must not be reused because it is passed to a consumer
-		 * through onChatMessage, and that consumer may retain the reference.
-		 */
 		const chat: ChatMessageData = {
 			sessionId: room.sessionId,
 			name: this.playerName,
@@ -1080,11 +878,6 @@ export class NetClient {
 		lod: number,
 		cachedVersion = 0,
 	): boolean {
-		/*
-		 * Callers treat "no exception" as "the request was actually put on the
-		 * wire". Returning false when disconnected lets them fail pending
-		 * requests immediately instead of waiting for the timeout.
-		 */
 		const room = this.getConnectedRoom();
 
 		if (room === null) {
@@ -1146,11 +939,6 @@ export class NetClient {
 		room.sendBytes("binary", encodeItemPickup({ itemId: instanceId }));
 	}
 
-	/**
-	 * Crate sync (server-authoritative): open a crate for viewing, push one
-	 * slot delta, or stop viewing. Slot deltas are last-write-wins per slot;
-	 * the server relays every accepted write to all viewers.
-	 */
 	sendContainerOpen(x: number, y: number, z: number): void {
 		const room = this.getConnectedRoom();
 		if (room === null) return;
@@ -1174,7 +962,6 @@ export class NetClient {
 		);
 	}
 
-	/** Belt/machine sink (client-side machine runtime): hand one item to a crate. */
 	sendContainerInsert(x: number, y: number, z: number, itemId: number): void {
 		const room = this.getConnectedRoom();
 		if (room === null) return;
@@ -1288,12 +1075,6 @@ export class NetClient {
 	}
 
 	private async uploadOwnSkin(): Promise<void> {
-		/*
-		 * The skin fetch can outlive the connection that started it. Capture
-		 * the generation before the first await and verify it before sending,
-		 * so a slow fetch from a superseded room cannot upload a skin into a
-		 * newly joined room.
-		 */
 		const generation = this.roomGeneration;
 
 		try {
@@ -1305,13 +1086,8 @@ export class NetClient {
 
 			if (generation !== this.roomGeneration) return;
 
-			/*
-			 * Uint8Array(ArrayBuffer) creates a view over the buffer. It does
-			 * not copy the PNG bytes.
-			 */
 			this.uploadSkin(new Uint8Array(buffer));
 		} catch {
-			// Skin sharing is best-effort.
 		}
 	}
 
@@ -1354,10 +1130,6 @@ export class NetClient {
 		this.connected = false;
 		this.room = null;
 
-		/*
-		 * Release the SDK object immediately. The local room variable remains
-		 * alive only long enough to call leave().
-		 */
 		this.client = null;
 
 		if (room !== null) {
@@ -1368,10 +1140,6 @@ export class NetClient {
 	private resetRemoteState(): void {
 		const listeners = this.disconnectListeners;
 
-		/*
-		 * An indexed loop avoids creating an array iterator in this cleanup
-		 * path and preserves the original no-copy dispatch behavior.
-		 */
 		for (let i = 0; i < listeners.length; i++) {
 			try {
 				listeners[i]();

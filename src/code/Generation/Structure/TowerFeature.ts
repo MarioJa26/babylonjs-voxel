@@ -10,11 +10,6 @@ import {
 	type RegionConfig,
 } from "./RegionFeature";
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const TOWER_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 374761393,
@@ -24,26 +19,13 @@ export const TOWER_REGION: RegionConfig = {
 };
 
 export class TowerFeature implements IWorldFeature {
-	// Above-surface tower is 76-83 tall; underground reaches MIN_WORLD_Y = -1600.
-	// Conservative: max surface ~400 + tower 84.
 	public readonly verticalBounds = {
 		minWorldY: -1600,
 		maxWorldY: 500,
 	};
 
-	/**
-	 * No tower is placed within this many blocks of either world axis.
-	 * Shared by the generation path and the column-top query so the two can
-	 * never disagree about where a tower exists.
-	 */
 	private static readonly AXIS_CORRIDOR_WIDTH = 20;
 
-	// generate() runs once per chunk-Y layer inside verticalBounds (~66 layers
-	// per chunk column × 25 neighbor chunks), but every decision input below
-	// is Y-independent: region center, corridor gate, radius, ground height
-	// and the collected prepasses. Without this cache each layer re-hashed the
-	// region, re-collected prepasses (first touch builds full 32×32 column
-	// prepasses) and re-scanned ~200 columns for the minimum ground height.
 	private static readonly DECISION_CACHE_MAX = 8192;
 	private static decisionCache = new Map<
 		string,
@@ -60,30 +42,8 @@ export class TowerFeature implements IWorldFeature {
 		}
 	>();
 
-	/**
-	 * Column-top cache for the streaming controller's sky guard.
-	 *
-	 * Deliberately SEPARATE from `decisionCache`: the generation path
-	 * resolves ground heights from worker column prepasses, while this path
-	 * resolves them from the 2D heightmap on the main thread. Sharing one
-	 * cache would let the two paths clobber each other's ground height — and
-	 * the "no resolver prepasses" flag would make the generation path
-	 * conclude that no tower exists.
-	 *
-	 * Keyed by the tower's centre (plus the seed), not by the queried column:
-	 * the ground height and tower height belong to the tower, only the
-	 * footprint test depends on the query.
-	 */
 	private static columnTopCache = new Map<string, number>();
 
-	/**
-	 * Highest world Y the tower reaches in this column, or -1 when there is
-	 * no tower here.
-	 *
-	 * Mirrors `generate()`'s placement exactly (same region hash, same
-	 * axis-corridor gate, same radius), so the streaming controller's sky
-	 * guard keeps the chunks the tower actually occupies.
-	 */
 	public columnTopHeight(worldX: number, worldZ: number, seed: number): number {
 		const chunkSize = 32;
 		const chunkX = Math.floor(worldX / chunkSize);
@@ -94,8 +54,6 @@ export class TowerFeature implements IWorldFeature {
 
 		const { centerX, centerZ } = region;
 
-		// The axis-corridor gate: no tower is placed within 20 blocks of
-		// either world axis.
 		if (
 			Math.abs(centerX) < TowerFeature.AXIS_CORRIDOR_WIDTH ||
 			Math.abs(centerZ) < TowerFeature.AXIS_CORRIDOR_WIDTH
@@ -136,15 +94,6 @@ export class TowerFeature implements IWorldFeature {
 		return this.towerReachesColumn(top, worldX, worldZ, centerX, centerZ, seed);
 	}
 
-	/**
-	 * Whether the CHUNK containing (worldX, worldZ) intersects the tower's
-	 * footprint.
-	 *
-	 * The whole chunk footprint matters, not just its centre: the tower is a
-	 * solid cylinder whose disk (radius 8-11) usually covers only part of
-	 * the chunk it sits in, and a centre-only test would report "no tower"
-	 * for chunks that are in fact half full of tower.
-	 */
 	private towerReachesColumn(
 		top: number,
 		worldX: number,
@@ -162,7 +111,6 @@ export class TowerFeature implements IWorldFeature {
 		const maxX = minX + chunkSize - 1;
 		const maxZ = minZ + chunkSize - 1;
 
-		// Closest point of the chunk's XZ rectangle to the tower's centre.
 		const closestX = Math.max(minX, Math.min(centerX, maxX));
 		const closestZ = Math.max(minZ, Math.min(centerZ, maxZ));
 
@@ -239,10 +187,6 @@ export class TowerFeature implements IWorldFeature {
 
 			const towerRadius = TowerFeature.towerRadius(towerCenterX, seed);
 
-			// Fetch every affected chunk's prepass ONCE (the resolver builds a
-			// full 32x32 chunk prepass, so calling it per-column would rebuild
-			// up to 9 prepasses per tower). We cover the tower's bounding box of
-			// chunks and index into the cached height maps.
 			const prepassByChunk = columnPrepassResolver
 				? this.collectPrepasses(
 						towerCenterX,
@@ -319,11 +263,6 @@ export class TowerFeature implements IWorldFeature {
 		);
 	}
 
-	/**
-	 * Build a map from (chunkX,chunkZ) -> prepass entry for every chunk that
-	 * the tower's bounding disk touches. Called once per tower so the heavy
-	 * per-chunk prepass is built at most once per chunk, not once per column.
-	 */
 	private collectPrepasses(
 		centerX: number,
 		centerZ: number,
@@ -392,9 +331,6 @@ export class TowerFeature implements IWorldFeature {
 		const wallBlockId = 1;
 		const radiusSq = towerRadius * towerRadius;
 
-		// Band-clamped below-ground fill: writes land in
-		// [originalHeight, groundHeight), so layers starting at/above
-		// groundHeight can skip the whole phase.
 		if (chunkMinY < groundHeight) {
 			for (let dx = -towerRadius; dx <= towerRadius; dx++) {
 				for (let dz = -towerRadius; dz <= towerRadius; dz++) {
@@ -419,9 +355,6 @@ export class TowerFeature implements IWorldFeature {
 			}
 		}
 
-		// Band-clamped wall cylinder: intersect [groundHeight,
-		// groundHeight+towerHeight) with this layer once instead of filtering
-		// 32 candidate rows through two comparisons each.
 		const wallStart = Math.max(groundHeight, chunkMinY);
 		const wallEnd = Math.min(groundHeight + towerHeight, chunkMaxY + 1);
 		for (let worldY = wallStart; worldY < wallEnd; worldY++) {

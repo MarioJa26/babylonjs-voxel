@@ -3,9 +3,6 @@ import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIAG_X, DIAG_Z, generateSlinkyTree } from "../../TreeDefinition";
 
-// ---------------------------------------------------------------------------
-// JUNGLE_TREE
-// ---------------------------------------------------------------------------
 
 export const JUNGLE_TREE: TreeDefinition = {
 	woodId: 33,
@@ -59,10 +56,6 @@ export const JUNGLE_TREE: TreeDefinition = {
 	},
 };
 
-// ---------------------------------------------------------------------------
-// MANGROVE_TREE
-// Uses generateSlinkyTree with prop roots that spread wide into the water.
-// ---------------------------------------------------------------------------
 
 export const MANGROVE_TREE: TreeDefinition = {
 	woodId: 95,
@@ -85,10 +78,6 @@ export const MANGROVE_TREE: TreeDefinition = {
 	},
 };
 
-// ---------------------------------------------------------------------------
-// PALM_TREE
-// Tall curved trunk with no branches and a single top frond burst.
-// ---------------------------------------------------------------------------
 
 export const PALM_TREE: TreeDefinition = {
 	woodId: 85,

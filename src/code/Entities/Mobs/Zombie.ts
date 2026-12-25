@@ -26,12 +26,6 @@ const ZOMBIE_STATS = getMobStats(MobTypeId.Zombie);
 const ZOMBIE_DEFAULT_HP = ZOMBIE_STATS.hp;
 const ZOMBIE_WANDER_SPEED = ZOMBIE_STATS.speed;
 
-// Zombie anatomy: the player mesh (1.8 tall humanoid) in zombie dress —
-// same boxes, same pivots, same swing, so it animates exactly like the
-// player. Arms carry arm tags (1/2) and swing about the shoulder line;
-// legs carry leg tags (3/4) about the hip line.
-// Mob-local center origin: legs -0.9..-0.225, torso -0.225..0.45,
-// head 0.45..0.9.
 const ZOMBIE_PARTS: readonly MobPartSpec[] = [
 	{
 		width: 0.45,
@@ -102,11 +96,6 @@ const ZOMBIE_BODY_HALF_SIZE = vec3(
 const ZOMBIE_HIP_PIVOT_Y = -0.225;
 const ZOMBIE_SHOULDER_PIVOT_Y = 0.45;
 const ZOMBIE_WALK_AMP = 0.7;
-/**
- * Fixed arm raise (radians) for the attack-pose pool: arms held horizontal
- * while pursuing a target. Negative rotates about the shoulder toward +Z
- * (the facing direction); -1.5 lands just above level.
- */
 const ZOMBIE_ATTACK_RAISE = -1.5;
 
 let bodyPool: MobInstancePool | null = null;
@@ -128,11 +117,6 @@ export function getZombieInstancePool(): MobInstancePool {
 }
 
 let attackBodyPool: MobInstancePool | null = null;
-/**
- * Attack-pose variant of the zombie pool: identical geometry and skin,
- * but the material holds both arms up. Zombies swap their lane here while
- * holding in melee reach (and back when they leave it).
- */
 function getAttackBodyPool(): MobInstancePool {
 	attackBodyPool ??= new MobInstancePool({
 		name: "zombieAttackInstances",
@@ -161,11 +145,7 @@ export class Zombie extends HostileMob {
 	readonly CHUNK_ENTITY_TYPE = ZOMBIE_CHUNK_ENTITY_TYPE;
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
-	/** Pool currently owning #bodySlot (normal or attack-pose). */
 	#lanePool: MobInstancePool;
 
 	constructor(
@@ -185,9 +165,6 @@ export class Zombie extends HostileMob {
 		this.setPosition(x, y, z);
 		this.#lanePool = getBodyPool();
 
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = this.#lanePool.acquire(this);
 			this.#lanePool.writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -219,17 +196,11 @@ export class Zombie extends HostileMob {
 		pool.writeWalkPhase(slot, this.walkPhase);
 	}
 
-	/**
-	 * Move the render lane between the normal and attack-pose pools.
-	 * Light registration follows the lane (unregister → release → acquire
-	 * → re-register), so voxel lighting never dangles at either pool.
-	 */
 	#setAttackPool(attacking: boolean): void {
 		if (this.isDisposed) return;
 		const want = attacking ? getAttackBodyPool() : getBodyPool();
 		if (want === this.#lanePool) return;
 
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		this.#lanePool = want;
@@ -269,7 +240,6 @@ export class Zombie extends HostileMob {
 		return ZOMBIE_WANDER_SPEED;
 	}
 
-	// Reach and damage come from the claws, not the mob (WeaponStats).
 	protected override getWeaponId(): number {
 		return MOB_WEAPON_ZOMBIE_CLAWS;
 	}
@@ -283,7 +253,6 @@ export class Zombie extends HostileMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

@@ -33,7 +33,6 @@ export class ChunkPersistenceCoordinator {
 
 	private readonly lastPersistedEntityChunkIds = new Set<bigint>();
 
-	// Scratch storage. Only use before the first await in each flush pass.
 	private readonly modifiedChunksScratch: Chunk[] = [];
 	private readonly candidateChunkIdsScratch: bigint[] = [];
 	private readonly batchItemsScratch: {
@@ -118,7 +117,6 @@ export class ChunkPersistenceCoordinator {
 
 		for (const chunk of this.adapter.getModifiedChunks()) {
 			if (!chunk.isModified && !chunk.isLightDirty) {
-				// lazy prune stale entries (B7)
 				continue;
 			}
 
@@ -133,7 +131,6 @@ export class ChunkPersistenceCoordinator {
 			return;
 		}
 
-		// Snapshot before await. The scratch array must never cross an await boundary.
 		const chunksToSave = scratch.slice();
 		scratch.length = 0;
 
@@ -154,7 +151,6 @@ export class ChunkPersistenceCoordinator {
 		const scratch = this.candidateChunkIdsScratch;
 		scratch.length = 0;
 
-		// Map keys are already unique, so no seen Set is needed for this pass.
 		for (const chunkId of payloadsByChunk.keys()) {
 			scratch.push(chunkId);
 
@@ -165,7 +161,6 @@ export class ChunkPersistenceCoordinator {
 
 		if (scratch.length < limit && this.lastPersistedEntityChunkIds.size > 0) {
 			for (const chunkId of this.lastPersistedEntityChunkIds) {
-				// Avoid duplicate candidate ids already covered by the current payload map.
 				if (payloadsByChunk.has(chunkId)) {
 					continue;
 				}
@@ -182,7 +177,6 @@ export class ChunkPersistenceCoordinator {
 			return;
 		}
 
-		// Snapshot before the first await so re-entrant flush requests cannot stomp scratch.
 		const candidateChunkIds = scratch.slice();
 		scratch.length = 0;
 

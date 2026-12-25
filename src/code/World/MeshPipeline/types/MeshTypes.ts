@@ -1,13 +1,9 @@
-// MeshPipeline/types/MeshTypes.ts
 
 import type { WorkerInternalMeshData as WIMD } from "../../Chunk/DataStructures/WorkerInternalMeshData";
 import type { FaceName } from "../../Texture/FaceName";
 
 export type WorkerInternalMeshData = WIMD;
 
-/**
- * Core meshing context used by all pipelines.
- */
 export interface MeshContext {
 	size: number;
 	lod: number;
@@ -17,9 +13,6 @@ export interface MeshContext {
 	hasNeighborChunk(dx: number, dy: number, dz: number): boolean;
 }
 
-/**
- * Description of a quad to emit (internal pipeline)
- */
 export interface EmitQuadParams {
 	x: number;
 	y: number;
@@ -40,9 +33,6 @@ export interface EmitQuadParams {
 	waterLevelBase?: number;
 }
 
-/**
- * Shape info extracted from packed block
- */
 export interface BlockShapeInfo {
 	isCube: boolean;
 	isSliceCompatible: boolean;
@@ -50,9 +40,6 @@ export interface BlockShapeInfo {
 	closedFaceMask: number;
 }
 
-/**
- * Greedy face descriptor used internally by the greedy merger
- */
 export interface GreedyFaceDescriptor {
 	slice: number;
 	uStart: number;
@@ -63,9 +50,6 @@ export interface GreedyFaceDescriptor {
 	light: number;
 }
 
-/**
- * Enum for material types (blockId → material bucket)
- */
 export const enum MaterialType {
 	Default = 0,
 	WaterOrGlass = 1,

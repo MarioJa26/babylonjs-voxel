@@ -22,11 +22,6 @@ const FOREST_BIOMES = new Set([
 
 const DOORS: DoorSide[] = ["x+", "x-", "z+", "z-"];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const TREEHOUSE_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 737373001,
@@ -89,7 +84,6 @@ export class TreehouseFeature implements IWorldFeature {
 		const baseY = g.avg + 5;
 		const door = DOORS[Math.abs(getPRNGBySeed(regionHash, seed)) % 4];
 
-		// support stilts from ground up to the platform
 		for (const [dx, dz] of [
 			[-hx, -hz],
 			[hx, -hz],
@@ -99,7 +93,6 @@ export class TreehouseFeature implements IWorldFeature {
 			const ground = b.ground(cx + dx, cz + dz);
 			b.column(cx + dx, ground, cz + dz, baseY - ground, BlockType.RoughWood);
 		}
-		// platform
 		b.box(
 			cx - hx - 1,
 			baseY - 1,

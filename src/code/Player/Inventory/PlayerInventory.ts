@@ -42,11 +42,8 @@ export class PlayerInventory {
 			player,
 		);
 
-		// Cursor moves mutate slots directly, bypassing this class's own
-		// methods, so the carried stack publishes change events for us.
 		CursorStack.onChange = () => this.#notifyInventoryChanged();
 
-		// Never lose the carried stack when the last UI surface closes.
 		setOnAllUiClosed(() => this.#returnCursorItem());
 
 		void this.#loadInitialItems();
@@ -193,11 +190,6 @@ export class PlayerInventory {
 
 				item.stackSize = savedItem.stackSize;
 
-				/*
-				 * A corrupt durability value should not invalidate the entire
-				 * inventory. Non-finite values are ignored and finite values
-				 * are clamped to the item's supported range.
-				 */
 				const savedDurability = savedItem.durability;
 
 				if (
@@ -285,10 +277,6 @@ export class PlayerInventory {
 		let firstEmptySlot: ItemSlot | null = null;
 		let changed = false;
 
-		/*
-		 * Remember the first empty slot while processing compatible stacks.
-		 * This avoids performing a second full inventory scan.
-		 */
 		for (let row = 0; row < this.#y; row++) {
 			const slotRow = slots[row];
 
@@ -362,7 +350,6 @@ export class PlayerInventory {
 		return false;
 	}
 
-	/** The item currently selected in the hotbar, or null if the slot is empty. */
 	public getSelectedHotbarItem(): Item | null {
 		const selectedSlot = this.#player.playerHud.selectedHotbarSlot;
 		return this.#inventorySlots[0]?.[selectedSlot]?.item ?? null;
@@ -518,10 +505,6 @@ export class PlayerInventory {
 		let firstEmptySlot: ItemSlot | null = null;
 		let changed = false;
 
-		/*
-		 * Stack and locate the first empty destination in one traversal.
-		 * Existing stacks retain priority over empty slots.
-		 */
 		for (let row = start; row <= end; row++) {
 			const slotRow = slots[row];
 
@@ -571,12 +554,6 @@ export class PlayerInventory {
 		}
 	}
 
-	/**
-	 * Drop every grid item where the player stands - the death penalty.
-	 *
-	 * Equipment and secure-container slots are deliberately excluded: worn
-	 * gear stays worn and the secure container survives death.
-	 */
 	public dropGridAtDeath(): void {
 		const items: Item[] = [];
 		for (const row of this.inventory) {
@@ -596,10 +573,6 @@ export class PlayerInventory {
 		}
 	}
 
-	/**
-	 * Registers slots that live outside the inventory grid, such as armour and
-	 * accessory slots.
-	 */
 	public registerEquipmentSlots(slots: readonly ItemSlot[]): void {
 		for (const slot of slots) {
 			slot.isEquipmentSlot = true;
@@ -620,10 +593,6 @@ export class PlayerInventory {
 			}
 		}
 
-		/*
-		 * Equipment slots have coordinates outside the inventory grid, so they
-		 * must be checked independently.
-		 */
 		for (const equipmentSlot of this.#equipmentSlots) {
 			if (equipmentSlot.item === item) {
 				this.#clearKnownSlot(equipmentSlot, item);
@@ -631,10 +600,6 @@ export class PlayerInventory {
 			}
 		}
 
-		/*
-		 * The item may have become detached from its slot bookkeeping. Remove
-		 * its DOM element as a defensive fallback.
-		 */
 		const hadParent = item.div.parentElement !== null;
 
 		if (hadParent) {

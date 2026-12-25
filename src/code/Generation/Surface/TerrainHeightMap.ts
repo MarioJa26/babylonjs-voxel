@@ -16,9 +16,6 @@ import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
 import { computeSeedAsInt } from "../WorldSeed";
 import { RiverGenerator } from "./RiverGeneration";
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
 
 const params: GenerationParamsType = GenerationParams;
 
@@ -49,9 +46,6 @@ function hash2(x: number, z: number, mask: number): number {
 	return ((Math.imul(x, 2246822519) ^ Math.imul(z, 3266489917)) >>> 0) & mask;
 }
 
-// ---------------------------------------------------------------------------
-// One-time initialization
-// ---------------------------------------------------------------------------
 type BiomeTerrainCell = {
 	gx: number;
 	gz: number;
@@ -183,11 +177,6 @@ function createTerrainNoise(seed: string): TerrainNoiseSet {
 	};
 }
 
-// Noise sets are built lazily: importing this module used to construct a full
-// set for GenerationParams.SEED, only for setTerrainSeed() to throw it away a
-// moment later. No noise instance owns resources needing an explicit dispose
-// (the wasm backend shares one instantiated module), so dropping the stale set
-// is enough.
 let riverGenerator!: RiverGenerator;
 let temperatureNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
 let humidityNoise!: ReturnType<typeof createFastNoise2DWithInstance>["fn"];
@@ -234,25 +223,12 @@ function ensureTerrainNoise(): void {
 	}
 }
 
-/**
- * Integer seed the current terrain was generated from.
- *
- * Worldgen features hash against this integer, and so does the streaming
- * controller's structure-height query (which has to reproduce the same
- * region hashes the generator used). Kept here because this module is the
- * one place that owns "the seed the world was generated with" on the main
- * thread.
- */
 let terrainSeedAsInt = 0;
 
 export function getTerrainSeedAsInt(): number {
 	return terrainSeedAsInt;
 }
 
-/**
- * Rebuild every noise instance plus the river generator from a new seed string
- * and clear sampled caches so no pre-seed values leak.
- */
 export function setTerrainSeed(seed: string): void {
 	terrainSeedAsInt = computeSeedAsInt(seed);
 	applyTerrainNoiseSet(seed);
@@ -310,9 +286,6 @@ const peaksAndValleysSpline = new Spline([
 	{ t: 1.0, v: 80 },
 ]);
 
-// ---------------------------------------------------------------------------
-// Biome terrain settings cache
-// ---------------------------------------------------------------------------
 
 const cornerKeyX = new Int32Array(MAX_BIOME_CORNERS);
 const cornerKeyZ = new Int32Array(MAX_BIOME_CORNERS);
@@ -325,9 +298,6 @@ const cornerExp = new Float32Array(MAX_BIOME_CORNERS);
 const cornerPvScale = new Float32Array(MAX_BIOME_CORNERS);
 const cornerErosionScale = new Float32Array(MAX_BIOME_CORNERS);
 
-// ---------------------------------------------------------------------------
-// Chunk sample cache
-// ---------------------------------------------------------------------------
 
 const chunkCacheKeyX = new Int32Array(MAX_CHUNK_CACHE);
 const chunkCacheKeyZ = new Int32Array(MAX_CHUNK_CACHE);
@@ -389,9 +359,6 @@ function getChunkCacheIdx(worldX: number, worldZ: number): number {
 	return idx;
 }
 
-// ---------------------------------------------------------------------------
-// Final height cache
-// ---------------------------------------------------------------------------
 
 const fhcKeyX = new Int32Array(MAX_FINAL_HEIGHT_CACHE);
 const fhcKeyZ = new Int32Array(MAX_FINAL_HEIGHT_CACHE);
@@ -402,9 +369,6 @@ function fhcSlot(x: number, z: number): number {
 	return hash2(x, z, FHC_MASK);
 }
 
-// ---------------------------------------------------------------------------
-// Biome terrain settings helpers
-// ---------------------------------------------------------------------------
 
 const biomeDefaultBase = params.TERRAIN_HEIGHT_BASE;
 const biomeDefaultAmplitude = params.TERRAIN_HEIGHT_AMPLITUDE;
@@ -535,12 +499,6 @@ function loadBiomeTerrainCell(
 		return cell;
 	}
 
-	/*
-	 * Copy each corner immediately after ensureCorner().
-	 *
-	 * The underlying cache is direct-mapped, so a later ensureCorner call
-	 * could theoretically overwrite an earlier slot after a hash collision.
-	 */
 	const s00 = ensureCorner(gx, gz, x0, z0);
 
 	cell.base00 = cornerBase[s00];
@@ -582,10 +540,6 @@ function loadBiomeTerrainCell(
 	cell.pvScale11 = cornerPvScale[s11];
 	cell.erosionScale11 = cornerErosionScale[s11];
 
-	/*
-	 * Publish the key only after all values have been populated, keeping the
-	 * cache valid if corner generation throws.
-	 */
 	cell.gx = gx;
 	cell.gz = gz;
 
@@ -605,10 +559,6 @@ function shapeHeightNoise(rawNoise: number, exp: number): number {
 	return Math.exp(exp * Math.log(n01));
 }
 
-/**
- * Core final-height computation. All 2D noise inputs are passed in so the
- * scalar path and batch-grid path stay bit-identical.
- */
 function computeFinalTerrainHeight(
 	x: number,
 	z: number,
@@ -636,11 +586,6 @@ function computeFinalTerrainHeight(
 	const itx = 1 - tx;
 	const itz = 1 - tz;
 
-	/*
-	 * Keep the original interpolation expression and operation order. Using
-	 * precomputed four-corner weights would require fewer operations, but can
-	 * change floating-point rounding near integer height boundaries.
-	 */
 	const sBase =
 		(cell.base00 * itx + cell.base10 * tx) * itz +
 		(cell.base01 * itx + cell.base11 * tx) * tz;
@@ -688,17 +633,6 @@ function computeFinalTerrainHeight(
 	return Math.floor(splineBaseHeight + sBase + noiseHeight + detail);
 }
 
-/**
- * Effective column top (exclusive: first chunk fully above the surface) for
- * the streaming allocation guard. Pure function of terrain height, headless-
- * importable for unit tests.
- *
- * The heightmap reports SOLID height (seabed in ocean), but water fills every
- * column up to SEA_LEVEL. Without the water term, deep columns (seabed below
- * y=0) fail the `y > top+1` guard for the y=1 surface-water chunk (32..63,
- * contains the water surface) — deep-ocean water never loads. In a trench
- * even the y=0 water chunk is dropped.
- */
 export function effectiveColumnTopChunkY(terrainHeight: number): number {
 	const solidTop = Math.ceil(terrainHeight / CHUNK_SIZE);
 	if (terrainHeight < GenerationParams.SEA_LEVEL) {
@@ -708,12 +642,6 @@ export function effectiveColumnTopChunkY(terrainHeight: number): number {
 	return solidTop;
 }
 
-/**
- * Minimum solid height over a chunk column's 32×32 footprint — the same
- * 5-sample min `buriedTopChunkY` uses (corners + center). Deliberately shares
- * no cache with it: `getFinalTerrainHeight` already memoizes per-coordinate
- * in a slot array, so these are cheap hits after warmup.
- */
 export function columnMinHeight(chunkX: number, chunkZ: number): number {
 	const wx = chunkX * CHUNK_SIZE;
 	const wz = chunkZ * CHUNK_SIZE;
@@ -729,13 +657,6 @@ export function columnMinHeight(chunkX: number, chunkZ: number): number {
 	return minH;
 }
 
-/**
- * True when (chunkX, chunkY, chunkZ) lies in the solid band of an ocean
- * column, from the chunk containing the seabed surface up to y=-1. Open water
- * above is visible from the sky, so this band must render like surface
- * terrain — never be subjected to sealed-cave vertical windows. Everything
- * below the seabed chunk keeps the existing burial culls.
- */
 export function isOceanFloorBandChunk(
 	chunkX: number,
 	chunkY: number,
@@ -772,9 +693,6 @@ export function getFinalTerrainHeight(x: number, z: number): number {
 	return result;
 }
 
-// ---------------------------------------------------------------------------
-// Batch 2D column prepass
-// ---------------------------------------------------------------------------
 
 export type TerrainNoiseGrid = {
 	river: Float32Array;
@@ -807,17 +725,6 @@ export function fillTerrainNoiseGrid(
 	);
 }
 
-/**
- * Rectangular variant used by flora's narrow neighbor strips.
- *
- * The WASM fill kernel builds SIMD lanes as
- * `base(f32(col + offset) * freq) + lane * freq` and routes trailing columns
- * through a separate scalar path, so a column's result depends on its lane
- * phase and on whether it is in the scalar tail. To stay bit-identical to the
- * full grid for the same world coordinates, the rect offset is aligned down to
- * the full grid's lane phase (mod 4) and the rect width/height are chosen so
- * the same columns/rows land in the scalar tail.
- */
 export function fillTerrainNoiseGridRect(
 	chunkWorldX: number,
 	chunkWorldZ: number,
@@ -913,7 +820,6 @@ export function getCachedRiverNoise(x: number, z: number): number {
 	return ccRiverAbs[idx];
 }
 
-// Alias kept for call-site compatibility.
 export function getOctaveNoise(x: number, z: number): number {
 	return getFinalTerrainHeight(x, z);
 }
@@ -942,9 +848,6 @@ export function getTerrainNoiseDebug(
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Prefetch
-// ---------------------------------------------------------------------------
 
 export function prefetchChunkCorners(
 	chunkWorldX: number,

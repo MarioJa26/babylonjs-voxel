@@ -18,11 +18,6 @@ const EXOTIC_BIOMES = new Set([
 	BIOME_ID.DUST_BOWL,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const PETRIFIED_SHRINE_REGION: RegionConfig = {
 	regionSize: 14,
 	magicA: 757575757,
@@ -81,7 +76,6 @@ export class PetrifiedShrineFeature implements IWorldFeature {
 
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 
-		// ring of petrified logs stood on end
 		const pillars = 6 + (Math.abs(getPRNGBySeed(regionHash, seed)) % 3);
 		for (let i = 0; i < pillars; i++) {
 			const angle = (i / pillars) * Math.PI * 2;
@@ -92,7 +86,6 @@ export class PetrifiedShrineFeature implements IWorldFeature {
 			b.column(px, pg, pz, h, BlockType.MossWood);
 		}
 
-		// central altar of cracked stone
 		const cg = b.ground(cx, cz);
 		b.disc(cx, cg, cz, 1, BlockType.AncientCrackedStone);
 		b.column(cx, cg + 1, cz, 2, BlockType.MossWood);

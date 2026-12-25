@@ -1,4 +1,3 @@
-// MeshPipeline/core/QuadBuffer.ts
 
 import type { ResizableTypedArray } from "../../Chunk/DataStructures/ResizableTypedArray";
 import type { WorkerInternalMeshData } from "../../Chunk/DataStructures/WorkerInternalMeshData";
@@ -17,8 +16,6 @@ const META_DIAG = 1 << 4;
 const META_DIAG_VARIANT = 1 << 5;
 const META_RAW_DIM = 1 << 6;
 const META_POS_OFF_Z = 1 << 7;
-// Liquid quads never use diagonal metadata, so reuse that otherwise-unused
-// bit as an explicit positive chunk-boundary marker.
 const META_BOUNDARY = META_DIAG_VARIANT;
 
 const BYTES_PER_FACE = 12;
@@ -32,11 +29,6 @@ export class QuadBuffer {
 	private words!: Uint32Array;
 	private count = 0;
 
-	/**
-	 * Updates cached array views only when the backing storage changed.
-	 *
-	 * In the normal reuse path, bind() performs no allocation.
-	 */
 	private updateBackingViews(buf: Uint8Array): void {
 		const words = this.words;
 
@@ -58,7 +50,6 @@ export class QuadBuffer {
 		);
 	}
 
-	/** Point this buffer at a reused output mesh and zero its face count. */
 	public bind(out: WorkerInternalMeshData): void {
 		const rta = out.faceData;
 
@@ -71,7 +62,6 @@ export class QuadBuffer {
 		out.faceCount = 0;
 	}
 
-	/** Publish the final byte length and face count. */
 	public finish(): void {
 		const count = this.count;
 
@@ -79,18 +69,10 @@ export class QuadBuffer {
 		this.data.faceCount = count;
 	}
 
-	/**
-	 * Returns the block tint without allocating or creating temporary objects.
-	 */
 	private getTint(blockId: number): number {
 		return blockId >= 0 && blockId < BlockTint.length ? BlockTint[blockId] : 1;
 	}
 
-	/**
-	 * Raw face write.
-	 *
-	 * No allocations occur unless the resizable backing array must grow.
-	 */
 	private emitRaw(
 		sx: number,
 		sy: number,
@@ -129,9 +111,6 @@ export class QuadBuffer {
 		this.count = count + 1;
 	}
 
-	/**
-	 * General-purpose quad with bounds checking.
-	 */
 	public emitQuad(
 		x: number,
 		y: number,
@@ -209,9 +188,6 @@ export class QuadBuffer {
 		);
 	}
 
-	/**
-	 * Specialized unchecked cube-face emitter.
-	 */
 	public emitCubeQuadUnchecked(
 		x: number,
 		y: number,
@@ -252,9 +228,6 @@ export class QuadBuffer {
 		);
 	}
 
-	/**
-	 * Raw-units emitter for downsampled builds.
-	 */
 	public emitQuadRawUnits(
 		x: number,
 		y: number,
@@ -286,9 +259,6 @@ export class QuadBuffer {
 		);
 	}
 
-	/**
-	 * General-purpose quad without bounds checking.
-	 */
 	public emitQuadUnchecked(
 		x: number,
 		y: number,
@@ -351,9 +321,6 @@ export class QuadBuffer {
 		);
 	}
 
-	/**
-	 * Water-only quad emitter.
-	 */
 	public emitWaterQuad(
 		x: number,
 		y: number,
@@ -398,7 +365,6 @@ export class QuadBuffer {
 		let sh: number;
 
 		if (axis === 1) {
-			// Equivalent to WATER_TOP_OFFSET_SCALE[ownLevel].
 			if (ownLevel > 0) {
 				sy -= ownLevel;
 			}
@@ -413,18 +379,12 @@ export class QuadBuffer {
 		} else {
 			let topScale: number;
 
-			// A fed-from-above column renders full height (falling stream).
-			// For a level pair the step band must then extend to the block
-			// top as well — keeping the nominal level surface would leave a
-			// 1/8 hole in the stream wall where it meets a shallower body.
 			if ((packedBlock & WATER_ABOVE_MASK) !== 0) {
 				topScale = POS_SCALE;
 			} else {
-				// Equivalent to WATER_FRAC_SCALE[ownLevel].
 				topScale = POS_SCALE - ownLevel;
 			}
 
-			// Equivalent to WATER_FRAC_SCALE[neighborLevel].
 			const baseScale = hasLevelPair ? POS_SCALE - neighborLevel : 0;
 
 			const spanScale = topScale - baseScale;
@@ -447,23 +407,16 @@ export class QuadBuffer {
 			return;
 		}
 
-		// A partial top surface intentionally moves down by ownLevel pixels, so
-		// only a full-height top remains on the exact positive boundary plane.
 		const boundaryPlane =
 			(axis === 0 && sx === BYTE_COORD_LIMIT) ||
 			(axis === 1 && sy === BYTE_COORD_LIMIT) ||
 			(axis === 2 && sz === BYTE_COORD_LIMIT);
 
-		// Packed positions are one byte wide. Keep the exact positive boundary
-		// at the last representable byte; the liquid boundary flag above tells
-		// the shader to restore the true plane.
 		if (sx === BYTE_COORD_LIMIT) sx = BYTE_COORD_LIMIT - 1;
 		if (sy === BYTE_COORD_LIMIT) sy = BYTE_COORD_LIMIT - 1;
 		if (sz === BYTE_COORD_LIMIT) sz = BYTE_COORD_LIMIT - 1;
 
 		const tileIndex = blockId * FaceName.Count + faceName;
-		// META_WATER identifies animated water; META_BOUNDARY independently
-		// identifies the exact positive chunk plane for every liquid bucket.
 		const meta =
 			((materialType & 0x3) << 1) |
 			(isWaterBody ? META_WATER : 0) |

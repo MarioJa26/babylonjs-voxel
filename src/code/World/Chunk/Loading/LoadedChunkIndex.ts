@@ -1,27 +1,13 @@
 import type { Chunk } from "../Chunk";
 
-/*
- * Eight-chunk cells provide substantially tighter spatial queries than the old
- * 32-chunk cells. More hash probes are traded for far fewer unrelated chunks
- * returned by unload and LOD-refresh scans.
- */
 const CELL_SHIFT = 3;
 
 const HASH_X = 73_856_093;
 const HASH_Y = 19_349_663;
 const HASH_Z = 83_492_791;
 
-/**
- * Upper bound on recycled empty cells. Without a cap the pool keeps one cell
- * (plus its chunks array) for every cell that ever existed at peak.
- */
 const MAX_FREE_CELLS = 4096;
 
-/**
- * When a query box spans more than this many times the number of live cells,
- * iterating the live cells and range-filtering them is cheaper than probing
- * every coordinate in the box (most of which are empty, especially vertically).
- */
 const SPARSE_SCAN_FACTOR = 2;
 
 export type LoadedChunkCell = {
@@ -30,26 +16,12 @@ export type LoadedChunkCell = {
 	cy: number;
 	cz: number;
 
-	/**
-	 * Next cell sharing the same integer hash, or null. Collisions are chained
-	 * through the cells themselves, so no per-hash bucket array is allocated.
-	 */
 	next: LoadedChunkCell | null;
 
-	/**
-	 * Dense chunk storage.
-	 *
-	 * A chunk's position in this array is stored in chunkSlots, allowing O(1)
-	 * swap-removal without maintaining a duplicated Set<Chunk>.
-	 */
 	chunks: Chunk[];
 };
 
 function chunkCoordToCell(coord: number): number {
-	/*
-	 * Equivalent to Math.floor(coord / 2^CELL_SHIFT) for signed 32-bit chunk
-	 * coordinates. Arithmetic right shift correctly floors negative values.
-	 */
 	return coord >> CELL_SHIFT;
 }
 
@@ -58,23 +30,10 @@ function hashCellKey(cx: number, cy: number, cz: number): number {
 }
 
 export class LoadedChunkIndex {
-	/**
-	 * Integer hash to the head of a chain of exact cells.
-	 *
-	 * Chains are longer than one only for genuine integer-hash collisions. Cell
-	 * coordinates are always checked before a cell is used.
-	 */
 	private readonly cells = new Map<number, LoadedChunkCell>();
 
-	/** Number of live cells (Map.size counts hashes, not cells). */
 	private cellCount = 0;
 
-	/**
-	 * Recycled empty cells (bounded by MAX_FREE_CELLS).
-	 *
-	 * Each pooled object retains its chunks array and therefore avoids repeated
-	 * cell-object and array allocation during unload/reload bursts.
-	 */
 	private readonly freeCells: LoadedChunkCell[] = [];
 
 	private allocateCell(
@@ -92,7 +51,6 @@ export class LoadedChunkIndex {
 			pooled.cz = cz;
 			pooled.next = null;
 
-			// chunks cleared before recycling.
 			return pooled;
 		}
 
@@ -125,10 +83,6 @@ export class LoadedChunkIndex {
 		return undefined;
 	}
 
-	/**
-	 * Register a loaded chunk or move its existing registration to the correct
-	 * spatial cell.
-	 */
 	register(chunk: Chunk): void {
 		const cx = chunk.chunkX >> CELL_SHIFT;
 		const cy = chunk.chunkY >> CELL_SHIFT;
@@ -142,10 +96,6 @@ export class LoadedChunkIndex {
 			previousCell.cy === cy &&
 			previousCell.cz === cz
 		) {
-			/*
-			 * Already registered in the correct cell. The slot identity check
-			 * repairs missing slot bookkeeping without duplicating the chunk.
-			 */
 			const previousSlot = chunk.loadedIndexSlot;
 
 			if (previousSlot !== -1 && previousCell.chunks[previousSlot] === chunk) {
@@ -177,7 +127,6 @@ export class LoadedChunkIndex {
 		if (cell === undefined) {
 			cell = this.allocateCell(hash, cx, cy, cz);
 
-			// Prepend to the (usually empty) chain for this hash.
 			cell.next = this.cells.get(hash) ?? null;
 			this.cells.set(hash, cell);
 			this.cellCount++;
@@ -190,9 +139,6 @@ export class LoadedChunkIndex {
 		chunk.loadedIndexSlot = slot;
 	}
 
-	/**
-	 * Remove a chunk from the index.
-	 */
 	unregister(chunk: Chunk): void {
 		const cell = chunk.loadedIndexCell;
 
@@ -203,14 +149,6 @@ export class LoadedChunkIndex {
 		this.removeFromCell(chunk, cell);
 	}
 
-	/**
-	 * Yield all chunks in spatial cells intersecting the supplied chunk-space
-	 * bounding box.
-	 *
-	 * As in the original implementation, this performs cell-level filtering.
-	 * Consumers may apply exact distance checks afterward. Prefer queryCollect
-	 * on hot paths: generators allocate an iterator per call.
-	 */
 	*query(
 		centerX: number,
 		centerY: number,
@@ -248,12 +186,6 @@ export class LoadedChunkIndex {
 		}
 	}
 
-	/**
-	 * Append all chunks in intersecting spatial cells to `out`.
-	 *
-	 * The destination is not cleared. This allows callers to reuse a scratch
-	 * array and control its lifetime.
-	 */
 	queryCollect(
 		centerX: number,
 		centerY: number,
@@ -273,16 +205,6 @@ export class LoadedChunkIndex {
 		);
 	}
 
-	/**
-	 * Append chunks in cells intersecting an explicit chunk-space bounding box
-	 * to `out`. Cell-level filtering; destination not cleared. Lets callers
-	 * fetch slabs directly (trailing-edge scans) without pulling the whole
-	 * radius.
-	 *
-	 * Output ORDER is spatial (x-major) when the box is probed cell by cell,
-	 * and map-insertion order when the box is large relative to the number of
-	 * live cells (sparse path). Callers must not depend on ordering.
-	 */
 	queryCollectBox(
 		minX: number,
 		maxX: number,
@@ -315,11 +237,6 @@ export class LoadedChunkIndex {
 			(maxCX - minCX + 1) * (maxCY - minCY + 1) * (maxCZ - minCZ + 1);
 
 		if (boxCells > cellCount * SPARSE_SCAN_FACTOR) {
-			/*
-			 * Sparse path: most of the box is empty (typically the vertical
-			 * extent), so walk the live cells and range-test each instead of
-			 * probing every coordinate.
-			 */
 			for (const head of this.cells.values()) {
 				let cell: LoadedChunkCell | null = head;
 
@@ -361,9 +278,6 @@ export class LoadedChunkIndex {
 
 					const chunks = cell.chunks;
 
-					/*
-					 * Indexed assignment avoids a push() call per collected chunk.
-					 */
 					for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
 						out[outIndex++] = chunks[chunkIndex];
 					}
@@ -372,9 +286,6 @@ export class LoadedChunkIndex {
 		}
 	}
 
-	/**
-	 * Iterate every indexed chunk.
-	 */
 	*all(): IterableIterator<Chunk> {
 		for (const head of this.cells.values()) {
 			let cell: LoadedChunkCell | null = head;
@@ -391,21 +302,11 @@ export class LoadedChunkIndex {
 		}
 	}
 
-	/**
-	 * Remove one chunk using its recorded dense-array slot.
-	 *
-	 * Normal removal is O(1). A linear recovery scan is retained only for
-	 * defensive repair if slot bookkeeping is inconsistent.
-	 */
 	private removeFromCell(chunk: Chunk, cell: LoadedChunkCell): void {
 		const chunks = cell.chunks;
 		let slot = chunk.loadedIndexSlot;
 
 		if (slot === -1 || chunks[slot] !== chunk) {
-			/*
-			 * Bookkeeping drift should not happen, but recovering here is safer
-			 * than removing a different chunk or leaving a duplicate behind.
-			 */
 			slot = chunks.indexOf(chunk);
 		}
 
@@ -431,9 +332,6 @@ export class LoadedChunkIndex {
 		this.removeEmptyCell(cell);
 	}
 
-	/**
-	 * Unlink an empty exact cell from its hash chain and recycle it.
-	 */
 	private removeEmptyCell(cell: LoadedChunkCell): void {
 		const cells = this.cells;
 		const head = cells.get(cell.hash);
@@ -456,7 +354,6 @@ export class LoadedChunkIndex {
 			}
 
 			if (previous.next !== cell) {
-				// Not in its chain: nothing to unlink, and it must not be pooled.
 				return;
 			}
 
@@ -466,7 +363,6 @@ export class LoadedChunkIndex {
 		cell.next = null;
 		this.cellCount--;
 
-		// The dense list is already empty and ready for reuse.
 		if (this.freeCells.length < MAX_FREE_CELLS) {
 			this.freeCells.push(cell);
 		}

@@ -1,22 +1,9 @@
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { ItemStack, StationKind, StationState } from "./StationTypes";
 
-/**
- * Per-position station state and its persistence.
- *
- * Mirrors `BlockInventoryManager` (crate contents) rather than the multiplayer
- * `ContainerSimulation`, because Phase 3a is singleplayer only: Phase 3b adds the
- * server-side store and the `0x36`–`0x3a` messages, reusing this shape.
- *
- * State is keyed by world position, so breaking a station and replacing it leaves
- * orphaned state behind until it is overwritten. That is acceptable — the record
- * is tiny — but it means `forgetStation` should be called when a station block is
- * broken, or the smoke test for stale records will trip.
- */
 
 const STORAGE_KEY = "b102.stations.v1";
 
-/** On-disk shape. Version-tagged so a future schema change can migrate. */
 interface SavedStation {
 	v: 1;
 	kind: StationKind;
@@ -85,16 +72,12 @@ function isValidSavedStation(value: unknown): value is SavedStation {
 	if (typeof station.kind !== "string") return false;
 	if (!Number.isInteger(station.capTier)) return false;
 
-	// Read through locals so the arithmetic below is on `number`, not
-	// `number | undefined` — Number.isInteger is not a type guard.
 	const smeltProgress: number = station.smeltProgress ?? -1;
 	const burnRemaining: number = station.burnRemaining ?? -1;
 	if (!Number.isInteger(smeltProgress) || !Number.isInteger(burnRemaining)) {
 		return false;
 	}
 
-	// Tolerate a bad stack by dropping it rather than discarding the whole
-	// station: one corrupt slot should not cost the player their smelted ingots.
 	if (
 		!isStack(station.input) ||
 		!isStack(station.fuel) ||
@@ -106,19 +89,16 @@ function isValidSavedStation(value: unknown): value is SavedStation {
 	const emptyStacks =
 		station.input === null && station.fuel === null && station.output === null;
 	if (emptyStacks && (smeltProgress > 0 || burnRemaining > 0)) {
-		// No items but a running smelt is corrupt — it would be free progress.
 		return false;
 	}
 
 	return true;
 }
 
-/** Discard any cached state. Test-only. */
 export function resetStationStoreForTests(): void {
 	allStations = null;
 }
 
-/** Read-through, creating an empty station if none exists. */
 export function getStationState(
 	x: number,
 	y: number,
@@ -171,12 +151,10 @@ export function saveStationState(
 	saveAll();
 }
 
-/** Called when a station block is broken, so its record does not linger. */
 export function forgetStation(x: number, y: number, z: number): void {
 	if (loadAll().delete(posKey(x, y, z))) saveAll();
 }
 
-/** Block id -> station kind, for the interaction switch. */
 export const STATION_KIND_BY_BLOCK: Readonly<
 	Partial<Record<BlockType, StationKind>>
 > = {

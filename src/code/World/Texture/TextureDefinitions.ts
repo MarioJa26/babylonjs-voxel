@@ -19,30 +19,11 @@ export interface TextureDefinition {
 	hardness?: number;
 	shape?: string;
 	preferredTool?: ToolKindId;
-	/**
-	 * MaterialTier required to harvest this block, compared against
-	 * `getToolMiningLevel()`. Omitted means hand-mineable.
-	 *
-	 * A too-weak tool still breaks the block — it just yields nothing, and
-	 * slowly. That reads as a wall without ever producing a dead end.
-	 */
 	requiredLevel?: MaterialTier;
 }
 
 const BLOCKS_URL = "/data/blocks.json";
 
-/**
- * The same data as the fetch below, bundled.
- *
- * `/data/blocks.json` is a root-relative URL, which `fetch` only accepts in a
- * browser. Under Node (tests, the headless checks) it rejects with
- * ERR_INVALID_URL, and because the load failure was swallowed the caller got an
- * empty definition list rather than an error — so every block silently fell back
- * to default hardness and looked unbreakable or unminable. Importing the file
- * directly, as `BlockShapes.ts` already does, keeps the definitions populated
- * everywhere. `public/data/blocks.json` stays the source of truth and is copied
- * to `src/data/blocks.json`.
- */
 const BUNDLED_BLOCKS = blocksRaw as unknown;
 
 const DEFAULT_BLOCK_HARDNESS = 0.5;
@@ -58,7 +39,6 @@ export const TextureDefinitionsReady: Promise<TextureDefinition[]> =
 async function loadAndPublishBlockDefinitions(): Promise<TextureDefinition[]> {
 	const definitions = await loadBlockDefinitions();
 
-	// Preserve the exported array reference, but avoid spread/splice for large files.
 	TextureDefinitions.length = definitions.length;
 	TextureDefinitionMap.clear();
 
@@ -82,17 +62,7 @@ async function loadBlockDefinitions(): Promise<TextureDefinition[]> {
 	return normalizeBlockData(data);
 }
 
-/**
- * Prefer the live file, fall back to the bundled copy.
- *
- * A failed fetch must not silently yield zero definitions — an empty list reads
- * as "every block has default hardness", which is a much harder failure to spot
- * than a loud one.
- */
 async function loadBlockData(): Promise<unknown> {
-	// A root-relative URL only resolves against a document/worker base. Under Node
-	// there is none, so go straight to the bundled copy rather than provoking an
-	// Invalid URL rejection on every load.
 	if (typeof location === "undefined" || location.href === "") {
 		return BUNDLED_BLOCKS;
 	}
@@ -187,11 +157,6 @@ function normalizeBlockId(id: unknown): BlockType | null {
 	return null;
 }
 
-/**
- * Seconds to break a block. Distinct from {@link canHarvestBlock}: a block can
- * always be broken if it is finite-hardness, but a too-weak tool breaks it
- * slowly and drops nothing.
- */
 export function getBlockBreakTime(id: number, toolItemId?: number): number {
 	const def = TextureDefinitionMap.get(id);
 	const hardness = def?.hardness ?? DEFAULT_BLOCK_HARDNESS;
@@ -208,34 +173,20 @@ export function getBlockBreakTime(id: number, toolItemId?: number): number {
 	const toolKind = getToolKind(toolItemId);
 	const speedMultiplier = getToolSpeedMultiplier(toolItemId);
 
-	// Block has a preferred tool: only correct tool kind gets its speed bonus.
-	// Wrong tool or non-tool → hand speed (1x).
 	if (preferredTool !== undefined) {
 		if (toolKind !== preferredTool) {
 			return hardness * BREAK_TIME_SCALE;
 		}
-		// Correct tool kind: apply its multiplier (fallback to default if unknown material)
 		return (
 			(hardness * BREAK_TIME_SCALE) /
 			(speedMultiplier ?? DEFAULT_TOOL_SPEED_MULTIPLIER)
 		);
 	}
 
-	// No preferred tool: any tool still speeds up (backward compatible).
 	const effectiveSpeed = speedMultiplier ?? DEFAULT_TOOL_SPEED_MULTIPLIER;
 	return (hardness * BREAK_TIME_SCALE) / effectiveSpeed;
 }
 
-/**
- * Whether the tool can harvest a block's drop.
- *
- * True when the block declares no `requiredLevel`, or when the tool's material
- * meets or exceeds it. Blocks with no blocks.json entry fall back to requiring
- * nothing so unregistered experimental ids stay collectable.
- *
- * A block with `hardness: Infinity` is never harvestable — you cannot harvest
- * what you cannot break.
- */
 export function canHarvestBlock(id: number, toolItemId?: number): boolean {
 	const def = TextureDefinitionMap.get(id);
 
@@ -250,10 +201,6 @@ export function canHarvestBlock(id: number, toolItemId?: number): boolean {
 	return getToolMiningLevel(toolItemId) >= requiredLevel;
 }
 
-/**
- * MaterialTier needed to harvest a block, for HUD messaging.
- * Undefined when the block is not gated.
- */
 export function getBlockRequiredLevel(id: number): MaterialTier | undefined {
 	return TextureDefinitionMap.get(id)?.requiredLevel;
 }

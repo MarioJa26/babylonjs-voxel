@@ -1,16 +1,3 @@
-/**
- * RemoteStationManager — client side of server-authoritative stations.
- *
- * Registers a binary handler on the NetClient (same pattern as
- * RemoteContainerManager) and turns StationState / StationSlotUpdate /
- * StationRejected messages into callbacks consumed by StationUi.
- *
- * The server owns every slot **and the smelt itself**. This manager never invents
- * progress: it transports snapshots and deltas, and pushes slot writes. A client
- * that reported its own progress would be a trivial way to mint ingots, so the
- * client-side StationRuntime is singleplayer-only and this is the only path in
- * multiplayer.
- */
 
 import type { NetClient } from "../NetClient";
 import { ClientHandlerBinding, PendingOpenBroker } from "../PendingOpenBroker";
@@ -33,7 +20,6 @@ export interface RemoteStationState {
 	y: number;
 	z: number;
 	version: number;
-	/** Numeric StationKind; see StationTypes.STATION_KINDS. */
 	kind: number;
 	capTier: number;
 	input: RemoteStationStack;
@@ -41,7 +27,6 @@ export interface RemoteStationState {
 	output: RemoteStationStack;
 	smeltProgress: number;
 	burnRemaining: number;
-	/** Sent by the server rather than derived, so the two can never disagree. */
 	lit: boolean;
 }
 
@@ -50,7 +35,6 @@ export interface RemoteStationSlotUpdate {
 	y: number;
 	z: number;
 	version: number;
-	/** -1 means a counter changed, not a slot. */
 	slot: number;
 	itemId: number;
 	stackSize: number;
@@ -66,7 +50,6 @@ export interface RemoteStationRejection {
 	reason: number;
 }
 
-/** The server confirmed this client won the result stack. */
 export interface RemoteStationResultClaimed {
 	x: number;
 	y: number;
@@ -82,7 +65,6 @@ export interface RemoteStationCallbacks {
 	onResultClaimed?: (claimed: RemoteStationResultClaimed) => void;
 }
 
-/** ms to wait for a StationState before failing the open. */
 const OPEN_TIMEOUT_MS = 8000;
 
 function posKey(x: number, y: number, z: number): string {
@@ -92,8 +74,6 @@ function posKey(x: number, y: number, z: number): string {
 export class RemoteStationManager {
 	private readonly decoder = new BinaryDecoder(new Uint8Array(0));
 
-	// Reusable decode targets, in the house style for hot binary paths: zero
-	// allocation per message. Values are copied out before being retained.
 	private readonly stateScratch: RemoteStationState = {
 		x: 0,
 		y: 0,
@@ -134,17 +114,12 @@ export class RemoteStationManager {
 
 	private readonly pendingOpen = new PendingOpenBroker<RemoteStationState>();
 
-	/** Highest version seen per station, so stale deltas can be dropped. */
 	private readonly latestVersion = new Map<string, number>();
 
 	constructor(private readonly client: NetClient) {
 		this.binding = new ClientHandlerBinding(
 			client,
 			(data) => this.handleBinaryMessage(data),
-			// A reconnect starts fresh server state: fail any in-flight open so
-			// the panel never hangs on a station that no longer exists, and
-			// drop the version cache so the first snapshot after reconnect is
-			// accepted.
 			() => {
 				this.pendingOpen.fail("station", "disconnected");
 				this.latestVersion.clear();
@@ -156,10 +131,6 @@ export class RemoteStationManager {
 		this.callbacks = callbacks;
 	}
 
-	/**
-	 * Request to view the station at a position. Resolves with the authoritative
-	 * snapshot, or rejects on StationRejected / timeout / disconnect.
-	 */
 	open(x: number, y: number, z: number): Promise<RemoteStationState> {
 		if (!this.client.isConnected) {
 			return Promise.reject(new Error("not connected"));
@@ -173,7 +144,6 @@ export class RemoteStationManager {
 		);
 	}
 
-	/** Write input(0) or fuel(1). The server refuses slot 2 outright. */
 	sendSetSlot(
 		x: number,
 		y: number,
@@ -189,13 +159,6 @@ export class RemoteStationManager {
 		this.client.sendStationUpgrade(x, y, z, capTier);
 	}
 
-	/**
-	 * Ask the server to hand over the result stack.
-	 *
-	 * The server clears its copy first and answers with StationResultClaimed only
-	 * if this client actually won the stack, so the local inventory addition waits
-	 * for that reply rather than happening on click.
-	 */
 	sendClaimResult(x: number, y: number, z: number): void {
 		this.client.sendStationClaimResult(x, y, z);
 	}
@@ -240,8 +203,6 @@ export class RemoteStationManager {
 					this.slotUpdateScratch,
 				);
 
-				// Drop out-of-order deltas. Progress updates arrive 20x a second per
-				// viewer and can cross in flight over an unreliable transport.
 				const key = posKey(u.x, u.y, u.z);
 				const seen = this.latestVersion.get(key);
 				if (seen !== undefined && u.version < seen) return;

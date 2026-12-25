@@ -21,20 +21,13 @@ import {
 	handleInitDistantTerrainShared,
 } from "./WorkerTaskHandlers";
 
-// ---------------------------------------------------------------------------
-// Worker-to-worker channel: The OPFS worker sends SAB refs + coords through
-// a MessageChannel. The main thread sends only metadata (chunkId, headerSlot,
-// seq). The terrain worker merges both halves before registering.
-// ---------------------------------------------------------------------------
 interface PendingVoxelData {
 	blocksSAB: SharedArrayBuffer | null;
 	paletteSAB: SharedArrayBuffer | null;
 	lightSAB: SharedArrayBuffer;
 	blockBytesPerElement: 1 | 2;
 }
-// Coord → voxel data from OPFS worker
 const _pendingVoxelData = new Map<bigint, PendingVoxelData>();
-// Coord → registration metadata from main thread (arrives before channel)
 const _pendingRegistrations = new Map<
 	bigint,
 	{ seq: number; chunkId: bigint; headerSlot: number }
@@ -95,39 +88,18 @@ function _handleChannelMessage(event: MessageEvent): void {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Shared instances
-// ---------------------------------------------------------------------------
-// The default generator uses the baked-in constant seed; a SetWorldSeed
-// message (sent by the pool right after worker creation, before any
-// generation task) swaps it for the world-name-derived seed. Assigned in the
-// boot gate below once the wasm noise backend has settled — never undefined
-// by the time any message is handled.
 let generator: WorldGenerator;
 
-// ---------------------------------------------------------------------------
-// Block compression
-// ---------------------------------------------------------------------------
 
 const MAX_PALETTE_SIZE = 16;
 const BYTE_VALUE_COUNT = 256;
 
-/*
- * Generation-stamped lookup tables remove the 65,536-byte membership clear
- * that used to run on every call.
- *
- * compressBlocks takes a Uint8Array, so only 256 block IDs are reachable and
- * a value belongs to the current call when its stamp equals _compressStamp.
- */
 const _compressSeenStamp = new Uint32Array(BYTE_VALUE_COUNT);
 const _compressPaletteIndex = new Uint8Array(BYTE_VALUE_COUNT);
 const _compressUniqueIds = new Uint8Array(MAX_PALETTE_SIZE + 1);
 
 let _compressStamp = 0;
 
-// PERF: Allocate compressed-block outputs in SharedArrayBuffers so they are
-// *shared* (not transferred) to the main thread and can be handed directly to
-// the mesh worker without the main-thread SAB copy in Chunk.ensureSharedBacking.
 function sharedU8(length: number): Uint8Array {
 	return new Uint8Array(new SharedArrayBuffer(length));
 }
@@ -136,11 +108,6 @@ function sharedU16(length: number): Uint16Array {
 	return new Uint16Array(new SharedArrayBuffer(byteLength));
 }
 
-/*
- * Advance the compression generation stamp. Uint32 wraparound is ~4 billion
- * calls away, but stamp 0 is also the initial value of every entry, so the
- * reset has to be handled rather than assumed unreachable.
- */
 function nextCompressStamp(): number {
 	let stamp = (_compressStamp + 1) >>> 0;
 
@@ -161,10 +128,6 @@ function compressBlocks(blocks: Uint8Array): {
 } {
 	const length = blocks.length;
 
-	/*
-	 * Guard the empty input. Production chunks are 32³ entries, so blocks[0]
-	 * would read back undefined and the loops below would produce garbage.
-	 */
 	if (length === 0) {
 		return {
 			isUniform: false,
@@ -180,11 +143,6 @@ function compressBlocks(blocks: Uint8Array): {
 
 	let uniqueCount = 0;
 
-	/*
-	 * Bail out on the seventeenth distinct ID: the chunk cannot use a
-	 * four-bit palette, so scanning the remaining voxels cannot change the
-	 * compression decision.
-	 */
 	for (let i = 0; i < length; i++) {
 		const id = blocks[i];
 
@@ -194,12 +152,6 @@ function compressBlocks(blocks: Uint8Array): {
 		uniqueIds[uniqueCount++] = id;
 
 		if (uniqueCount > MAX_PALETTE_SIZE) {
-			/*
-			 * Dense Uint8 chunks already hold the complete packed values —
-			 * packBlockValue puts state above bit 10, so water's level-zero
-			 * source state is the bare ID. Returning the input preserves the
-			 * existing zero-copy path.
-			 */
 			return {
 				isUniform: false,
 				uniformBlockId: 0,
@@ -223,12 +175,6 @@ function compressBlocks(blocks: Uint8Array): {
 	const palette = sharedU16(uniqueCount);
 	const paletteIndex = _compressPaletteIndex;
 
-	/*
-	 * Build the palette and the reverse lookup from the compact unique-ID
-	 * list — only 2 to 16 entries are touched. The lookup is keyed by raw
-	 * block ID so water maps to its palette index rather than the scan
-	 * sentinel.
-	 */
 	for (let i = 0; i < uniqueCount; i++) {
 		const rawId = uniqueIds[i];
 
@@ -238,12 +184,6 @@ function compressBlocks(blocks: Uint8Array): {
 
 	const packedBlocks = sharedU8((length + 1) >>> 1);
 
-	/*
-	 * PERF: four voxels per iteration halves the loop-control and index
-	 * arithmetic versus a two-voxel loop. For 32³ = 32768 voxels this is
-	 * 8192 iterations, and length & ~3 keeps the main loop branch-free
-	 * apart from the loop-back edge itself.
-	 */
 	let inputIndex = 0;
 	let outputIndex = 0;
 
@@ -259,7 +199,6 @@ function compressBlocks(blocks: Uint8Array): {
 			(paletteIndex[blocks[inputIndex + 3]] << 4);
 	}
 
-	// Trailing complete pair. Skipped for 32³ chunks (length % 4 === 0).
 	if (inputIndex + 1 < length) {
 		packedBlocks[outputIndex++] =
 			paletteIndex[blocks[inputIndex]] |
@@ -268,7 +207,6 @@ function compressBlocks(blocks: Uint8Array): {
 		inputIndex += 2;
 	}
 
-	// Preserve support for odd-length inputs, which only tests produce.
 	if (inputIndex < length) {
 		packedBlocks[outputIndex] = paletteIndex[blocks[inputIndex]];
 	}
@@ -281,9 +219,6 @@ function compressBlocks(blocks: Uint8Array): {
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Worker message handler
-// ---------------------------------------------------------------------------
 
 const onMessageHandler = (event: MessageEvent) => {
 	const { type } = event.data;
@@ -301,7 +236,7 @@ const onMessageHandler = (event: MessageEvent) => {
 
 		case WorkerTaskType.InitDistantTerrainShared: {
 			handleInitDistantTerrainShared(event.data);
-			self.postMessage({ type: WorkerTaskType.InitDistantTerrainShared }); // ← ack
+			self.postMessage({ type: WorkerTaskType.InitDistantTerrainShared });
 			return;
 		}
 
@@ -355,13 +290,10 @@ const onMessageHandler = (event: MessageEvent) => {
 		}
 		case WorkerTaskType.LightRegisterChunk: {
 			const req = event.data as LightRegisterChunkRequest;
-			// If blockSAB is provided (fresh generation / worker restart), register directly.
 			if (req.blockSAB !== null) {
 				LightTaskHandlers.handleRegisterChunk(req);
 				return;
 			}
-			// Null SABs → main thread uses worker-to-worker channel for SABs.
-			// Merge with pending voxel data from OPFS worker.
 			const key = packCoords(req.chunkX, req.chunkY, req.chunkZ);
 			const voxel = _pendingVoxelData.get(key);
 			if (voxel) {
@@ -462,9 +394,6 @@ const onMessageHandler = (event: MessageEvent) => {
 		}
 
 		case WorkerTaskType.SetWorldSeed: {
-			// Re-seed the shared terrain module (height map, biomes, rivers)
-			// and rebuild the generator with the world seed. Sent before any
-			// generation task, so no chunk can be generated with a stale seed.
 			const { seed } = event.data as { seed: string };
 			setTerrainSeed(seed);
 			resetDistantTerrainCache();
@@ -472,7 +401,7 @@ const onMessageHandler = (event: MessageEvent) => {
 				...GenerationParams,
 				SEED: seed,
 			} as GenerationParamsType);
-			self.postMessage({ type: WorkerTaskType.SetWorldSeed }); // ← ack
+			self.postMessage({ type: WorkerTaskType.SetWorldSeed });
 			return;
 		}
 
@@ -481,21 +410,6 @@ const onMessageHandler = (event: MessageEvent) => {
 	}
 };
 
-// ---------------------------------------------------------------------------
-// Worker boot
-//
-// The SIMD wasm noise backend must be active before the generator is built
-// (SetWorldSeed), or generator instances would be bound to the JS backend.
-//
-// self.onmessage is attached synchronously (module top level) so no message
-// can be silently dropped: browsers dispatch a queued message to the CURRENT
-// value of self.onmessage, and a message that arrives while onmessage is
-// null is discarded, not queued for later. Instead, messages posted during
-// the wasm load window are buffered and replayed in arrival order once the
-// load settles — SetWorldSeed arrives first, so the generator is still
-// built on the SIMD backend. On failure the JS backend stays active and the
-// worker boots normally.
-// ---------------------------------------------------------------------------
 const _pendingMessages: MessageEvent[] = [];
 let _wasmReady = false;
 
@@ -508,9 +422,6 @@ self.onmessage = (event: MessageEvent) => {
 };
 
 void enableWasmNoise().finally(() => {
-	// Default generator (baked-in constant seed) so generation can never
-	// dereference an undefined generator; SetWorldSeed replaces it as the
-	// buffered message is replayed below.
 	generator = new WorldGenerator({
 		...GenerationParams,
 	} as GenerationParamsType);

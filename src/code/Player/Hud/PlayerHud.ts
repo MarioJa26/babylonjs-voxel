@@ -56,8 +56,6 @@ import { ModPanel } from "./ModPanel";
 import { PlayerPreview } from "./PlayerPreview";
 import { SecurePanel } from "./SecurePanel";
 
-// Engine perf: tiny monomorphic helpers for per-frame HUD bars. V8 inlines
-// these (numbers in, no allocation); DOM write still guarded by pct change.
 function statPct(value: number, max: number): number {
 	if (!(max > 0)) return 0;
 	const pct = Math.round((value / max) * 100);
@@ -89,11 +87,6 @@ export class PlayerHud {
 		return this.#chat;
 	}
 
-	/**
-	 * Short transient narration for world interactions that have no UI of their
-	 * own � currently the Maya temple glyph puzzle. Routed through the chat log
-	 * because there is no generic HUD widget API to hang a toast on.
-	 */
 	public showTempleMessage(text: string): void {
 		this.#chat.addSystemMessage(text);
 	}
@@ -114,8 +107,6 @@ export class PlayerHud {
 	#woodCrateBlockPos: { x: number; y: number; z: number } | null = null;
 	#woodCrateSlots: ItemSlot[][] | null = null;
 	#woodCrateSavedState: SavedBlockInventory | null = null;
-	// Multiplayer (server-authoritative crate): when true the grid mirrors
-	// the server snapshot and every local edit is pushed as a slot delta.
 	#woodCrateRemote = false;
 	#woodCrateLoading = false;
 	#woodCrateVersion = 0;
@@ -127,11 +118,7 @@ export class PlayerHud {
 	#hotbarSlots: HTMLDivElement[] = [];
 	static #heldItemNameDiv: HTMLDivElement = document.createElement("div");
 	#heldItemNameTimeout?: number;
-	// PERF: Cache held item name div width to avoid redundant getBoundingClientRect().
 	#heldItemNameDivCachedWidth = 0;
-	// PERF: Cache raw stat inputs so per-frame percentage math and DOM
-	// writes are skipped entirely when nothing changed.
-	// Order matches the [health, hunger, stamina, mana] bars.
 	#statBarStates = [
 		{ value: Number.NaN, max: Number.NaN, pct: -1 },
 		{ value: Number.NaN, max: Number.NaN, pct: -1 },
@@ -146,9 +133,6 @@ export class PlayerHud {
 	#mainInventoryContainer!: HTMLDivElement;
 	#creativePalette: CreativePalette | null = null;
 	#playerPreview = new PlayerPreview(() => {
-		// Sample the voxel light at chest height (below the head) so the
-		// preview is lit like the spot the player is standing in � and never
-		// goes dark when the head clips a ceiling mid-jump.
 		const p = this.#player.position;
 		return getLightByWorldCoords(p.x, p.y + PLAYER_LIGHT_SAMPLE_Y_OFFSET, p.z);
 	});
@@ -158,8 +142,6 @@ export class PlayerHud {
 	#securePanel: SecurePanel;
 
 	static debugPanelDiv: HTMLDivElement;
-	// Phones have no F3 key and the panel eats the whole top-left of a small
-	// screen, so it starts hidden there; F3 (or a keyboard) still toggles it.
 	static debugPanelVisible = !isTouchDevice();
 	static #hudHidden = false;
 	private static infoRows: {
@@ -202,12 +184,6 @@ export class PlayerHud {
 	]);
 	private static itemTooltipDiv: HTMLDivElement;
 
-	// Tooltip positioning: one persistent mousemove listener buffers cursor
-	// coords, and a single rAF callback applies them via transform. Transform
-	// writes never invalidate layout, so hovering items can no longer force
-	// the engine's per-frame resize read into a synchronous layout flush.
-	// (Previously every mousemove wrote left/top and listeners were swapped
-	// per hover � 128 forced layouts in a 4.85s capture.)
 	static #tooltipPendingX = 0;
 	static #tooltipPendingY = 0;
 	static #tooltipRafId: number | null = null;
@@ -220,12 +196,10 @@ export class PlayerHud {
 	#xpBarFill!: HTMLDivElement;
 	#xpLevelLabel!: HTMLDivElement;
 
-	// Maya Guardian boss health bar
 	#bossBarContainer: HTMLDivElement | null = null;
 	#bossBarFill: HTMLDivElement | null = null;
 	#prevBossPct = -1;
 
-	// Bow draw progress indicator
 	#drawIndicator: HTMLDivElement | null = null;
 	#drawFill: HTMLDivElement | null = null;
 
@@ -237,19 +211,13 @@ export class PlayerHud {
 		PlayerHud.#inventory = player.playerInventory;
 		this.#craftMenu = new CraftMenu(player.playerInventory);
 
-		// Equipment is created before the HUD so the panel can adopt live slots
-		// during initializeHUD(), and registered with the inventory so dropping an
-		// equipped item clears its slot instead of leaving a ghost.
 		this.#equipment = new Equipment();
 		PlayerHud.#inventory.registerEquipmentSlots(this.#equipment.slots);
 
-		// Secure container: death-proof slots, also registered so dropping an
-		// item clears its secure slot instead of leaving a ghost.
 		this.#secureContainer = new SecureContainer();
 		PlayerHud.#inventory.registerEquipmentSlots(this.#secureContainer.slots);
 		this.#securePanel = new SecurePanel(this.#secureContainer);
 
-		// Apply persisted crosshair visuals (style/size/color/visibility).
 		this.crossHair = new Crosshair(loadGameSettings());
 		this.#overlayDiv = this.initializeHUD();
 		this.#armorPanel.adoptSlots(this.#equipment.slots);
@@ -266,15 +234,9 @@ export class PlayerHud {
 				this.#craftMenu.refreshAvailability();
 			}
 
-			// Crafting (and drops, stack depletes) can move or replace the item
-			// in the selected hotbar slot � refresh the held-item name so the
-			// HUD matches the inventory right after the change.
 			this.updateHotbarSelection();
 		});
 
-		// Armour feeds PlayerStats through a scalar, so every change has to push
-		// the new value. Wired to both observables because a slot can change from
-		// either side: dragging gear in, or wearing it away.
 		const pushMitigation = (): void => {
 			player.stats.damageReduction = this.#equipment.mitigation;
 		};
@@ -287,12 +249,10 @@ export class PlayerHud {
 		this.#chat = new Chat(player);
 	}
 
-	/** Live equipment. Exposed so persistence and tests can reach the slots. */
 	public get equipment(): Equipment {
 		return this.#equipment;
 	}
 
-	/** Death-proof slots. Exposed for persistence. */
 	public get secureContainer(): SecureContainer {
 		return this.#secureContainer;
 	}
@@ -348,7 +308,6 @@ export class PlayerHud {
 		return overlayDiv;
 	}
 
-	/** Build the reversed main-inventory rows (all rows except hotbar row 0). */
 	private appendInventoryRows(target: HTMLElement | DocumentFragment): void {
 		const inventory = PlayerHud.#inventory.inventory;
 
@@ -374,9 +333,6 @@ export class PlayerHud {
 
 		this.appendInventoryRows(inventoryContainer);
 
-		// Dblclick pushes items into the crafting search slots. Attached once
-		// here; the same slot DOM elements are reused across panel rebuilds,
-		// so the listener survives moving them into the wood-crate grid.
 		for (let row = inventory.length - 1; row >= 1; row--) {
 			const invRow = inventory[row];
 
@@ -393,8 +349,6 @@ export class PlayerHud {
 			}
 		}
 
-		// Minecraft-style creative palette below the storage rows: scrollable,
-		// lists every registered item, copies on take / destroys on drop.
 		const palette = new CreativePalette(PlayerHud.#inventory);
 		this.#creativePalette = palette;
 		inventoryContainer.appendChild(palette.container);
@@ -464,11 +418,11 @@ export class PlayerHud {
 			return fill;
 		};
 
-		this.#healthBarFill = createBar("health"); // Red
-		this.#hungerBarFill = createBar("hunger"); // Orange
-		this.#staminaBarFill = createBar("stamina"); // Green
-		this.#manaBarFill = createBar("mana"); // Blue
-		this.#xpBarFill = createBar("xp"); // Bright green
+		this.#healthBarFill = createBar("health");
+		this.#hungerBarFill = createBar("hunger");
+		this.#staminaBarFill = createBar("stamina");
+		this.#manaBarFill = createBar("mana");
+		this.#xpBarFill = createBar("xp");
 
 		const xpLabel = document.createElement("div");
 		xpLabel.classList.add("xp-level-label");
@@ -483,15 +437,6 @@ export class PlayerHud {
 		});
 	}
 
-	/**
-	 * Boss health bar, centred above the hotbar. Hidden until a Maya Guardian is
-	 * instantiated and nearby.
-	 *
-	 * There is no generic HUD widget API in this codebase � every panel is a
-	 * hand-rolled `document.createElement` tree appended to `document.body` � so
-	 * this follows the same shape as `createStatsUI` and reuses the
-	 * `statPct` / `setBar` change-guarded helpers.
-	 */
 	private initializeBossBar(): void {
 		const container = document.createElement("div");
 		container.classList.add("boss-bar-container");
@@ -520,26 +465,16 @@ export class PlayerHud {
 		});
 	}
 
-	/**
-	 * Drive the boss bar. The Maya dungeon encounter that produced live bosses
-	 * was singleplayer-only and has been removed — in the always-server-backed
-	 * game there is no client-side boss to track, so the bar never shows.
-	 */
 	private updateBossBar(): void {
 		const container = this.#bossBarContainer;
 		if (!container) return;
 
-		// Nothing to show, but a previously-drawn bar must be cleared.
 		if (this.#prevBossPct >= 0) {
 			container.style.display = "none";
 			this.#prevBossPct = -1;
 		}
 	}
 
-	/**
-	 * Create the bow draw progress indicator � a small bar centered just below
-	 * the crosshair. Hidden by default; shown while drawing.
-	 */
 	private initializeDrawIndicator(): void {
 		const indicator = document.createElement("div");
 		indicator.classList.add("bow-draw-indicator");
@@ -559,15 +494,11 @@ export class PlayerHud {
 		});
 	}
 
-	readonly #drawStartColor = { r: 244, g: 67, b: 54 }; // #4caf50
-	readonly #drawEndColor = { r: 76, g: 175, b: 80 }; // #f44336
+	readonly #drawStartColor = { r: 244, g: 67, b: 54 };
+	readonly #drawEndColor = { r: 76, g: 175, b: 80 };
 
 	#lastDrawProgress = -1;
 	#drawIndicatorVisible = false;
-	/**
-	 * Update the bow draw progress indicator.
-	 * @param progress 0 = hidden, 0-1 = fill percentage.
-	 */
 	public updateDrawProgress(progress: number): void {
 		if (!this.#drawIndicator || !this.#drawFill) return;
 
@@ -587,7 +518,6 @@ export class PlayerHud {
 
 		const pct = Math.min(1, progress);
 
-		// Avoid redundant DOM/style updates.
 		if (pct === this.#lastDrawProgress) return;
 
 		if (!this.#drawIndicatorVisible) {
@@ -628,15 +558,9 @@ export class PlayerHud {
 		}
 		this.#inventoryOpen = !this.#inventoryOpen;
 		if (this.#inventoryOpen) {
-			// Non-blocking overlay: mark UI focus so the pointer-lock loss below is
-			// not mistaken for a pause request. The world keeps ticking.
 			openUi(UiFocus.inventory);
-			// Authoritatively switch to inventory controls so the state is correct
-			// no matter how the inventory was opened (Tab key or UI button). Also
-			// cancel any in-progress block breaking from a held mouse button.
 			this.#activateInventoryControls();
 			this.#craftMenu.updateCraftingAvailability();
-			// Secure slots unlock by level; refresh on every open.
 			this.#secureContainer.setLevel(this.#player.stats.xpLevel);
 			PlayerHud.#heldItemNameDiv.classList.remove("visible");
 			this.#overlayDiv.style.display = "flex";
@@ -647,33 +571,26 @@ export class PlayerHud {
 			this.#exitPointerLock();
 		} else {
 			closeUi(UiFocus.inventory);
-			// The belt section only exists inside the inventory screen.
 			if (this.#beltUi?.isOpen === true) {
 				this.#beltUi.hide();
 				this.#setBeltSectionVisible(false);
 			}
-			// Restore walking controls regardless of how the inventory was closed
-			// (Tab, Escape, or the close button) so world interactions work again.
 			this.#activateWalkingControls();
 			this.#overlayDiv.style.display = "none";
 			this.#playerPreview.hide();
 			this.#craftMenu.closePicker();
-			// Only re-grab the mouse if no other overlay is still open.
 			if (!isUiOpen()) this.#enterPointerLock();
 		}
 	}
 
-	/** Switch the active keyboard/mouse scheme to the inventory controls. */
 	#activateInventoryControls(): void {
 		const walking = this.#player.defaultKeyboardControls;
-		// Cancel any in-progress block breaking from a held mouse button.
 		walking.stopBlockBreaking();
 		const inv = this.#player.playerInventory.inventoryControls;
 		inv.underlyingControls = walking;
 		this.#player.keyboardControls = inv;
 	}
 
-	/** Restore the default walking controls. */
 	#activateWalkingControls(): void {
 		this.#player.keyboardControls = this.#player.defaultKeyboardControls;
 	}
@@ -701,7 +618,6 @@ export class PlayerHud {
 		if (this.#masonTableDiv) {
 			this.#masonTableDiv.style.display = "none";
 		}
-		// Only re-grab the mouse if no other overlay is still open.
 		if (!isUiOpen()) this.#enterPointerLock();
 	}
 
@@ -717,7 +633,6 @@ export class PlayerHud {
 		return this.#masonTableOpen;
 	}
 
-	// ─── Wood Crate ─────────────────────────────────────────────────────────
 
 	#woodCrateKeyHandler?: (e: KeyboardEvent) => void;
 	#woodCrateClickHandler?: (e: MouseEvent) => void;
@@ -731,9 +646,6 @@ export class PlayerHud {
 		const net = this.#player.networkManager;
 		const remote = net?.isConnected === true ? net : null;
 		if (remote) {
-			// Server-authoritative: open with an empty grid, then fill it
-			// from the ContainerState snapshot. Edits made before the
-			// snapshot arrives are not sent (loading gate in pushCrateDiff).
 			this.#woodCrateRemote = true;
 			this.#woodCrateLoading = true;
 			this.#woodCrateVersion = 0;
@@ -746,8 +658,6 @@ export class PlayerHud {
 				empty.height,
 			);
 		} else {
-			// Load saved state and build live slots. ensureSeededLoot fills the
-			// crate first if it turns out to be a worldgen loot cache.
 			const saved = ensureSeededLoot(x, y, z, activeWorldSeedAsInt());
 			this.#woodCrateSavedState = saved;
 			this.#woodCrateSlots = buildBlockInventorySlots(saved);
@@ -757,7 +667,6 @@ export class PlayerHud {
 		if (!this.#woodCrateDiv) {
 			this.#woodCrateDiv = this.createWoodCrateUI();
 		} else {
-			// Rebuild the block inventory content
 			this.#refreshWoodCrateContent();
 		}
 
@@ -774,8 +683,6 @@ export class PlayerHud {
 					}
 				},
 				() => {
-					// Rejection details arrive via onRejected; a timeout or
-					// disconnect just closes the loading UI quietly.
 					if (this.#woodCrateOpen && this.#woodCrateLoading) {
 						this.hideWoodCrateUI();
 					}
@@ -783,16 +690,10 @@ export class PlayerHud {
 			);
 		}
 
-		// Switch to inventory controls for Q-drop and cross-inventory drag
 		this.#activateInventoryControls();
 		this.#woodCrateDiv.style.display = "flex";
 		this.#exitPointerLock();
 
-		// Capture-phase handler: close woodcrate on Tab/Escape and block the
-		// event from reaching the InventoryControls instance that was active
-		// while the crate was open. Without this, the old InventoryControls'
-		// keyup handler overwrites keyboardControls after toggleInventory
-		// opens the player inventory, leaving the player stuck.
 		this.#woodCrateKeyHandler = (e: KeyboardEvent) => {
 			if (!this.#woodCrateOpen) return;
 			if (e.key === "Escape" || e.key === "Tab") {
@@ -806,7 +707,6 @@ export class PlayerHud {
 		window.addEventListener("keydown", this.#woodCrateKeyHandler, true);
 		window.addEventListener("keyup", this.#woodCrateKeyHandler, true);
 
-		// Shift-click handler for fast transfer between crate and inventory
 		this.#woodCrateClickHandler = (e: MouseEvent) => {
 			if (!this.#woodCrateOpen) return;
 			if (!e.shiftKey) return;
@@ -823,10 +723,6 @@ export class PlayerHud {
 			true,
 		);
 
-		// Catch-all for inventory-system mutations that bypass slot setters:
-		// Q-drop (and similar consume paths) edit hovered crate items in
-		// place, so no onChanged fires. Every such path ends with
-		// onInventoryChangedObservable, where we repair + push the diff.
 		this.#woodCrateInventoryObserverId =
 			PlayerHud.#inventory.onInventoryChangedObservable.add(() =>
 				this.#onInventorySystemChanged(),
@@ -839,20 +735,17 @@ export class PlayerHud {
 		this.#woodCrateOpen = false;
 
 		if (this.#woodCrateRemote) {
-			// Server already has every accepted delta; just unsubscribe.
 			const net = this.#player.networkManager;
 			if (this.#woodCrateBlockPos) {
 				const { x, y, z } = this.#woodCrateBlockPos;
 				try {
 					net?.containers.sendClose(x, y, z);
 				} catch {
-					// Close is best-effort; the server also cleans up on leave.
 				}
 			}
 			try {
 				net?.containers.setCallbacks({});
 			} catch {
-				// ignore
 			}
 			this.#woodCrateRemote = false;
 			this.#woodCrateLoading = false;
@@ -923,24 +816,12 @@ export class PlayerHud {
 		return this.#woodCrateOpen;
 	}
 
-	/**
-	 * Catch-all for inventory-system mutations (Q-drop, stack consumes) that
-	 * edit crate items in place without touching slot setters. Repairs
-	 * depleted/detached crate items, then pushes the diff (remote only �
-	 * pushCrateDiff gates on remote/loading itself).
-	 */
 	#onInventorySystemChanged(): void {
 		if (!this.#woodCrateOpen || !this.#woodCrateSlots) return;
 		this.#repairCrateSlots();
 		this.#pushCrateDiff();
 	}
 
-	/**
-	 * Q-drop depletes the hovered item in place and its delete path only
-	 * knows the player grid, so a fully-dropped crate item is left behind as
-	 * a detached 0-stack ghost. Clear those (and re-attach renders that lost
-	 * their DOM parent) so the grid � and the next diff � reflect reality.
-	 */
 	#repairCrateSlots(): void {
 		const grid = this.#woodCrateSlots;
 		if (!grid) return;
@@ -951,20 +832,13 @@ export class PlayerHud {
 				if (item.stackSize <= 0) {
 					slot.clearItemSlots();
 				} else if (item.div.parentElement !== slot.divItemSlot) {
-					// Content unchanged � re-render only, no server write
-					// (the diff against last-sent stays clean).
 					slot.item = item;
 				}
 			}
 		}
 	}
 
-	// ─── Server-authoritative crate sync ────────────────────────────────
 
-	/**
-	 * Creates a snapshot matching the container's actual dimensions.
-	 * Rows correspond to `height`; cells within each row correspond to `width`.
-	 */
 	private static createCrateSnapshot(
 		width: number,
 		height: number,
@@ -984,9 +858,6 @@ export class PlayerHud {
 		return snapshot;
 	}
 
-	/**
-	 * Captures the current crate grid without creating intermediate arrays.
-	 */
 	private static snapshotCrateSlots(grid: ItemSlot[][]): CrateCellSnapshot[][] {
 		const snapshot = new Array<CrateCellSnapshot[]>(grid.length);
 
@@ -1009,7 +880,6 @@ export class PlayerHud {
 		return snapshot;
 	}
 
-	/** Attach live-delta listeners to the current crate grid. */
 	#attachCrateSlotListeners(): void {
 		const grid = this.#woodCrateSlots;
 		if (!grid) return;
@@ -1023,19 +893,10 @@ export class PlayerHud {
 		}
 	}
 
-	/**
-	 * One shared callback avoids allocating a new closure for every crate slot
-	 * each time an authoritative snapshot rebuilds the grid.
-	 */
 	readonly #onCrateSlotChanged = (): void => {
 		this.#pushCrateDiff();
 	};
 
-	/**
-	 * Diff the live crate grid against the last-sent snapshot and push every
-	 * changed cell to the server. No-op in singleplayer, while loading, or
-	 * while applying a remote update (the snapshot is updated alongside).
-	 */
 	#pushCrateDiff(): void {
 		if (
 			!this.#woodCrateOpen ||
@@ -1061,10 +922,6 @@ export class PlayerHud {
 			const gridRow = grid[row];
 			const lastRow = lastSent[row];
 
-			/*
-			 * A dimension mismatch means the snapshot is stale or corrupt.
-			 * Rebuilding it is safer than silently ignoring cells.
-			 */
 			if (!lastRow || lastRow.length !== gridRow.length) {
 				this.#woodCrateLastSent = PlayerHud.snapshotCrateSlots(grid);
 				return;
@@ -1080,10 +937,6 @@ export class PlayerHud {
 					continue;
 				}
 
-				/*
-				 * Update the existing object instead of allocating a replacement
-				 * object for every slot mutation.
-				 */
 				previous.itemId = itemId;
 				previous.stackSize = stackSize;
 
@@ -1092,7 +945,6 @@ export class PlayerHud {
 		}
 	}
 
-	/** Apply a full authoritative snapshot from an open response or re-sync. */
 	#onRemoteCrateState(state: RemoteContainerState): void {
 		if (!this.#woodCrateOpen || !this.#woodCrateRemote) return;
 
@@ -1166,7 +1018,6 @@ export class PlayerHud {
 		this.#refreshWoodCrateContent();
 	}
 
-	/** Apply one authoritative slot delta from another viewer (or our echo). */
 	#applyRemoteCrateCell(update: RemoteContainerSlotUpdate): void {
 		if (!this.#woodCrateOpen || !this.#woodCrateRemote) return;
 
@@ -1205,10 +1056,6 @@ export class PlayerHud {
 				item.stackSize = update.stackSize;
 				slot.item = item;
 			} catch {
-				/*
-				 * Unknown item IDs are represented as empty slots rather than
-				 * leaving an older, incorrect item visible.
-				 */
 				previous.itemId = 0;
 				previous.stackSize = 0;
 				slot.clearItemSlots();
@@ -1218,7 +1065,6 @@ export class PlayerHud {
 		}
 	}
 
-	/** The server refused the open/write (or the crate is gone): close up. */
 	#onRemoteCrateRejected(rejection: RemoteContainerRejection): void {
 		if (!this.#woodCrateOpen || !this.#woodCrateRemote) return;
 		const pos = this.#woodCrateBlockPos;
@@ -1259,14 +1105,11 @@ export class PlayerHud {
 		const targetRows = isInCrate ? inventory : crateSlots;
 		if (!targetRows) return false;
 
-		// First try to stack into existing stacks.
 		if (this.tryStackItemIntoRows(slot, item, targetRows)) {
-			// In-place stack merges bypass slot setters � push explicitly.
 			this.#pushCrateDiff();
 			return true;
 		}
 
-		// Then try to move into the first empty slot.
 		const moved = this.tryMoveItemToEmptySlot(slot, item, targetRows);
 		if (moved) this.#pushCrateDiff();
 		return moved;
@@ -1358,7 +1201,6 @@ export class PlayerHud {
 		const content = document.createElement("div");
 		content.classList.add("woodcrate-content");
 
-		// Player inventory panel (left, takes most space)
 		const playerPanel = document.createElement("div");
 		playerPanel.classList.add("woodcrate-panel", "woodcrate-panel--player");
 		const playerTitle = document.createElement("div");
@@ -1374,7 +1216,6 @@ export class PlayerHud {
 		playerPanel.appendChild(playerGrid);
 		content.appendChild(playerPanel);
 
-		// Block inventory panel (right, compact)
 		const blockPanel = document.createElement("div");
 		blockPanel.classList.add("woodcrate-panel", "woodcrate-panel--crate");
 		const blockTitle = document.createElement("div");
@@ -1601,8 +1442,6 @@ export class PlayerHud {
 		return sourceBlocks.sort((a, b) => a.name.localeCompare(b.name));
 	}
 
-	// Engine perf: cold crafting-UI path only. Single recipe lookup shared by
-	// availability preview and craft action.
 	private findMasonRecipe() {
 		if (this.#selectedSourceBlockId === null || this.#selectedShape === null)
 			return undefined;
@@ -1769,8 +1608,8 @@ export class PlayerHud {
 			{
 				label: "Time Scale",
 				min: 0,
-				max: 300, // 0.0 to 20.0
-				value: "10", // Default to 1.0 (10 / 10)
+				max: 300,
+				value: "10",
 				divider: 10,
 				onValue: (value) => (Map1.timeScale = value),
 			},
@@ -1784,9 +1623,6 @@ export class PlayerHud {
 			{
 				label: "Fog End",
 				min: 0,
-				// The above-water fog end tracks the far-tile horizon (~8600 blocks
-				// with FAR_TILE_DISTANCE 256), so the slider range must cover it or
-				// the initial value clamps down the moment the slider is built.
 				max: Math.ceil(Math.max(3000, MapFog.getFogEnd(false))),
 				value: MapFog.getFogEnd(false).toString(),
 				onValue: (value) => MapFog.setFogEndOverride(value),
@@ -1804,11 +1640,6 @@ export class PlayerHud {
 				},
 			},
 			{
-				/*
-				 * Caps the rain rather than replacing it, so the weather
-				 * schedule keeps running and the rain comes back on its own
-				 * once the ceiling is raised again. 100 = untouched, 0 = off.
-				 */
 				label: "Rain Ceiling",
 				min: 0,
 				max: 100,
@@ -1816,8 +1647,6 @@ export class PlayerHud {
 				divider: 100,
 				onValue: (value) => Map1.setRainCeiling(value),
 			},
-			// Playtest hook for the attribute-modifier layer: these push
-			// multipliers exactly like a mod would ("debug:" sources).
 			{
 				label: "Move Speed x",
 				min: 25,
@@ -1869,7 +1698,6 @@ export class PlayerHud {
 		}
 	}
 
-	/** Toggle visibility of all persistent HUD elements via the `hud-hidden` body class. */
 	public static toggleHud(): void {
 		PlayerHud.#hudHidden = !PlayerHud.#hudHidden;
 		document.body.classList.toggle("hud-hidden", PlayerHud.#hudHidden);
@@ -1890,9 +1718,6 @@ export class PlayerHud {
 			PlayerHud.removeDebugInfo("Faces");
 			PlayerHud.debugPanelDiv.style.display = "block";
 			PlayerHud.debugPanelVisible = true;
-			// The profiler is off by default to avoid its per-frame overhead;
-			// the debug panel is the one place its readings are surfaced, so
-			// start recording here. F5 can also enable it independently.
 			if (!frameProfiler.isEnabled()) frameProfiler.setEnabled(true);
 		}
 	}
@@ -2023,8 +1848,6 @@ export class PlayerHud {
 		document.body.appendChild(tooltip);
 		PlayerHud.itemTooltipDiv = tooltip;
 
-		// Bound once for the tooltip's lifetime. While the tooltip is hidden
-		// this only writes two numbers per event.
 		document.addEventListener("mousemove", PlayerHud.#onTooltipMouseMove);
 	}
 
@@ -2081,8 +1904,6 @@ export class PlayerHud {
 		PlayerHud.#tooltipVisible = true;
 		tooltip.classList.add("visible");
 
-		// Place immediately from this event so the tooltip never appears at a
-		// stale position; a transform write does not invalidate layout.
 		PlayerHud.#tooltipPendingX = event.clientX + 12;
 		PlayerHud.#tooltipPendingY = event.clientY - 32;
 		PlayerHud.#applyTooltipPosition();
@@ -2093,7 +1914,6 @@ export class PlayerHud {
 		PlayerHud.#tooltipPendingY = event.clientY - 32;
 
 		if (!PlayerHud.#tooltipVisible) {
-			// Drop any pending write for a tooltip that is no longer shown.
 			if (PlayerHud.#tooltipRafId !== null) {
 				cancelAnimationFrame(PlayerHud.#tooltipRafId);
 				PlayerHud.#tooltipRafId = null;
@@ -2131,7 +1951,6 @@ export class PlayerHud {
 	}
 
 	public updateStats(): void {
-		// player.stats is a non-nullable getter (Player.ts).
 		const stats = this.#player.stats;
 
 		const states = this.#statBarStates;
@@ -2201,12 +2020,6 @@ export class PlayerHud {
 		this.updateBossBar();
 	}
 
-	// --- Station UI (kiln / furnace / whetstone) ---
-	//
-	// A thin delegate. The panel itself lives in StationUi because it needs a
-	// non-trivial teardown � an Escape handler, a per-frame reach check and a
-	// runtime change hook � and PlayerHud is already ~2000 lines of hand-rolled
-	// DOM with no room for another 200.
 
 	#stationUi: StationUi | null = null;
 
@@ -2221,7 +2034,6 @@ export class PlayerHud {
 		return this.#stationUi !== null && this.#stationUi.isOpen;
 	}
 
-	// ─── Belt panel ─────────────────────────────────────────────────────────
 
 	#beltUi: BeltUi | null = null;
 	#previewColumn!: HTMLDivElement;
@@ -2237,8 +2049,6 @@ export class PlayerHud {
 		if (this.#beltUi === null) {
 			this.#beltUi = new BeltUi(this.#player);
 		}
-		// The belt section lives inside the inventory screen, swapping out the
-		// necklace row and the secure panel.
 		if (!this.#inventoryOpen) {
 			this.toggleInventory();
 		}
@@ -2247,8 +2057,6 @@ export class PlayerHud {
 	}
 
 	#setBeltSectionVisible(visible: boolean): void {
-		// The belt section replaces the whole armour panel (armour,
-		// accessories) and the secure panel.
 		this.#armorPanel.container.style.display = visible ? "none" : "";
 		this.#securePanel.container.style.display = visible ? "none" : "";
 
@@ -2263,7 +2071,6 @@ export class PlayerHud {
 		}
 	}
 
-	// ─── Mod loadout ────────────────────────────────────────────────────────
 
 	#modPanel: ModPanel | null = null;
 
@@ -2282,13 +2089,10 @@ export class PlayerHud {
 		this.#stationUi?.hide();
 	}
 
-	/** Drives the station panel's reach check and progress redraw. */
 	public updateStationUI(): void {
 		this.#stationUi?.update();
 	}
 
-	/** Apply a completed whetstone repair, which mutates an item rather than
-	 *  producing a new one. */
 	public onStationRepairCompleted(): void {
 		this.#stationUi?.applyPendingRepair();
 	}

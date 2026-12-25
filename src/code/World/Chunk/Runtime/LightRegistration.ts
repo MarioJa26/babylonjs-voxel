@@ -73,10 +73,6 @@ export class UnregisterCoalescer {
 			return;
 		}
 
-		/*
-		 * Detach both batches before calling the sender. This preserves the
-		 * current batch if a sender callback synchronously enqueues more work.
-		 */
 		this.lightIds = [];
 		this.voxelCount = 0;
 		this.cancelScheduledFlush();
@@ -103,16 +99,9 @@ export class UnregisterCoalescer {
 			}
 
 			if (flushedVoxelCoords !== null) {
-				// PERF: post an exact-size copy. postMessage clones a view's
-				// ENTIRE backing buffer, so a subarray would ship the whole
-				// (grown, never shrunk) capacity to every worker.
 				this.sender.postVoxelBatch(flushedVoxelCoords.slice(0, voxelCount));
 			}
 		} finally {
-			/*
-			 * postMessage performs structured cloning synchronously, so the
-			 * detached backing array can be retained for a later flush.
-			 */
 			if (
 				flushedVoxelCoords !== null &&
 				flushedVoxelCoords !== this.voxelCoords
@@ -120,10 +109,6 @@ export class UnregisterCoalescer {
 				this.spareVoxelCoords = flushedVoxelCoords;
 			}
 
-			/*
-			 * Reentrant enqueue calls may have added new work while sending
-			 * the detached batches.
-			 */
 			if (this.lightIds.length > 0 || this.voxelCount > 0) {
 				this.scheduleFlush();
 			}
@@ -179,10 +164,6 @@ export class LightRegistrationDrain {
 	}
 
 	stage(chunk: Chunk, fromChannel: boolean): void {
-		/*
-		 * Retain the existing public signature. The source flag was previously
-		 * stored but never read during draining.
-		 */
 		void fromChannel;
 		this.chunks.push(chunk);
 	}
@@ -195,10 +176,6 @@ export class LightRegistrationDrain {
 			return;
 		}
 
-		/*
-		 * Detach staged work first so reentrant stage() calls are queued for
-		 * the next drain instead of being lost when this drain completes.
-		 */
 		this.chunks = [];
 
 		host.flushUnregisters();
@@ -299,10 +276,6 @@ export class LightRegistrationDrain {
 		const usedValues = registeredCount * VALUES_PER_CHUNK;
 
 		host.postVoxelBatch({
-			// PERF: exact-size copies, not subarray views. postMessage
-			// structured-clones the whole backing buffer of a view, and these
-			// buffers keep their high-water capacity forever while only a few
-			// entries are used per drain.
 			chunkIds: drainIds.slice(0, registeredCount),
 			coords: drainCoords.slice(0, usedValues),
 			meta: drainMeta.slice(0, usedValues),

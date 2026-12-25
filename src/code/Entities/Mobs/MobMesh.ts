@@ -13,7 +13,7 @@ import {
 } from "@/code/World/Shader/SunLightState";
 import { MOB_SKIN_SIZE, type MobUvSet } from "./MobSkin";
 
-const MOB_VERTEX_WGSL = /* wgsl */ `
+const MOB_VERTEX_WGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vNormal : vec3<f32>,
@@ -28,7 +28,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const MOB_FRAGMENT_WGSL = /* wgsl */ `
+const MOB_FRAGMENT_WGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vNormal : vec3<f32>,
@@ -42,33 +42,8 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-// Dedicated mob skin (/texture/mobs/skin.png, 128x128) — Minecraft-style
-// per-face UV layout, defined in MobSkin.ts. UVs are baked CPU-side into
-// final texture space with a half-texel inset so mips never bleed.
 
-/**
- * Walk-swing shader sources for mob limbs. Mirrors the player rig's approach
- * (PlayerModel.animateRig): each vertex carries a limb id in the color
- * attribute's R channel, and the vertex shader rotates limb vertices about
- * their pivot by sin(uWalkPhase) * SWING_MAX * uWalkAmp. The per-instance
- * walk phase is passed through the instance-color alpha channel (written by
- * MobInstancePool.writeWalkPhase); uWalkAmp is a per-material uniform so a
- * whole species shares the same stride amplitude.
- *
- * Limb tags copy the player convention exactly: 0 = static, 1 = arm-left,
- * 2 = arm-right, 3 = leg-left, 4 = leg-right, 5 = wing-left (+X),
- * 6 = wing-right (−X). Arms rotate about the shoulder pivot
- * (uShoulderPivotY), legs about the hip pivot (uHipPivotY), mirrored by
- * the same signs as the player (arm-L/leg-R in phase, arm-R/leg-L
- * opposite). The rotation pivots about the X axis (swings the limb
- * forward/back in Z). uAttackRaise adds a fixed base rotation to both arms
- * (negative = forward/up, the zombie attack pose); legs ignore it.
- * Wings rotate about the Z axis at the shoulder line so both wings rise
- * together (mirrored, not alternating), triple-timed from the walk phase
- * so small birds beat fast; when the phase decays at rest the wings ease
- * back to their modeled (folded) pose.
- */
-const MOB_LIMB_VERTEX_WGSL = /* wgsl */ `
+const MOB_LIMB_VERTEX_WGSL = `
 const SWING_MAX : f32 = 0.85;
 
 fn animateMobLimbs(p : vec3<f32>, partId : f32, walkPhase : f32) -> vec3<f32> {
@@ -116,7 +91,7 @@ function makeInstancedMobAtlasVertexWgsl(useInstanceColor: boolean): string {
 		? "input.instanceColor.rgb"
 		: "shaderUniforms.tintColor";
 
-	return /* wgsl */ `
+	return `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -148,7 +123,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 
 function makeInstancedMobAtlasFragmentWgsl(): string {
-	return /* wgsl */ `
+	return `
 struct FSIn {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -190,17 +165,11 @@ const BOX_INDICES = new Uint32Array([
 ]);
 
 const BOX_NORMALS = new Float32Array([
-	// +X
 	1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0,
-	// -X
 	-1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0,
-	// +Y
 	0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
-	// -Y
 	0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0,
-	// +Z
 	0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
-	// -Z
 	0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1,
 ]);
 
@@ -258,19 +227,9 @@ export function getMobColorMaterial(
 	return material;
 }
 
-/*
- * Reused scratch for the shared sun-light computation. setShaderUniform is
- * expected to copy values synchronously, matching the lite API contract.
- */
 const sunStateScratch: SunLightState = { x: 0, y: 1, z: 0, intensity: 1 };
 const sunDirectionScratch = [0, 1, 0];
 
-/**
- * Pushes the world's sun direction and intensity to a mob material.
- *
- * Mobs stand in the same light as the terrain and the player rig, so they
- * must be lit by the same quantized sun state (see SunLightState).
- */
 export function applyMobSunLight(
 	material: ShaderMaterial,
 	sun: SunLightState,
@@ -283,37 +242,13 @@ export function applyMobSunLight(
 	setShaderUniform(material, "sunLightIntensity", sun.intensity);
 }
 
-/**
- * ShaderMaterial for a thin-instanced mob mesh textured from the shared block
- * atlas. Each vertex picks its atlas tile via `color.a` (layer = BlockType id),
- * so one draw call can mix tiles across a whole animal model. With
- * `instanceColors` the tint comes from the per-instance color buffer
- * (requires `ti.colors` seeded on every mesh using this material); otherwise a
- * fixed uniform tint is used.
- */
 export function createInstancedMobAtlasMaterial(
 	name: string,
 	instanceColors: boolean,
 	tint: Color3,
-	/**
-	 * Y coordinate (mob-local space) of the hip pivot line — where legs meet
-	 * the body. Leg vertices rotate about this X axis line during walking.
-	 */
 	hipPivotY: number,
-	/** Walk-stride amplitude 0–1 (1 = full SWING_MAX swing). */
 	walkAmp: number,
-	/**
-	 * Y coordinate (mob-local space) of the shoulder pivot line — where arms
-	 * meet the body. Defaults to the hip pivot (no species uses arm tags
-	 * unless it passes its own shoulder line).
-	 */
 	shoulderPivotY?: number,
-	/**
-	 * Fixed base rotation (radians) added to both arms. Negative raises them
-	 * forward/up into the attack pose; 0 (default) keeps the normal swing.
-	 * Per-material, so a species gets an "attack pool" variant by building
-	 * the same parts with a non-zero raise.
-	 */
 	attackRaise?: number,
 ): ShaderMaterial {
 	const material = createShaderMaterial({
@@ -343,11 +278,6 @@ export function createInstancedMobAtlasMaterial(
 	setShaderUniform(material, "uAttackRaise", attackRaise ?? 0);
 	setShaderUniform(material, "uWalkAmp", walkAmp);
 
-	/*
-	 * Seed the sun uniforms. The shader normalizes the light direction, so an
-	 * unset (0, 0, 0) vector would produce NaN and the material would render
-	 * black until the first per-frame update.
-	 */
 	applyMobSunLight(material, computeSunLightState(sunStateScratch));
 
 	if (!instanceColors) {
@@ -368,7 +298,6 @@ export function buildBoxGeometry(
 
 	const positions = new Float32Array(72);
 
-	// +X
 	positions[0] = hx;
 	positions[1] = -hy;
 	positions[2] = -hz;
@@ -382,7 +311,6 @@ export function buildBoxGeometry(
 	positions[10] = hy;
 	positions[11] = -hz;
 
-	// -X
 	positions[12] = -hx;
 	positions[13] = -hy;
 	positions[14] = hz;
@@ -396,7 +324,6 @@ export function buildBoxGeometry(
 	positions[22] = hy;
 	positions[23] = hz;
 
-	// +Y
 	positions[24] = -hx;
 	positions[25] = hy;
 	positions[26] = -hz;
@@ -410,7 +337,6 @@ export function buildBoxGeometry(
 	positions[34] = hy;
 	positions[35] = hz;
 
-	// -Y
 	positions[36] = -hx;
 	positions[37] = -hy;
 	positions[38] = hz;
@@ -424,7 +350,6 @@ export function buildBoxGeometry(
 	positions[46] = -hy;
 	positions[47] = -hz;
 
-	// +Z
 	positions[48] = -hx;
 	positions[49] = -hy;
 	positions[50] = hz;
@@ -438,7 +363,6 @@ export function buildBoxGeometry(
 	positions[58] = -hy;
 	positions[59] = hz;
 
-	// -Z
 	positions[60] = hx;
 	positions[61] = -hy;
 	positions[62] = -hz;
@@ -500,9 +424,7 @@ export function createBoxMobMesh(
 	return mesh;
 }
 
-// ─── Multi-part mob models ──────────────────────────────────────────────────
 
-/** One box of an animal model, centered at (x, y, z) in mob-local space. */
 export type MobPartSpec = {
 	width: number;
 	height: number;
@@ -510,15 +432,7 @@ export type MobPartSpec = {
 	x: number;
 	y: number;
 	z: number;
-	/** Per-face skin rects (Minecraft-style unwrap — see MobSkin.ts). */
 	uv: MobUvSet;
-	/**
-	 * Limb tag baked into normal.x at build time (same trick as PlayerModel:
-	 * the fragment shader only reads n.y for lighting, so normal.x is free).
-	 * Player convention: 0 = static · 1 = arm-left · 2 = arm-right ·
-	 * 3 = leg-left · 4 = leg-right · 5 = wing-left (+X) · 6 = wing-right
-	 * (−X). Parts with no tag are static.
-	 */
 	partId?: number;
 };
 
@@ -526,20 +440,10 @@ export type MobModelGeometry = {
 	positions: Float32Array;
 	normals: Float32Array;
 	uvs: Float32Array;
-	/**
-	 * Per-vertex limb tag (partId) packed into the R channel of a vec4 color
-	 * attribute. The fragment shader never reads this channel, and normal.x
-	 * stays the real normal so lighting is unaffected.
-	 */
 	colors: Float32Array;
 	indices: Uint32Array;
 };
 
-// Faces copied VERBATIM from DroppedItem.getUnitCubeGeometry (the proven
-// loadTexture2D convention): vertex order bottom-left, bottom-right,
-// top-right, top-left per face; matching index winding below. `rect` is the
-// MobUvSet field each face samples (PlayerModel convention: +X = skin left,
-// -X = skin right).
 const UNIT_FACES: {
 	normal: [number, number, number];
 	verts: [number, number, number][];
@@ -607,16 +511,10 @@ const UNIT_FACES: {
 	},
 ];
 
-/**
- * Concatenate axis-aligned boxes into one geometry so an entire animal model
- * (body + head + legs + wings) renders as a single thin-instanced draw call.
- * Each face maps to its own rect in the mob skin PNG (Minecraft-style unwrap,
- * see MobSkin.ts) — same CPU-side-UV philosophy as PlayerModel's box builder.
- */
 export function buildMobModelGeometry(
 	parts: readonly MobPartSpec[],
 ): MobModelGeometry {
-	const FACE_COUNT = UNIT_FACES.length; // 6
+	const FACE_COUNT = UNIT_FACES.length;
 	const VERTICES_PER_FACE = 4;
 	const INDICES_PER_FACE = 6;
 	const POSITION_COMPONENTS = 3;

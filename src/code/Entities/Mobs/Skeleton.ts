@@ -26,9 +26,6 @@ const SKELETON_STATS = getMobStats(MobTypeId.Skeleton);
 const SKELETON_DEFAULT_HP = SKELETON_STATS.hp;
 const SKELETON_WANDER_SPEED = SKELETON_STATS.speed;
 
-// Skeleton anatomy: same humanoid rig as the zombie (own skin). Slightly
-// leaner boxes; the long bone club out-reaches zombie claws even though
-// both share the HostileMob melee routine.
 const SKELETON_PARTS: readonly MobPartSpec[] = [
 	{
 		width: 0.55,
@@ -126,9 +123,6 @@ export class Skeleton extends HostileMob {
 	readonly CHUNK_ENTITY_TYPE = SKELETON_CHUNK_ENTITY_TYPE;
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 
 	constructor(
@@ -146,9 +140,6 @@ export class Skeleton extends HostileMob {
 		);
 
 		this.setPosition(x, y, z);
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -209,7 +200,6 @@ export class Skeleton extends HostileMob {
 		return SKELETON_WANDER_SPEED;
 	}
 
-	// Reach and damage come from the bone club, not the mob (WeaponStats).
 	protected override getWeaponId(): number {
 		return MOB_WEAPON_SKELETON_CLUB;
 	}
@@ -223,7 +213,6 @@ export class Skeleton extends HostileMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

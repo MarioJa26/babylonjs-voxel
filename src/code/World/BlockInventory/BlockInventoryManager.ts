@@ -18,11 +18,6 @@ export interface SavedBlockInventory {
 	width: number;
 	height: number;
 	slots: (SavedBlockInventoryItem | null)[][];
-	/**
-	 * True once the inventory has been populated by a worldgen loot table.
-	 * Prevents a temple cache from re-rolling every time it is opened, and
-	 * leaves player-placed crates (which are never seeded) untouched.
-	 */
 	seeded?: boolean;
 }
 
@@ -44,7 +39,6 @@ function loadAll(): Map<string, SavedBlockInventory> {
 			}
 		}
 	} catch {
-		// corrupt data — start fresh
 	}
 	return allInventories;
 }
@@ -58,7 +52,6 @@ function saveAll(): void {
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
 	} catch {
-		// storage full — silently ignore
 	}
 }
 
@@ -104,15 +97,6 @@ export function createEmptyInventory(
 	return { width, height, slots };
 }
 
-/**
- * Populate a crate from the worldgen loot table if it belongs to a Maya temple
- * and has not been rolled yet.
- *
- * Ordinary player-placed crates are left empty, which is the pre-existing
- * behaviour. The `seeded` flag is what stops a temple cache from re-rolling its
- * treasure on every open, and what stops a player from getting a fresh dungeon
- * haul by walking away and coming back.
- */
 export function ensureSeededLoot(
 	x: number,
 	y: number,
@@ -148,10 +132,6 @@ export function ensureSeededLoot(
 	return seeded;
 }
 
-/**
- * Build a live ItemSlot grid from a saved block inventory state.
- * Returns the 2D array of ItemSlots that can be appended to the DOM.
- */
 export function buildBlockInventorySlots(
 	saved: SavedBlockInventory,
 ): ItemSlot[][] {
@@ -168,7 +148,6 @@ export function buildBlockInventorySlots(
 					slot.item = item;
 					slot.divItemSlot.appendChild(item.div);
 				} catch {
-					// item id no longer valid — skip
 				}
 			}
 			row.push(slot);
@@ -178,9 +157,6 @@ export function buildBlockInventorySlots(
 	return grid;
 }
 
-/**
- * Serialize a live ItemSlot grid back to a SavedBlockInventory.
- */
 export function serializeBlockSlots(grid: ItemSlot[][]): SavedBlockInventory {
 	const slots: (SavedBlockInventoryItem | null)[][] = [];
 	for (const row of grid) {

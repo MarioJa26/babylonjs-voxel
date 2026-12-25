@@ -1,4 +1,3 @@
-// TemperateBiomes.ts
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { GenerationParams } from "../../../NoiseAndParameters/GenerationParams";
 import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
@@ -13,19 +12,18 @@ import {
 	TEMPERATE_RAINFOREST_TREE,
 } from "./TemperateTrees";
 
-// ── Existing ──────────────────────────────────────────────────────────────────
 
 export const FOREST: Biome = {
 	id: BIOME_ID.FOREST,
 	name: "Forest",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.15,
 	grassDensity: 0.33,
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.65,
 	persistence: 0.24,
@@ -42,14 +40,14 @@ export const FOREST: Biome = {
 export const CHERRY_BLOSSOM_FOREST: Biome = {
 	id: BIOME_ID.CHERRY_BLOSSOM_FOREST,
 	name: "Cherry_Blossom_Forest",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.22, // dense cherry trees
-	grassDensity: 0.5, // lush undergrowth
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	treeDensity: 0.22,
+	grassDensity: 0.5,
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.65,
 	persistence: 0.2,
@@ -68,14 +66,14 @@ export const CHERRY_BLOSSOM_FOREST: Biome = {
 export const AUTUMN_FOREST: Biome = {
 	id: BIOME_ID.AUTUMN_FOREST,
 	name: "Autumn_Forest",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.2, // dense autumn trees
+	treeDensity: 0.2,
 	grassDensity: 0.35,
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.6,
 	persistence: 0.24,
@@ -94,14 +92,14 @@ export const AUTUMN_FOREST: Biome = {
 export const PINE_FOREST: Biome = {
 	id: BIOME_ID.PINE_FOREST,
 	name: "Pine_Forest",
-	topBlock: 14, // mossy grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 14,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.2, // very dense pine trees
-	grassDensity: 0.367, // sparse undergrowth under dense canopy
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	treeDensity: 0.2,
+	grassDensity: 0.367,
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.55,
 	persistence: 0.26,
@@ -120,20 +118,20 @@ export const PINE_FOREST: Biome = {
 export const FERN_GULLY: Biome = {
 	id: BIOME_ID.FERN_GULLY,
 	name: "Fern_Gully",
-	topBlock: 14, // mossy grass
-	undergroundBlock: 8, // damp dirt / mud
-	stoneBlock: 1, // stone
+	topBlock: 14,
+	undergroundBlock: 8,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.7, // extremely dense ferns and moss
-	beachBlock: 8, // mud
-	seafloorBlock: 8, // mud
+	grassDensity: 0.7,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.7,
 	persistence: 0.2,
-	heightExponent: 1.3, // gully shapes
+	heightExponent: 1.3,
 	terrainHeightBase: GenerationParams.SEA_LEVEL + 3,
-	terrainHeightAmplitude: 15, // low-lying gully
+	terrainHeightAmplitude: 15,
 	pvNoiseScale: 0.4,
 	erosionNoiseScale: 0.7,
 
@@ -145,14 +143,14 @@ export const FERN_GULLY: Biome = {
 export const PLAINS: Biome = {
 	id: BIOME_ID.PLAINS,
 	name: "Plains",
-	topBlock: 57, // plains grass (different shade)
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 57,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.06,
 	grassDensity: 0.4,
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.8,
 	persistence: 0.18,
@@ -169,14 +167,14 @@ export const PLAINS: Biome = {
 export const SWAMP: Biome = {
 	id: BIOME_ID.SWAMP,
 	name: "Swamp",
-	topBlock: 57, // swamp grass
-	undergroundBlock: 8, // mud / wet dirt
-	stoneBlock: 1, // stone
+	topBlock: 57,
+	undergroundBlock: 8,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.08,
 	grassDensity: 0.6,
-	beachBlock: 8, // mud
-	seafloorBlock: 57, // swamp grass underwater
+	beachBlock: 8,
+	seafloorBlock: 57,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.7,
 	persistence: 0.18,
@@ -193,14 +191,14 @@ export const SWAMP: Biome = {
 export const GROVE: Biome = {
 	id: BIOME_ID.GROVE,
 	name: "Grove",
-	topBlock: 14, // mossy grass
-	undergroundBlock: 46, // mossy dirt / loam
-	stoneBlock: 1, // stone
+	topBlock: 14,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.2,
 	grassDensity: 0.6,
-	beachBlock: 3, // sand
-	seafloorBlock: 14, // mossy seafloor
+	beachBlock: 3,
+	seafloorBlock: 14,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.65,
 	persistence: 0.23,
@@ -217,14 +215,14 @@ export const GROVE: Biome = {
 export const GRASS_LAND: Biome = {
 	id: BIOME_ID.GRASS_LAND,
 	name: "Grass_Land",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.067,
 	grassDensity: 0.5,
-	beachBlock: 3, // sand
-	seafloorBlock: 1, // stone seafloor
+	beachBlock: 3,
+	seafloorBlock: 1,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE,
 	persistence: 0.33,
@@ -238,19 +236,18 @@ export const GRASS_LAND: Biome = {
 	},
 };
 
-// ── New ───────────────────────────────────────────────────────────────────────
 
 export const TEMPERATE_RAINFOREST: Biome = {
 	id: BIOME_ID.TEMPERATE_RAINFOREST,
 	name: "Temperate_Rainforest",
-	topBlock: 14, // mossy grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 14,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.15, // very dense trees
-	grassDensity: 0.34, // thick undergrowth
-	beachBlock: 8, // gravel beach (cold coast)
-	seafloorBlock: 46, // gravel seafloor
+	treeDensity: 0.15,
+	grassDensity: 0.34,
+	beachBlock: 8,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.3,
 	persistence: 0.28,
@@ -267,14 +264,14 @@ export const TEMPERATE_RAINFOREST: Biome = {
 export const MAPLE_FOREST: Biome = {
 	id: BIOME_ID.MAPLE_FOREST,
 	name: "Maple_Forest",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.18,
 	grassDensity: 0.3,
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.65,
 	persistence: 0.22,
@@ -291,14 +288,14 @@ export const MAPLE_FOREST: Biome = {
 export const BIRCH_FOREST: Biome = {
 	id: BIOME_ID.BIRCH_FOREST,
 	name: "Birch_Forest",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.2,
-	grassDensity: 0.33, // lighter undergrowth, birch forests are bright
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	grassDensity: 0.33,
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.7,
 	persistence: 0.2,
@@ -315,20 +312,20 @@ export const BIRCH_FOREST: Biome = {
 export const MEADOW: Biome = {
 	id: BIOME_ID.MEADOW,
 	name: "Meadow",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.55, // very dense flowers and tall grass
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	grassDensity: 0.55,
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.85,
 	persistence: 0.16,
 	heightExponent: 1.1,
 	terrainHeightBase: 44,
-	terrainHeightAmplitude: 20, // gently rolling hills
+	terrainHeightAmplitude: 20,
 
 	getTreeForBlock(): TreeDefinition | null {
 		return null;
@@ -338,14 +335,14 @@ export const MEADOW: Biome = {
 export const HEDGEROW: Biome = {
 	id: BIOME_ID.HEDGEROW,
 	name: "Hedgerow",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.1, // sparse trees clustered along hedge lines
+	treeDensity: 0.1,
 	grassDensity: 0.5,
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.8,
 	persistence: 0.19,
@@ -362,20 +359,20 @@ export const HEDGEROW: Biome = {
 export const PEAT_BOG: Biome = {
 	id: BIOME_ID.PEAT_BOG,
 	name: "Peat_Bog",
-	topBlock: BlockType.Peat, // peat / dark soggy dirt
-	undergroundBlock: BlockType.Peat, // peat
-	stoneBlock: 1, // stone
+	topBlock: BlockType.Peat,
+	undergroundBlock: BlockType.Peat,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.05, // sparse dead/mossy trees
-	grassDensity: 0.45, // reeds and bog grass
-	beachBlock: 8, // peat shoreline
-	seafloorBlock: BlockType.Peat, // peat bog floor
+	treeDensity: 0.05,
+	grassDensity: 0.45,
+	beachBlock: 8,
+	seafloorBlock: BlockType.Peat,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.75,
 	persistence: 0.19,
 	heightExponent: 1.02,
 	terrainHeightBase: GenerationParams.SEA_LEVEL + 1,
-	terrainHeightAmplitude: 4, // nearly flat, waterlogged
+	terrainHeightAmplitude: 4,
 
 	getTreeForBlock(blockId: number): TreeDefinition | null {
 		if (blockId === this.topBlock) return OAK_TREE;
@@ -386,14 +383,14 @@ export const PEAT_BOG: Biome = {
 export const WETLANDS: Biome = {
 	id: BIOME_ID.WETLANDS,
 	name: "Wetlands",
-	topBlock: 57, // wet grass / marsh grass
-	undergroundBlock: 8, // mud
-	stoneBlock: 1, // stone
+	topBlock: 57,
+	undergroundBlock: 8,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.06,
-	grassDensity: 0.65, // dense reeds and marsh plants
-	beachBlock: 8, // mud shoreline
-	seafloorBlock: 8, // mud floor
+	grassDensity: 0.65,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.75,
 	persistence: 0.17,

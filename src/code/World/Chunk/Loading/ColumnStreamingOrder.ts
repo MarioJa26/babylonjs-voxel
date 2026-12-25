@@ -1,9 +1,3 @@
-/**
- * Column-ring ordering helpers (streaming re-arch phase 1).
- *
- * Pure functions with no engine dependencies so the ordering policy can be
- * unit-tested and tuned without touching the controller.
- */
 
 export type ColumnEntry = {
 	x: number;
@@ -12,10 +6,6 @@ export type ColumnEntry = {
 	ahead: boolean;
 };
 
-/**
- * True when column (x, z) lies in the approach half-space of movement
- * (dx, dz) relative to center (cx, cz). Zero movement returns false.
- */
 export function isAheadColumn(
 	x: number,
 	z: number,
@@ -27,10 +17,6 @@ export function isAheadColumn(
 	return (dx !== 0 || dz !== 0) && (x - cx) * dx + (z - cz) * dz > 0;
 }
 
-/**
- * Build the square column shell for the initial load in iteration order.
- * Caller sorts with sortColumnsAheadFirst before scanning Y bands.
- */
 export function buildInitialColumnList(
 	cx: number,
 	cz: number,
@@ -72,16 +58,6 @@ export function buildInitialColumnList(
 	return out;
 }
 
-/**
- * Order columns for scanning:
- * 1. Nearer rings first.
- * 2. Approaching columns first within a ring.
- *
- * The sub-ring bonus ensures a nearer-behind column still precedes a
- * farther-ahead column when aheadRingBonus is between 0 and 1.
- *
- * Mutates and returns the supplied array.
- */
 export function sortColumnsAheadFirst(
 	columns: ColumnEntry[],
 	aheadRingBonus = 0.5,

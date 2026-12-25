@@ -1,6 +1,5 @@
 import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
 
-/** Minecraft-style random-tick input: one loaded 32³ chunk contains 8 sections. */
 export interface RandomTickChunkAccess {
 	readonly chunkX: number;
 	readonly chunkY: number;
@@ -38,12 +37,6 @@ export class RandomTickEngine {
 		this.randomTickSpeed = Math.max(0, Math.floor(speed));
 	}
 
-	/**
-	 * Samples random blocks in loaded chunk sections.
-	 *
-	 * When centerChunkX is supplied, chunks outside chunkRadius are skipped.
-	 * Y and Z filtering is only applied when their respective centers are supplied.
-	 */
 	tick(
 		chunks: Iterable<RandomTickChunkAccess>,
 		centerChunkX?: number,

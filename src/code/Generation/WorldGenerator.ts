@@ -48,16 +48,10 @@ for (const id of [
 	IS_ORE[id] = 1;
 }
 
-// Module scratch for the per-column underground band-noise rows (one sample
-// per localZ). Generation runs synchronously per worker thread, so sharing
-// one buffer across calls is safe.
 const _undergroundRowNoiseScratch = new Float32Array(
 	GenerationParams.CHUNK_SIZE,
 );
 
-// ---------------------------------------------------------------------------
-// Smoothing constants — mirror the same values as UndergroundGenerator.
-// ---------------------------------------------------------------------------
 
 export class WorldGenerator {
 	private static readonly DEFAULT_UNDERGROUND_STONE = 29;
@@ -82,22 +76,11 @@ export class WorldGenerator {
 
 	private readonly detailNoise: (x: number, y: number, z: number) => number;
 
-	/*
-	 * Synchronous generation context used by the stable writer callbacks
-	 * below. This avoids allocating four closures for every generated chunk.
-	 *
-	 * SurfaceGenerator and UndergroundGenerator consume these callbacks
-	 * synchronously, so the context remains valid for the entire call.
-	 */
 	private activeBlocks: Uint8Array | null = null;
 	private activeChunkWorldX = 0;
 	private activeChunkWorldY = 0;
 	private activeChunkWorldZ = 0;
 
-	/*
-	 * Stable callback identities. These are allocated once per WorldGenerator
-	 * instead of once per generated chunk.
-	 */
 	private readonly placeBlockCallback = (
 		x: number,
 		y: number,
@@ -111,11 +94,6 @@ export class WorldGenerator {
 
 		const chunkSize = this.chunk_size;
 
-		/*
-		 * Explicit comparisons preserve correct behavior for coordinates
-		 * outside the signed 32-bit range. Avoid bitwise coordinate checks
-		 * because large worlds may exceed that range.
-		 */
 		if (
 			localX < 0 ||
 			localX >= chunkSize ||
@@ -175,10 +153,6 @@ export class WorldGenerator {
 		localZ: number,
 	): number => localX + localZ * this.chunkSizeSq;
 
-	/**
-	 * Deep chunks are a single uniform block. Filling the whole SAB once avoids
-	 * 32K individual callback writes through placeColumnLocal.
-	 */
 	private readonly fillChunkCallback = (blockId: number): void => {
 		this.activeBlocks!.fill(blockId);
 	};
@@ -215,8 +189,6 @@ export class WorldGenerator {
 		this.chunkSizeSq = chunkSize * chunkSize;
 		this.chunkVolume = chunkSize * chunkSize * chunkSize;
 
-		// The scalar accessor stays for single-column queries (LOD/streaming),
-		// while generateFlora batches the whole scan window through FillNoise2D.
 		const { fn: treeNoise, instance: treeNoiseInstance } =
 			createFastNoise2DWithInstance({
 				seed: getPRNGBySeed(52253100808, this.seedAsInt),
@@ -241,11 +213,6 @@ export class WorldGenerator {
 		});
 		detailInstance.SetFractalOctaves(2);
 
-		/*
-		 * These wrappers are created once. SurfaceGenerator and
-		 * UndergroundGenerator also receive the underlying instances for
-		 * their batched/grid paths.
-		 */
 		this.cheeseNoise = cheeseInstance.GetNoise3D.bind(cheeseInstance);
 		this.tunnelNoise = tunnelInstance.GetNoise3D.bind(tunnelInstance);
 		this.detailNoise = detailInstance.GetNoise3D.bind(detailInstance);
@@ -256,13 +223,6 @@ export class WorldGenerator {
 				frequency: 0.33333,
 			});
 
-		/*
-		 * Single trilinear cave-noise grid shared by the surface and
-		 * underground passes. Both sample the same three noise instances, so
-		 * one grid is always consistent with both, and CaveNoiseGrid.reset
-		 * no-ops on the second consumer of a chunk (previously each generator
-		 * re-sampled 3x729 points per chunk).
-		 */
 		const caveGrid = new CaveNoiseGrid(
 			0,
 			0,
@@ -337,10 +297,6 @@ export class WorldGenerator {
 		chunkSize: number,
 		chunkSizeSq: number,
 	): void {
-		/*
-		 * Only world Y below zero is processed: maxLocalYExclusive is 0 for
-		 * any chunk starting at or above Y=0.
-		 */
 		const maxLocalYExclusive =
 			chunkWorldY < 0 ? Math.min(chunkSize, -chunkWorldY) : 0;
 
@@ -351,9 +307,6 @@ export class WorldGenerator {
 		const selector = this.undergroundBiomeSelector;
 		const defaultStoneBlock = WorldGenerator.DEFAULT_UNDERGROUND_STONE;
 
-		/*
-		 * Conservative 3x3 sample before running the full replacement pass.
-		 */
 		const lastLocal = chunkSize - 1;
 		const midLocal = chunkSize >> 1;
 
@@ -389,10 +342,6 @@ export class WorldGenerator {
 			return;
 		}
 
-		/*
-		 * Biome-band noise is independent of Y. Compute one value per Z row
-		 * instead of crossing the noise backend for every Y/Z combination.
-		 */
 		const rowNoise = _undergroundRowNoiseScratch;
 
 		for (let localZ = 0; localZ < chunkSize; localZ++) {
@@ -428,11 +377,6 @@ export class WorldGenerator {
 				const rowEnd = zOffset + chunkSize;
 
 				if (replacementStone === defaultStoneBlock) {
-					/*
-					 * Default-stone biomes still require replacement for
-					 * non-default replaceable blocks, but the overwhelmingly
-					 * common default stone can be skipped immediately.
-					 */
 					for (let index = zOffset; index < rowEnd; index++) {
 						const blockId = blocks[index];
 
@@ -546,10 +490,6 @@ export class WorldGenerator {
 			);
 
 			if (!skipDecorations) {
-				/*
-				 * Call the implementation directly because all world-space
-				 * coordinates and dimensions are already available here.
-				 */
 				this.applyUndergroundBiomes(
 					blocks,
 					chunkWorldX,
@@ -560,10 +500,6 @@ export class WorldGenerator {
 				);
 			}
 
-			/*
-			 * Pool encasing runs after the biome pass so its plain cobble is
-			 * not retextured into biome stone.
-			 */
 			this.undergroundGenerator.applyPoolShell(
 				chunkX,
 				chunkY,
@@ -584,12 +520,6 @@ export class WorldGenerator {
 
 			const light = this.createBuffer(chunkVolume);
 
-			/*
-			 * Deep chunks remain unlit unless they hold an emitter. Lava pools
-			 * can sit far below LIGHTING_MIN_WORLD_Y, so a chunk that placed
-			 * lava lowers the emission floor and skips this early out; solid
-			 * deep chunks still get the all-zero fast path.
-			 */
 			if (
 				lavaMinWorldY === Number.POSITIVE_INFINITY &&
 				chunkTopWorldY < WorldGenerator.LIGHTING_MIN_WORLD_Y
@@ -628,11 +558,6 @@ export class WorldGenerator {
 				lightSeedState,
 			};
 		} finally {
-			/*
-			 * Prevent the generator from retaining the latest chunk's SAB
-			 * after generation. This also leaves the instance in a clean state
-			 * if a downstream generator throws.
-			 */
 			this.clearActiveGenerationContext();
 		}
 	}

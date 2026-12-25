@@ -4,12 +4,7 @@ import { createTexture2DArray, uploadImageToArrayLayer } from "@/code/Engine";
 const DIFFUSE_URL = "/texture/diffuse_atlas.png";
 const NORMAL_URL = "/texture/normal_atlas.png";
 
-/**
- * Pixel size of one atlas tile. Exported for the HTML icon path
- * (BlockIcon.ts), which copies a single tile out of the baked atlas.
- */
 export const TILE_SIZE = 25;
-/** Tiles per row/column of the atlas. */
 export const ATLAS_SIZE = 16;
 
 function mipLevelCount(w: number, h: number): number {
@@ -58,11 +53,6 @@ function flipY(data: Uint8ClampedArray, w: number, h: number): void {
 	}
 }
 
-/**
- * Second pass: fill fully-transparent pixels (alpha === 0) with green.
- * These pixels are discarded by the shader anyway, so green prevents
- * black pixels from bleeding into lower mip levels during averaging.
- */
 function fillTransparentPixels(data: Uint8ClampedArray): void {
 	const n = data.length;
 	for (let i = 0; i < n; i += 4) {
@@ -74,19 +64,6 @@ function fillTransparentPixels(data: Uint8ClampedArray): void {
 	}
 }
 
-/**
- * Downsample one mip level using the article's recommended approach:
- *   - RGB: premultiplied-alpha averaging Σ(RGB·α) / Σ(α)
- *     — transparent pixels contribute zero colour, preventing black bleed.
- *   - Alpha: lerp average towards max α in the 2×2 block (coeff 0.75)
- *     — preserves overall shape instead of letting α drop below the discard
- *       threshold (Method 2 from the article).
- *
- * For fully-opaque tiles this is equivalent to a simple box filter.
- *
- * After averaging, a second pass (fillTransparentPixels) replaces any
- * zero-alpha pixels with green, preventing dark fringing.
- */
 function downsampleMip(
 	src: Uint8ClampedArray,
 	w: number,
@@ -144,18 +121,6 @@ function downsampleMip(
 	return { data: dst, w: nw, h: nh };
 }
 
-/**
- * Load the diffuse atlas with a CPU-generated mip chain that avoids the
- * two classic alpha-tested texture problems:
- *   1. Black fringe from transparent pixels bleeding into mip colours
- *      → fixed by alpha-weighted (premultiplied) RGB averaging
- *   2. Shape shrinking / disappearing at distance
- *      → fixed by lerping α towards the max in each 2×2 block
- *
- * Each mip level is uploaded directly via `writeTexture`, bypassing the
- * canvas context entirely so that the premultiplied-alpha shenanigans of
- * 2D canvases never touch the pixel data.
- */
 async function loadDiffuseTilesIntoArray(
 	engine: EngineContext,
 	url: string,
@@ -211,10 +176,6 @@ async function loadDiffuseTilesIntoArray(
 	return texArray;
 }
 
-/**
- * Load the normal atlas via the standard lite helper (GPU auto-generates
- * mipmaps) — normal maps don't have transparency, so no special care needed.
- */
 async function loadNormalTilesIntoArray(
 	engine: EngineContext,
 	url: string,
@@ -257,10 +218,6 @@ export async function packAtlas(engine: EngineContext): Promise<{
 	normal: Texture2DArray;
 	transparent: Texture2DArray;
 }> {
-	// The normal atlas is always loaded: the graphics toggle can be flipped at
-	// runtime, so the flat shader variant must be able to switch back without
-	// a page reload. The toggle still removes every normal-map sample and
-	// reflection term from the fragment stage while it is off.
 	const [diffuse, normal] = await Promise.all([
 		loadDiffuseTilesIntoArray(engine, DIFFUSE_URL),
 		loadNormalTilesIntoArray(engine, NORMAL_URL),

@@ -72,18 +72,11 @@ const MAX_LOD_BUCKET = 4;
 
 const TRANSPARENT_TIME_UPDATE_INTERVAL = 3;
 const UNIFORM_EPSILON = 1e-5;
-// Sun direction moves slowly; 1e-4 is visually indistinguishable for a
-// normalized direction and avoids re-pushing sun uniforms nearly every
-// frame at the tighter epsilon (1e-5 kept for intensity/wetness/brightness).
 const SUN_DIRECTION_EPSILON = 1e-4;
 
-// O(1) LOD -> bucket mapping (clamped 0..4)
 const LOD_BUCKET_LUT = new Uint8Array([0, 0, 2, 3, 4]);
 
 let atlasMaterial: ShaderMaterial | null = null;
-// Prebuilt opaque variants so the graphics toggle can swap live instead of
-// recompiling a shader: detailed = normal map + specular reflection, flat =
-// no normal sample and no reflection term.
 let atlasMaterialDetailed: ShaderMaterial | null = null;
 let atlasMaterialFlat: ShaderMaterial | null = null;
 let transparentMaterial: ShaderMaterial | null = null;
@@ -108,14 +101,13 @@ const cachedUniforms = {
 	sunLightIntensity: 1,
 	wetness: 0,
 	brightness: 1,
-	shadeSunScale: 0.96, // 0.8 * (1 + 0.2)
+	shadeSunScale: 0.96,
 	shadeWetBright: 1,
 };
 
 const sunStateScratch: SunLightState = { x: 0, y: 1, z: 0, intensity: 1 };
 const boatChunkOffsets = new Float32Array(192);
 
-// Partitioned material lists for branchless, linear uniform updates
 const allMaterials: ShaderMaterial[] = [];
 const fogMaterials: ShaderMaterial[] = [];
 const timeMaterials: ShaderMaterial[] = [];
@@ -165,8 +157,6 @@ let fogCachedColorG = Number.NaN;
 let fogCachedColorB = Number.NaN;
 let fogCachedUnderwater = false;
 
-// getEyeLiquid result cached per camera block cell (recomputed only when
-// the camera crosses into a new cell).
 let fogCellX = Number.NaN;
 let fogCellY = Number.NaN;
 let fogCellZ = Number.NaN;
@@ -222,8 +212,6 @@ function rebuildMaterialTables(): void {
 	cutoutMaterialByLod[1] = cutoutMaterial;
 	cutoutMaterialByLod[2] = lod2CutoutMaterial;
 	cutoutMaterialByLod[3] = lod3CutoutMaterial;
-	// No dedicated LOD4 cutout material exists; cutout faces at LOD4 use the
-	// transparent material (intentional, not a typo).
 	cutoutMaterialByLod[4] = lod4TransparentMaterial;
 
 	transparentMaterialByLod[0] = transparentMaterial;
@@ -232,7 +220,6 @@ function rebuildMaterialTables(): void {
 	transparentMaterialByLod[3] = lod3TransparentMaterial;
 	transparentMaterialByLod[4] = lod4TransparentMaterial;
 
-	// All materials receive core lighting uniforms
 	const candidates = [
 		atlasMaterial,
 		transparentMaterial,
@@ -254,7 +241,6 @@ function rebuildMaterialTables(): void {
 		}
 	}
 
-	// Fog-enabled materials (all except LOD0/1 opaque & cutout)
 	const fogCandidates = [
 		transparentMaterial,
 		lod2OpaqueMaterial,
@@ -271,7 +257,6 @@ function rebuildMaterialTables(): void {
 		if (mat) fogMaterials.push(mat);
 	}
 
-	// Animated time materials
 	const timeCandidates = [
 		transparentMaterial,
 		cutoutMaterial,
@@ -284,7 +269,6 @@ function rebuildMaterialTables(): void {
 		if (mat) timeMaterials.push(mat);
 	}
 
-	// Direct wetness uniform materials
 	const wetCandidates = [
 		atlasMaterial,
 		lod2OpaqueMaterial,
@@ -296,7 +280,6 @@ function rebuildMaterialTables(): void {
 		if (mat) wetnessMaterials.push(mat);
 	}
 
-	// Pre-folded bakeShade materials
 	const bakeCandidates = [
 		lod2OpaqueMaterial,
 		lod2CutoutMaterial,
@@ -359,7 +342,6 @@ function pushShadeWetBrightUniforms(): void {
 	}
 }
 
-/** Push every lighting uniform group (initial sync at atlas init). */
 function pushStaticLightingUniforms(): void {
 	pushSunUniforms();
 	pushBrightnessUniforms();
@@ -459,12 +441,6 @@ function preparePackedInput(
 	packedInput.faceData = faceData;
 	packedInput.chunkOffsets = chunkOffsets;
 
-	// Revision stamps gate applyMeshMeta/updateOffsetsIfNeeded in
-	// PackedChunkMesh. Callers must always set all four: packedInput is a
-	// reused singleton, and stale stamps would leak between meshes.
-	// Group origins/materials/offsets are immutable per group (groups are
-	// created per grid key and never reassigned), so callers pass constant
-	// stamps — the gates then only ever skip work after the first write.
 	packedInput.boundsRevision = metaRevision;
 	packedInput.positionRevision = metaRevision;
 	packedInput.offsetRevision = metaRevision;
@@ -485,7 +461,6 @@ function preparePackedInput(
 	return packedInput;
 }
 
-/** Drop buffer/material references retained by the packedInput singleton. */
 function clearPackedInput(): void {
 	packedInput.faceData = null as unknown as Uint8Array;
 	packedInput.chunkOffsets = null as unknown as Float32Array;
@@ -535,8 +510,6 @@ function syncGroupLayer(
 		return null;
 	}
 
-	// Constant revision stamps: group origin, offsets and (per-layer)
-	// material never change for a group's lifetime (see preparePackedInput).
 	const input = preparePackedInput(
 		material,
 		mergedData.faceData,
@@ -570,10 +543,6 @@ function updateBoatMesh(
 		return null;
 	}
 
-	// Constant stamps: boat position/material never change for a mesh.
-	// Bounds are a generous boat-local box (position stays at the origin;
-	// faces are boat-local) so transparent sorting uses a sane center
-	// instead of a zero-volume box at the world origin.
 	const input = preparePackedInput(
 		material,
 		data.faceData,
@@ -627,8 +596,6 @@ function createBoatChunkMesh(
 		1,
 	);
 
-	// No chunk.*MeshData retention: boat rebuilds always arrive with fresh
-	// worker data; the arena mirror + diffing hold the uploaded copy.
 	clearPackedInput();
 }
 
@@ -649,7 +616,6 @@ export async function initAtlas(): Promise<void> {
 		transparent: transparentTexture,
 	} = await packAtlas(engine);
 
-	// Disposed while the atlas was packing: don't build materials for a dead scene.
 	if (sceneRef !== scene || engineRef !== engine) return;
 
 	setDiffuseArray(diffuse);
@@ -739,7 +705,6 @@ export async function initAtlas(): Promise<void> {
 		rebuildMaterialTables();
 	}
 
-	// Sync initial lighting state
 	const direction = cachedUniforms.lightDirection;
 	lastLX = direction.x;
 	lastLY = direction.y;
@@ -758,15 +723,6 @@ export async function initAtlas(): Promise<void> {
 	pushFogUniforms();
 }
 
-/**
- * Switch normal-map + reflection shading live.
- *
- * Both shader variants are built at atlas init, so this only repoints every
- * packed chunk mesh at the other prebuilt material and Lite rebuilds the
- * affected renderables on its next material-swap drain. There is no
- * per-frame check anywhere: the choice lives entirely in which material a
- * mesh references.
- */
 export function setDetailedLightingEnabled(enabled: boolean): void {
 	SETTING_PARAMS.ENABLE_DETAILED_LIGHTING = enabled;
 
@@ -786,7 +742,6 @@ export function setDetailedLightingEnabled(enabled: boolean): void {
 		replacePackedMeshMaterial(previous, next);
 	}
 
-	// The newly active material missed uniform pushes while it was inactive.
 	pushStaticLightingUniforms();
 }
 
@@ -837,14 +792,6 @@ setOnGroupMeshNeedsRebuild((group) => {
 		lodBucket,
 	);
 
-	/*
-	 * Force the group's current cull decision onto every ref just assigned:
-	 * a layer created for the first time here (or appearing after the opaque
-	 * one) starts visible while group.lastCulled may already say "culled",
-	 * and the culler's lastCulled cache would skip re-applying it. This is
-	 * authoritative for replacements too (no carry-over needed).
-	 * Cheap: setMeshCulled returns early when the bit is unchanged.
-	 */
 	setMeshCulled(group.opaqueMeshRef, group.lastCulled);
 	setMeshCulled(group.waterMeshRef, group.lastCulled);
 	setMeshCulled(group.cutoutMeshRef, group.lastCulled);
@@ -873,10 +820,6 @@ export function createMeshFromData(
 		return;
 	}
 
-	// No chunk.*MeshData retention (previously kept for modified LOD0
-	// chunks): rebuilds read member/group caches in MergedMeshManager and
-	// the arena CPU mirror, never the chunk fields. Retaining them pinned
-	// a second CPU copy of every modified chunk's faces for its lifetime.
 
 	assignChunkToGroup(chunk, opaqueMeshData, waterMeshData, cutoutMeshData);
 }
@@ -902,10 +845,6 @@ export function updateGlobalUniforms(
 	const wetness = Map1.environment?.effectiveWetness ?? 0;
 	const brightness = SETTING_PARAMS.BRIGHTNESS;
 
-	// Push only the uniform groups whose inputs actually changed. During
-	// rain wetness drifts continuously while sun/brightness are steady, so
-	// the bundled push re-wrote every material's sun+brightness uniforms
-	// every frame for a wetness-only change.
 	const sunChanged =
 		!nearlyEqualSun(sun.x, lastLX) ||
 		!nearlyEqualSun(sun.y, lastLY) ||

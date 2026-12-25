@@ -26,8 +26,6 @@ import {
 } from "../DataStructures/WorkerMessageType";
 import { getChunkFast } from "../Runtime/ChunkRegistry";
 
-// Offset order must match the voxel worker's NEIGHBOR_OFFSETS table
-// (slot i = mask bit i): dz outer → dx inner, center (0,0,0) omitted.
 export const NEIGHBOR_OFFSETS_26: readonly {
 	readonly dx: number;
 	readonly dy: number;
@@ -45,42 +43,15 @@ export const NEIGHBOR_OFFSETS_26: readonly {
 	return out;
 })();
 
-// Cached 26-bit neighbor presence masks, keyed by chunk. Invalidation is
-// exact: a mask only depends on each neighbor's isLoaded && hasVoxelData,
-// which flips only on load, dispose, or a far-LOD reload. The pool routes
-// onLightChunkLoaded / onLightChunkDisposed / onChunkPresenceChanged all to
-// invalidateNeighborMasks, which drops all 27 affected entries.
-// WeakMap = no leaks.
 export const neighborMaskCache = new WeakMap<Chunk, number>();
 
-/** Mirrors MeshBuildSession's lodStep derivation. */
 function lodStepOfLod(lod: number | null | undefined): number {
 	return lod !== null && lod !== undefined && lod >= 4 ? 1 << (lod - 3) : 1;
 }
 
-/**
- * Decide which horizontal borders this chunk owns skirts for.
- *
- * A side receives a skirt when its neighboring chunk is:
- * - missing;
- * - not loaded; or
- * - finer than this chunk.
- *
- * Same-level boundaries are joined through padded slabs. Coarser neighbors own
- * their side of the boundary, preventing duplicate coplanar skirts.
- *
- * Packed result:
- * - bits 0..3: -X, +X, -Z, +Z skirt ownership;
- * - bits 4..7: near-inset flags, currently always zero for protocol
- *   compatibility.
- */
 export function computeBorderSkirtMasks(chunk: Chunk): number {
 	const myStep = lodStepOfLod(chunk.lodLevel);
 
-	/*
-	 * LOD0-3 use a one-voxel step and therefore do not need coarse-boundary
-	 * skirts.
-	 */
 	if (myStep <= 1) {
 		return 0;
 	}
@@ -91,7 +62,6 @@ export function computeBorderSkirtMasks(chunk: Chunk): number {
 
 	let sides = 0;
 
-	// -X
 	const negativeX = getChunkFast(chunkX - 1, chunkY, chunkZ);
 
 	if (
@@ -102,7 +72,6 @@ export function computeBorderSkirtMasks(chunk: Chunk): number {
 		sides |= 0b0001;
 	}
 
-	// +X
 	const positiveX = getChunkFast(chunkX + 1, chunkY, chunkZ);
 
 	if (
@@ -113,7 +82,6 @@ export function computeBorderSkirtMasks(chunk: Chunk): number {
 		sides |= 0b0010;
 	}
 
-	// -Z
 	const negativeZ = getChunkFast(chunkX, chunkY, chunkZ - 1);
 
 	if (
@@ -124,7 +92,6 @@ export function computeBorderSkirtMasks(chunk: Chunk): number {
 		sides |= 0b0100;
 	}
 
-	// +Z
 	const positiveZ = getChunkFast(chunkX, chunkY, chunkZ + 1);
 
 	if (
@@ -135,35 +102,12 @@ export function computeBorderSkirtMasks(chunk: Chunk): number {
 		sides |= 0b1000;
 	}
 
-	/*
-	 * The high nibble remains zero because near-side skirts now sit directly
-	 * on x/z = 0 rather than being inset.
-	 */
 	return sides;
 }
 
 export class ChunkWorker {
-	/*
-	 * Terrain / distant-terrain / light worker, created LAZILY.
-	 *
-	 * This worker exists solely for locally-generated terrain. In multiplayer the
-	 * server is authoritative and terrain arrives over the network instead, so
-	 * TaskType.Terrain is essentially never dispatched — meaning this thread sat
-	 * idle for the whole session while still occupying a core's worth of
-	 * scheduler budget.
-	 *
-	 * That mattered because the pool is sized in ChunkWorker units and each
-	 * unit used to cost TWO threads (this one plus the mesh worker). Pool sizing
-	 * therefore had to assume both were always busy, so multiplayer paid for
-	 * idle terrain capacity by having its real mesh capacity cut to stay inside
-	 * the same thread budget.
-	 *
-	 * Deferring construction makes a ChunkWorker cost one thread until terrain
-	 * is genuinely needed, so the pool can be sized for the work that actually
-	 * runs.
-	 */
 	private _terrainWorker: Worker | null = null;
-	private voxelWorker: Worker; // voxel mesh
+	private voxelWorker: Worker;
 
 	private readonly workerIndex: number;
 	private readonly onTerrainMessage: (
@@ -174,7 +118,6 @@ export class ChunkWorker {
 	private distantTerrainSharedInitialized = false;
 	private lightSharedInitialized = false;
 
-	// Pre-allocated message objects for light dispatch — avoids spread allocation per call.
 	private readonly _lightMutateMsg: LightMutateRequest = {
 		type: WorkerTaskType.LightMutate,
 		chunkId: 0n,
@@ -211,14 +154,6 @@ export class ChunkWorker {
 		seq: 0,
 	};
 
-	// PERF: same "preallocate + mutate fields" pattern as the light messages
-	// above, applied to the voxel-mesh remesh dispatch. postMessage performs
-	// structured clone synchronously before returning, so mutating this
-	// object again on the next call (after the previous postMessage already
-	// returned) is safe — it's the same reasoning already relied on for
-	// _lightMutateMsg etc. Saves one object allocation per remesh dispatch.
-	// SAB-direct: the payload is metadata only — the worker reads center grid
-	// and neighbor borders from the registered SharedArrayBuffers.
 	private readonly _voxelMeshMsg: GenerateFullMeshRequest = {
 		type: WorkerTaskType.GenerateFullMesh,
 		chunkId: 0n,
@@ -231,9 +166,6 @@ export class ChunkWorker {
 		chunkY: 0,
 		chunkZ: 0,
 		neighborMask: 0,
-		// PERF: declared here so postFullRemesh never adds these after
-		// construction — late-added fields force a V8 hidden-class (map)
-		// transition on every worker instance's first remesh dispatch.
 		borderSkirtSides: 0,
 		borderSkirtNearInset: 0,
 		uniformBlockId: undefined,
@@ -251,15 +183,10 @@ export class ChunkWorker {
 		chunkY: 0,
 		chunkZ: 0,
 		neighborMask: 0,
-		// Same hidden-class rationale as _voxelMeshMsg above.
 		borderSkirtSides: 0,
 		borderSkirtNearInset: 0,
 	};
 
-	// PERF: prebuilt, reused registration/update descriptors. Fields are
-	// mutated in place and postMessage clones synchronously at call time, so
-	// the per-call spread literal ({ type, ...req }) allocation is gone while
-	// the wire bytes stay identical to the old spread output.
 	private readonly _lightRegisterMsg: Omit<
 		LightRegisterChunkRequest,
 		"lightSAB"
@@ -341,7 +268,6 @@ export class ChunkWorker {
 		this.workerIndex = workerIndex;
 		this.onTerrainMessage = onMessageTerrain;
 
-		// Voxel mesh worker – assign directly to avoid per-worker closure (was 50 kB / frame)
 		this.voxelWorker = new Worker(
 			new URL("./voxel.worker.ts", import.meta.url),
 			{ type: "module", name: `chunk-voxel-${this.workerIndex}` },
@@ -349,13 +275,6 @@ export class ChunkWorker {
 		this.voxelWorker.onmessage = onMessageMesh as any;
 	}
 
-	/**
-	 * The terrain worker, constructed on first use.
-	 *
-	 * Worker construction is a one-time cost on a cold path (the first terrain
-	 * dispatch), so laziness is effectively free while saving an idle thread for
-	 * the entire session in multiplayer.
-	 */
 	private terrain(): Worker {
 		let worker = this._terrainWorker;
 
@@ -373,7 +292,6 @@ export class ChunkWorker {
 		return worker;
 	}
 
-	/** True once the terrain worker has actually been created. */
 	public get terrainWorkerActive(): boolean {
 		return this._terrainWorker !== null;
 	}
@@ -399,13 +317,6 @@ export class ChunkWorker {
 
 	private static readonly _REMESH_OFFSETS = NEIGHBOR_OFFSETS_26;
 
-	/**
-	 * 26-bit presence snapshot for the voxel worker: slot i (same offset order
-	 * as the worker's NEIGHBOR_OFFSETS table) is set when the neighbor passed
-	 * the loaded + hasVoxelData gate — the exact set of borders the old
-	 * transfer path would have sent. The worker reads those borders directly
-	 * from its voxel-registration map.
-	 */
 	private static _buildNeighborMask(chunk: Chunk): number {
 		const cached = neighborMaskCache.get(chunk);
 		if (cached !== undefined) return cached;
@@ -416,9 +327,6 @@ export class ChunkWorker {
 		let mask = 0;
 		for (let i = 0; i < ChunkWorker._REMESH_OFFSETS.length; i++) {
 			const { dx, dy, dz } = ChunkWorker._REMESH_OFFSETS[i];
-			// Number-keyed lookup instead of Chunk.chunkInstances (BigInt-keyed).
-			// Also removes a fresh packCoords() BigInt alloc for all 20 edge/corner
-			// offsets — same cost class as the neighborIds laziness fix.
 			const neighbor = getChunkFast(cx + dx, cy + dy, cz + dz);
 			if (neighbor?.isLoaded && neighbor.hasVoxelData) {
 				mask |= 1 << i;
@@ -448,18 +356,9 @@ export class ChunkWorker {
 		msg.borderSkirtSides = skirts & 0xf;
 		msg.borderSkirtNearInset = (skirts >>> 4) & 0xf;
 
-		// SAB-direct: no payload buffers, no transfer list. The worker reads
-		// the center grid and the 26 neighbor borders straight from the
-		// SharedArrayBuffers registered via VoxelRegisterChunk.
 		this.voxelWorker.postMessage(msg);
 	}
 
-	/**
-	 * Return consumed mesh output buffers to this worker's voxel worker so it
-	 * can reuse them instead of slicing fresh ones per response. The buffers
-	 * are transferred (detached here); only call for results whose data is no
-	 * longer referenced anywhere on the main thread.
-	 */
 	public postVoxelRecycleBuffers(buffers: ArrayBuffer[]): void {
 		if (buffers.length === 0) return;
 		const msg = this._recycleBuffersMsg;
@@ -467,14 +366,6 @@ export class ChunkWorker {
 		this.voxelWorker.postMessage(msg, buffers);
 	}
 
-	/**
-	 * Light-only remesh dispatch (T2-8). Metadata only: the worker reuses its
-	 * cached block grid (validated via generation/blockRevision) and reads
-	 * fresh center + neighbor light directly from the registered light
-	 * SharedArrayBuffers, so the block-border extraction, block/palette/light
-	 * copies and all their transfers are skipped entirely. Falls back to a
-	 * full remesh on cache miss (RelightMeshMissMessage).
-	 */
 	public postRelightMesh(chunk: Chunk): void {
 		const msg = this._relightMeshMsg;
 		msg.chunkId = chunk.id;
@@ -495,10 +386,6 @@ export class ChunkWorker {
 		this.voxelWorker.postMessage(msg);
 	}
 
-	// Terrain generation stays on terrainWorker
-	// PERF: prebuilt, reused descriptors (same pattern + postMessage-clones-
-	// synchronously rationale as _voxelMeshMsg above) — one object allocation
-	// per instance instead of per generated chunk / recycled result.
 	private readonly _terrainGenMsg: GenerateTerrainRequest = {
 		type: WorkerTaskType.GenerateTerrain,
 		chunkId: 0n,
@@ -526,10 +413,6 @@ export class ChunkWorker {
 		this.terrain().postMessage(msg);
 	}
 
-	// ---------------------------------------------------------------------
-	// One-time SharedArrayBuffer init for distant terrain
-	// Call this BEFORE the first distant terrain generation request.
-	// ---------------------------------------------------------------------
 	public initDistantTerrainShared(
 		positionsBuffer: SharedArrayBuffer,
 		normalsBuffer: SharedArrayBuffer,
@@ -546,13 +429,10 @@ export class ChunkWorker {
 			gridStep,
 		};
 
-		// SharedArrayBuffer is shared, not transferred.
 		this.terrain().postMessage(message);
 		this.distantTerrainSharedInitialized = true;
 	}
 
-	// Distant terrain generation also stays on terrainWorker
-	// No oldData, no transferables, no large typed-array payloads.
 	public postGenerateDistantTerrain(
 		requestId: number,
 		centerChunkX: number,
@@ -598,13 +478,6 @@ export class ChunkWorker {
 		this.terrain().postMessage(message);
 	}
 
-	// ---------------------------------------------------------------------
-	// Light-task post helpers.  The terrain worker (chunk.worker.ts) owns
-	// the light registry and BFS, and the post helpers simply forward
-	// messages.  SharedArrayBuffers for chunk state are not transferred —
-	// they live for the lifetime of the page and are referenced by all
-	// workers via the registration messages posted by the pool.
-	// ---------------------------------------------------------------------
 
 	public initWorkerChannel(port: MessagePort): void {
 		this.terrain().postMessage(
@@ -613,11 +486,6 @@ export class ChunkWorker {
 		);
 	}
 
-	/**
-	 * Same worker-to-worker channel wiring as initWorkerChannel, but for the
-	 * voxel worker: the OPFS worker forwards chunk SAB refs ("voxelData")
-	 * straight to every voxel worker, bypassing the main thread.
-	 */
 	public initVoxelWorkerChannel(port: MessagePort): void {
 		this.voxelWorker.postMessage(
 			{ type: WorkerTaskType.InitWorkerChannel, port },
@@ -635,11 +503,6 @@ export class ChunkWorker {
 		this.lightSharedInitialized = true;
 	}
 
-	/**
-	 * Set the world-name-derived generator seed on the terrain worker. Must be
-	 * posted before the first generation task (the pool does this right after
-	 * creating each worker).
-	 */
 	public setWorldSeed(seed: string): void {
 		this.terrain().postMessage({
 			type: WorkerTaskType.SetWorldSeed,
@@ -752,8 +615,6 @@ export class ChunkWorker {
 		muts: Uint32Array;
 		seq: number;
 	}): void {
-		// Transfer the mutation buffer zero-copy; the caller must not reuse
-		// it after posting (flushed arrays are freshly allocated per chunk).
 		this.terrain().postMessage(
 			{
 				type: WorkerTaskType.LightMutateBatch,
@@ -811,21 +672,9 @@ export class ChunkWorker {
 		msg.seedQueue = req.seedQueue;
 		msg.seedLength = req.seedLength;
 		msg.seq = req.seq;
-		// PERF: the seed queue is exclusively owned by the caller (the pool
-		// deletes its deferredLightingSeedStates entry before posting), so it
-		// is transferred instead of structured-cloned — otherwise postMessage
-		// would copy up to 6144 Uint16s a second time.
 		this.terrain().postMessage(msg, [req.seedQueue.buffer]);
 	}
 
-	// ---------------------------------------------------------------------
-	// Voxel-registration post helpers (SAB-direct mesh borders).  The voxel
-	// worker reads center grids and neighbor borders straight from the
-	// registered SharedArrayBuffers on every mesh task, so the main thread
-	// posts registration metadata only — the SAB handles come inline
-	// (direct=true, fresh generation / layout change / restart) or through
-	// the OPFS worker-to-worker channel (direct=false).
-	// ---------------------------------------------------------------------
 
 	public postVoxelRegisterChunk(req: {
 		chunkId: bigint;
@@ -866,8 +715,6 @@ export class ChunkWorker {
 		msg.blockSABs = req.blockSABs;
 		msg.paletteSABs = req.paletteSABs;
 		msg.lightSABs = req.lightSABs;
-		// NOTE: intentionally NOT transferred — the pool fans these arrays
-		// out to EVERY voxel worker, so the buffers must stay alive here.
 		this.voxelWorker.postMessage(msg);
 	}
 

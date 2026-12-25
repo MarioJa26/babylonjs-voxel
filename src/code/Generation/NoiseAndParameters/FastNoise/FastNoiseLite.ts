@@ -1,8 +1,3 @@
-/**
- * FastNoiseLite — Vendored copy of the single-file noise library.
- * Source: https://github.com/Auburn/FastNoiseLite
- * This file should not be hand-edited; update by replacing from upstream.
- */
 /** biome-ignore-all lint/correctness/noPrecisionLoss: <Default FastNoiseLite Values> */
 export enum NoiseType {
 	OpenSimplex2 = 1,
@@ -69,7 +64,6 @@ export interface Vector3 {
 	z: number;
 }
 
-// Add these types if not already defined
 type SingleNoiseFn2 = (seed: number, x: number, y: number) => number;
 type SingleNoiseFn3 = (seed: number, x: number, y: number, z: number) => number;
 
@@ -85,7 +79,6 @@ export default class FastNoiseLite {
 	static DomainWarpType = DomainWarpType;
 	static TransformType3D = TransformType3D;
 
-	/* Private */
 	private _Seed = 1337;
 	private _Frequency = 0.01;
 	private _NoiseType = NoiseType.OpenSimplex2;
@@ -111,13 +104,11 @@ export default class FastNoiseLite {
 	private _DomainWarpType = DomainWarpType.OpenSimplex2;
 	private _WarpTransformType3D = TransformType3D.DefaultOpenSimplex2;
 
-	// Properties to store the direct function targets
 	private _activeSingleR2: SingleNoiseFn2 =
 		this._SingleOpenSimplex2R2.bind(this);
 	private _activeSingleR3: SingleNoiseFn3 =
 		this._SingleOpenSimplex2R3.bind(this);
 
-	// 2. Add a private property to hold the active path
 	private _activeR2: NoiseFn2 = (x, y) =>
 		this._GenNoiseSingleR2(this._Seed, x, y);
 	private _activeR3: NoiseFn3 = (x, y, z) =>
@@ -138,15 +129,12 @@ export default class FastNoiseLite {
 				this._activeR3 = this._GenFractalPingPongR3.bind(this);
 				break;
 			default:
-				// Read this._Seed at call time (not captured in a stale closure).
 				this._activeR2 = (x, y) => this._activeSingleR2(this._Seed, x, y);
 				this._activeR3 = (x, y, z) => this._activeSingleR3(this._Seed, x, y, z);
 		}
 	}
 
 	private _updateSinglePointers() {
-		// Use .bind(this) to avoid allocating a new arrow-function closure on every
-		// config change. The bound ref is stable and V8 can specialize the call site.
 		switch (this._NoiseType) {
 			case NoiseType.OpenSimplex2:
 				this._activeSingleR2 = this._SingleOpenSimplex2R2.bind(this);
@@ -178,150 +166,82 @@ export default class FastNoiseLite {
 		}
 	}
 
-	/**
-	 * @description Create new FastNoiseLite object with optional seed
-	 */
 	constructor(seed?: number) {
 		if (seed !== undefined) {
 			this._Seed = seed;
 		}
 	}
 
-	/**
-	 * @description Sets seed used for all noise types
-	 * @remarks Default: 1337
-	 */
 	SetSeed(seed: number) {
 		this._Seed = seed;
 	}
 
-	/**
-	 * @description Sets frequency for all noise types
-	 * @remarks Default: 0.01
-	 */
 	SetFrequency(frequency: number) {
 		this._Frequency = frequency;
 	}
 
-	/**
-	 * @description Sets noise algorithm used for GetNoise(...)
-	 * @remarks Default: OpenSimplex2
-	 */
 	SetNoiseType(noiseType: NoiseType) {
 		this._NoiseType = noiseType;
 		this._updateSinglePointers();
 		this._UpdateTransformType3D();
 	}
 
-	/**
-	 * @description Sets domain rotation type for 3D Noise and 3D DomainWarp.
-	 * @description Can aid in reducing directional artifacts when sampling a 2D plane in 3D
-	 * @remarks Default: None
-	 */
 	SetRotationType3D(rotationType3D: RotationType3D) {
 		this._RotationType3D = rotationType3D;
 		this._UpdateTransformType3D();
 		this._UpdateWarpTransformType3D();
 	}
 
-	/**
-	 * @description Sets method for combining octaves in all fractal noise types
-	 * @remarks Default: None
-	 */
 	SetFractalType(fractalType: FractalType) {
 		this._FractalType = fractalType;
 		this._updateRuntimeFunctions();
 	}
 
-	/**
-	 * @description Sets octave count for all fractal noise types
-	 * @remarks Default: 3
-	 */
 	SetFractalOctaves(octaves: number) {
 		this._Octaves = octaves;
 		this._CalculateFractalBounding();
 	}
 
-	/**
-	 * @description Sets octave lacunarity for all fractal noise types
-	 * @remarks Default: 2.0
-	 */
 	SetFractalLacunarity(lacunarity: number) {
 		this._Lacunarity = lacunarity;
 	}
 
-	/**
-	 * @description Sets octave gain for all fractal noise types
-	 * @remarks Default: 0.5
-	 */
 	SetFractalGain(gain: number) {
 		this._Gain = gain;
 		this._CalculateFractalBounding();
 	}
 
-	/**
-	 * @description Sets octave weighting for all none DomainWarp fratal types
-	 * @remarks Default: 0.0 | Keep between 0...1 to maintain -1...1 output bounding
-	 */
 	SetFractalWeightedStrength(weightedStrength: number) {
 		this._WeightedStrength = weightedStrength;
 	}
 
-	/**
-	 * @description Sets strength of the fractal ping pong effect
-	 * @remarks Default: 2.0
-	 */
 	SetFractalPingPongStrength(pingPongStrength: number) {
 		this._PingPongStrength = pingPongStrength;
 	}
 
-	/**
-	 * @description Sets distance function used in cellular noise calculations
-	 * @remarks Default: EuclideanSq
-	 */
 	SetCellularDistanceFunction(
 		cellularDistanceFunction: CellularDistanceFunction,
 	) {
 		this._CellularDistanceFunction = cellularDistanceFunction;
 	}
 
-	/**
-	 * @description Sets return type from cellular noise calculations
-	 * @remarks Default: Distance
-	 */
 	SetCellularReturnType(cellularReturnType: CellularReturnType) {
 		this._CellularReturnType = cellularReturnType;
 	}
 
-	/**
-	 * @description Sets the maximum distance a cellular point can move from it's grid position
-	 * @remarks Default: 1.0
-	 */
 	SetCellularJitter(cellularJitter: number) {
 		this._CellularJitterModifier = cellularJitter;
 	}
 
-	/**
-	 * @description Sets the warp algorithm when using DomainWarp(...)
-	 * @remarks Default: OpenSimplex2
-	 */
 	SetDomainWarpType(domainWarpType: DomainWarpType) {
 		this._DomainWarpType = domainWarpType;
 		this._UpdateWarpTransformType3D();
 	}
 
-	/**
-	 * @description Sets the maximum warp distance from original position when using DomainWarp(...)
-	 * @remarks Default: 1.0
-	 */
 	SetDomainWarpAmp(domainWarpAmp: number) {
 		this._DomainWarpAmp = domainWarpAmp;
 	}
 
-	/**
-	 * @description 2D/3D noise at given position using current settings
-	 * @return Noise output bounded between -1...1
-	 */
 	private readonly F2 = 0.5 * (1.7320508075688772 - 1);
 	private readonly F3 = 2.0 / 3.0;
 	private readonly G3 = -0.211324865405187;
@@ -379,14 +299,10 @@ export default class FastNoiseLite {
 		return this._activeR3(x, y, z);
 	}
 
-	// Keep this for backward compatibility, but discourage its use in hot loops
 	public GetNoise(x: number, y: number, z?: number): number {
 		return z === undefined ? this.GetNoise2D(x, y) : this.GetNoise3D(x, y, z);
 	}
 
-	/**
-	 * @description 2D/3D warps the input position using current domain warp settings
-	 */
 	DomainWarp(coord: Vector2 | Vector3) {
 		switch (this._FractalType) {
 			case FastNoiseLite.FractalType.DomainWarpProgressive:
@@ -401,7 +317,6 @@ export default class FastNoiseLite {
 		}
 	}
 
-	// prettier-ignore
 	private _Gradients2D = new Float32Array([
 		0.130526192220052, 0.99144486137381, 0.38268343236509, 0.923879532511287,
 		0.608761429008721, 0.793353340291235, 0.793353340291235, 0.608761429008721,
@@ -474,7 +389,6 @@ export default class FastNoiseLite {
 		-0.923879532511287, 0.38268343236509, -0.38268343236509, 0.923879532511287,
 	]);
 
-	// prettier-ignore
 	private _RandVecs2D = new Float32Array([
 		-0.2700222198, -0.9628540911, 0.3863092627, -0.9223693152, 0.04444859006,
 		-0.999011673, -0.5992523158, -0.8005602176, -0.7819280288, 0.6233687174,
@@ -581,7 +495,6 @@ export default class FastNoiseLite {
 		-0.7743120191, -0.6328039957,
 	]);
 
-	// prettier-ignore
 	private _Gradients3D = new Float32Array([
 		0, 1, 1, 0, 0, -1, 1, 0, 0, 1, -1, 0, 0, -1, -1, 0, 1, 0, 1, 0, -1, 0, 1, 0,
 		1, 0, -1, 0, -1, 0, -1, 0, 1, 1, 0, 0, -1, 1, 0, 0, 1, -1, 0, 0, -1, -1, 0,
@@ -596,7 +509,6 @@ export default class FastNoiseLite {
 		-1, 0, 0, -1, -1, 0, 0, 1, 1, 0, 0, 0, -1, 1, 0, -1, 1, 0, 0, 0, -1, -1, 0,
 	]);
 
-	// prettier-ignore
 	private _RandVecs3D = new Float32Array([
 		-0.7292736885, -0.6618439697, 0.1735581948, 0, 0.790292081, -0.5480887466,
 		-0.2739291014, 0, 0.7217578935, 0.6226212466, -0.3023380997, 0, 0.565683137,
@@ -981,10 +893,8 @@ export default class FastNoiseLite {
 		const lacunarity = this._Lacunarity;
 		const gain = this._Gain;
 		const weightedStrength = this._WeightedStrength;
-		// Use the pre-selected single-noise function to avoid a switch per octave.
 		const singleFn = this._activeSingleR2;
 
-		// Fast path: no weighting
 		if (weightedStrength === 0) {
 			for (let i = 0; i < octaves; i++) {
 				sum += singleFn(seed++, x, y) * amp;
@@ -1049,13 +959,12 @@ export default class FastNoiseLite {
 		const lac = this._Lacunarity;
 		const gain = this._Gain;
 		const weight = this._WeightedStrength;
-		const singleFn = this._activeSingleR2; // Localize the function pointer
+		const singleFn = this._activeSingleR2;
 
 		let sum = 0;
 		let amp = this._FractalBounding;
 
 		for (let i = 0; i < octaves; i++) {
-			// V8 can now inline the target of singleFn directly here
 			const noise = Math.abs(singleFn(seed++, x, y));
 			sum += (noise * -2 + 1) * amp;
 			amp -= amp * weight * noise;
@@ -1068,8 +977,6 @@ export default class FastNoiseLite {
 	}
 
 	private _GenFractalRidgedR3(x: number, y: number, z: number) {
-		// 1. Hoist properties to local constants
-		// This lets V8 keep these in CPU registers (extremely fast)
 		let seed = this._Seed;
 		const octaves = this._Octaves;
 		const lac = this._Lacunarity;
@@ -1077,20 +984,16 @@ export default class FastNoiseLite {
 		const weight = this._WeightedStrength;
 		const bounding = this._FractalBounding;
 
-		// 2. Use the pre-selected function pointer
-		// This avoids the 'switch(this._NoiseType)' overhead on every octave
 		const singleFn = this._activeSingleR3;
 
 		let sum = 0;
 		let amp = bounding;
 
 		for (let i = 0; i < octaves; i++) {
-			// V8 can now inline the specific noise logic (e.g. Perlin) directly here
 			const noise = Math.abs(singleFn(seed++, x, y, z));
 
 			sum += (noise * -2 + 1) * amp;
 
-			// Manual inline of Lerp or ensure _Lerp is a static/fast method
 			amp -= amp * weight * noise;
 
 			x *= lac;
@@ -1160,7 +1063,6 @@ export default class FastNoiseLite {
 		const G2 = this.G2;
 		const G2_2 = this.G2_2;
 
-		// fast floor
 		let i = x >= 0 ? x | 0 : (x | 0) - 1;
 		let j = y >= 0 ? y | 0 : (y | 0) - 1;
 
@@ -1247,7 +1149,6 @@ export default class FastNoiseLite {
 
 		let value = 0;
 
-		// ---------- PASS 1 ----------
 		let a = 0.6 - x0 * x0 - (y0 * y0 + z0 * z0);
 
 		if (a > 0) {
@@ -1287,7 +1188,6 @@ export default class FastNoiseLite {
 			}
 		}
 
-		// ---------- PREP PASS 2 ----------
 		ax0 = 0.5 - ax0;
 		ay0 = 0.5 - ay0;
 		az0 = 0.5 - az0;
@@ -1308,7 +1208,6 @@ export default class FastNoiseLite {
 
 		seed = ~seed;
 
-		// ---------- PASS 2 ----------
 		if (a > 0) {
 			const a2 = a * a;
 			value += a2 * a2 * this._GradCoordR3(seed, i, j, k, x0, y0, z0);
@@ -1350,16 +1249,9 @@ export default class FastNoiseLite {
 	}
 
 	private _SingleOpenSimplex2SR2(seed: number, x: number, y: number) {
-		// 2D OpenSimplex2S case is a modified 2D simplex noise.
 
 		const G2 = this.G2;
 
-		/*
-		 * --- Skew moved to TransformNoiseCoordinate method ---
-		 * final FNLfloat F2 = 0.5f * (SQRT3 - 1);
-		 * FNLfloat s = (x + y) * F2;
-		 * x += s; y += s;
-		 */
 
 		let i = x >= 0 ? x | 0 : (x | 0) - 1;
 		let j = y >= 0 ? y | 0 : (y | 0) - 1;
@@ -1384,7 +1276,6 @@ export default class FastNoiseLite {
 		const y1 = y0 - (1 - 2 * G2);
 		value += a1 * a1 * (a1 * a1) * this._GradCoordR2(seed, i1, j1, x1, y1);
 
-		// Nested conditionals were faster than compact bit logic/arithmetic.
 		const xmyi = xi - yi;
 		if (t > G2) {
 			if (xi + xmyi > 1) {
@@ -1545,7 +1436,6 @@ export default class FastNoiseLite {
 
 		let value = 0;
 
-		// --- a0 ---
 		const a0 = 0.75 - x0 * x0 - y0 * y0 - z0 * z0;
 		if (a0 > 0) {
 			const a0_2 = a0 * a0;
@@ -1563,7 +1453,6 @@ export default class FastNoiseLite {
 				);
 		}
 
-		// --- a1 ---
 		const a1 = 0.75 - x1 * x1 - y1 * y1 - z1 * z1;
 		if (a1 > 0) {
 			const a1_2 = a1 * a1;
@@ -1585,7 +1474,6 @@ export default class FastNoiseLite {
 			skip9 = false,
 			skipD = false;
 
-		// --- a2 ---
 		const a2 = xA0 + a0;
 		if (a2 > 0) {
 			const x2 = x0 - xm;
@@ -1642,7 +1530,6 @@ export default class FastNoiseLite {
 			}
 		}
 
-		// --- a6 ---
 		const a6 = yA0 + a0;
 		if (a6 > 0) {
 			const y6 = y0 - ym;
@@ -1699,7 +1586,6 @@ export default class FastNoiseLite {
 			}
 		}
 
-		// --- aA ---
 		const aA = zA0 + a0;
 		if (aA > 0) {
 			const zA2 = z0 - zm;
@@ -1822,13 +1708,6 @@ export default class FastNoiseLite {
 		return value * 9.046026385208288;
 	}
 	private _SingleCellularR2(seed: number, x: number, y: number) {
-		/**
-		 *
-		 * @param {number} seed
-		 * @param {number} x
-		 * @param {number} y
-		 * @returns {number}
-		 */
 		const xr = Math.round(x);
 		const yr = Math.round(y);
 
@@ -2598,7 +2477,7 @@ export default class FastNoiseLite {
 					break;
 				case FastNoiseLite.TransformType3D.DefaultOpenSimplex2: {
 					const R3 = 2.0 / 3.0;
-					const r = (xs + ys + zs) * R3; // Rotation, not skew
+					const r = (xs + ys + zs) * R3;
 					xs = r - xs;
 					ys = r - ys;
 					zs = r - zs;
@@ -2681,7 +2560,7 @@ export default class FastNoiseLite {
 					case FastNoiseLite.TransformType3D.DefaultOpenSimplex2:
 						{
 							const R3 = 2.0 / 3.0;
-							const r = (xs + ys + zs) * R3; // Rotation, not skew
+							const r = (xs + ys + zs) * R3;
 							xs = r - xs;
 							ys = r - ys;
 							zs = r - zs;
@@ -2763,7 +2642,7 @@ export default class FastNoiseLite {
 				case FastNoiseLite.TransformType3D.DefaultOpenSimplex2:
 					{
 						const R3 = 2.0 / 3.0;
-						const r = (xs + ys + zs) * R3; // Rotation, not skew
+						const r = (xs + ys + zs) * R3;
 						xs = r - xs;
 						ys = r - ys;
 						zs = r - zs;
@@ -3284,16 +3163,6 @@ export default class FastNoiseLite {
 		}
 	}
 
-	/**
-	 * @description Fills a pre-allocated Float32Array with 2D noise values.
-	 * Significantly faster than calling GetNoise2D in a loop — properties are
-	 * hoisted to locals once and the JIT can keep them in registers.
-	 * @param out Pre-allocated output buffer of size width * height
-	 * @param width Number of columns
-	 * @param height Number of rows
-	 * @param offsetX World-space X offset for the top-left sample (default 0)
-	 * @param offsetY World-space Y offset for the top-left sample (default 0)
-	 */
 	public FillNoise2D(
 		out: Float32Array,
 		width: number,
@@ -3324,17 +3193,6 @@ export default class FastNoiseLite {
 		}
 	}
 
-	/**
-	 * @description Fills a pre-allocated Float32Array with 3D noise values.
-	 * Significantly faster than calling GetNoise3D in a loop.
-	 * @param out Pre-allocated output buffer of size width * height * depth
-	 * @param width Number of columns (X)
-	 * @param height Number of rows (Y)
-	 * @param depth Number of slices (Z)
-	 * @param offsetX World-space X offset (default 0)
-	 * @param offsetY World-space Y offset (default 0)
-	 * @param offsetZ World-space Z offset (default 0)
-	 */
 	public FillNoise3D(
 		out: Float32Array,
 		width: number,
@@ -3393,19 +3251,6 @@ export default class FastNoiseLite {
 		}
 	}
 
-	/**
-	 * @description Fills a pre-allocated Float32Array with 3D noise sampled
-	 * at affinely-deformed coordinates:
-	 *   x' = x0 + col*ax + row*bx
-	 *   y' = y0 + row*ay
-	 *   z' = z0 + slice*az + row*bz
-	 * Covers per-axis scaling (base fields) and y-sheared fields (overhang)
-	 * with a single batched call.
-	 * @param out Pre-allocated output buffer of size width * height * depth
-	 * @param width Number of columns (X)
-	 * @param height Number of rows (Y)
-	 * @param depth Number of slices (Z)
-	 */
 	public FillNoise3DAffine(
 		out: Float32Array,
 		width: number,
@@ -3471,20 +3316,6 @@ export default class FastNoiseLite {
 		}
 	}
 
-	/**
-	 * @description Batch-evaluates the terrain-surface density formula for
-	 * `count` world-Y samples starting at `startY` with stride `step` (may be
-	 * negative). Mirrors the wasm `surface_density_band` kernel so both
-	 * backends produce equivalent bands:
-	 *   rel = baseHeight - y
-	 *   d = rel + base(baseNoiseX, y*yFreq, baseNoiseZ)*baseAmp
-	 *         + overhang(overhangBaseX + y*0.0044, y*0.012, overhangBaseZ - y*0.0036)*overhangAmp
-	 *         + cliffContribution
-	 * Samples with |rel| > influenceRange return rel without noise.
-	 * @param out Pre-allocated output buffer of size `count`
-	 * @param startY World Y of the first sample
-	 * @param step Y stride between samples (negative scans downward)
-	 */
 	public SurfaceDensity(
 		out: Float32Array,
 		count: number,
@@ -3519,7 +3350,6 @@ export default class FastNoiseLite {
 		}
 	}
 
-	/** Density sample used by SurfaceTop; no per-call closure allocation. */
 	private surfaceTopDensity(
 		y: number,
 		baseNoiseX: number,
@@ -3547,11 +3377,6 @@ export default class FastNoiseLite {
 		);
 	}
 
-	/**
-	 * JS-backend twin of the wasm `surface_top` kernel: same coarse scan with
-	 * early exit, evaluated with this instance's scalar noise so it matches a
-	 * direct SurfaceGenerator.findTopSurfaceY call exactly.
-	 */
 	public SurfaceTop(
 		maxY: number,
 		minY: number,

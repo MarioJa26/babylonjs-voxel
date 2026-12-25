@@ -57,10 +57,8 @@ import {
 	getDiffuseTexture2D,
 } from "@/code/World/Texture/TextureAtlasFactory";
 
-/** Standard four-second fuse for player-ignited TNT. */
 export const TNT_FUSE_SECONDS = 4;
 
-/** Short fuse for chain-ignited TNT. */
 export const TNT_CHAIN_FUSE_SECONDS = 0.4;
 
 const GRAVITY = -18;
@@ -80,7 +78,6 @@ const VERTICAL_AIR_DAMPING_PER_SEC = 0.2;
 const STEP_SIZE = 0.2;
 
 const MAX_RELAY_FUSE_SECONDS = 10;
-// Upper bound for relayed blast radii (mirrors the server's max).
 const MAX_RELAY_BLAST_RADIUS = 8;
 const REMOTE_HISS_RADIUS_SQ = 32 * 32;
 
@@ -90,7 +87,7 @@ const INITIAL_HORIZONTAL_SPEED = 1.5;
 const INITIAL_VERTICAL_SPEED = 3;
 const INITIAL_VERTICAL_VARIANCE = 1.5;
 
-const primedTntVertexWGSL = /* wgsl */ `
+const primedTntVertexWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -110,7 +107,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const primedTntFragmentWGSL = /* wgsl */ `
+const primedTntFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -149,18 +146,14 @@ function createPrimedTntMaterial(): ShaderMaterial {
 	});
 }
 
-// Lite's ShaderMaterial type exposes no dispose — call it structurally.
 function disposeTntMaterial(mat: ShaderMaterial): void {
 	(mat as unknown as { dispose?: () => void }).dispose?.();
 }
 
-// Voxel-light tint convention (mirrors DroppedItem so the cube sits in the
-// scene lighting instead of glowing fullbright).
 const LIGHT_NORMALIZE_MUL = 1.0 / 15.0;
 const TNT_SKY_LIGHT_COLOR = { x: 0.8, y: 0.8, z: 0.8 };
 const TNT_BLOCK_LIGHT_COLOR = { x: 0.9, y: 0.6, z: 0.2 };
 
-/** Fuse-burn white level at detonation: the texture fades to 75% white. */
 const DETONATION_FLASH = 0.75;
 
 const TNT_BLOCK_SAMPLER = createVoxelColliderBlockSampler(
@@ -193,13 +186,6 @@ function randomChainFuse(): number {
 	return TNT_CHAIN_FUSE_SECONDS + Math.random() * CHAIN_FUSE_VARIANCE;
 }
 
-/**
- * Ignite a live TNT block, remove it from the world, relay the ignition, and
- * spawn its primed physics entity. Works for full blocks as well as the
- * ignitable mason variants (slab, half wall) — the blast radius comes from
- * the block itself. No-op when the block is not ignitable TNT
- * (double-ignite guard for chains).
- */
 export function igniteTnt(
 	x: number,
 	y: number,
@@ -242,14 +228,10 @@ export function igniteTnt(
 	return true;
 }
 
-/** Short-fuse igniter passed to local explosions for chain reactions. */
 export function igniteChainedTnt(x: number, y: number, z: number): void {
 	igniteTnt(x, y, z, randomChainFuse(), false);
 }
 
-/**
- * Spawn a primed TNT entity directly without checking or removing a block.
- */
 export function spawnPrimedTnt(
 	x: number,
 	y: number,
@@ -261,11 +243,6 @@ export function spawnPrimedTnt(
 	return new PrimedTnt(x, y, z, fuseSeconds, remote, blastRadius);
 }
 
-/**
- * Spawn a remotely relayed primed TNT entity.
- *
- * The corresponding block has already been removed by the Break broadcast.
- */
 export function spawnRemotePrimedTnt(
 	x: number,
 	y: number,
@@ -303,11 +280,7 @@ export function spawnRemotePrimedTnt(
 	}
 }
 
-/** Spawn a remote chain entity without block checks or network messages. */
 function spawnRemoteChainTnt(x: number, y: number, z: number): void {
-	// The block is usually still present locally (chains route to the
-	// igniter, not to destroy) — read its radius. If the server batch
-	// already cleared it, fall back to the full range.
 	const blastRadius =
 		tntBlastRadius(getBlockByWorldCoords(x, y, z)) ?? TNT_BLAST_RADIUS;
 	const primed = spawnPrimedTnt(
@@ -332,13 +305,6 @@ interface TntFramePhysics {
 	readonly verticalAirKeep: number;
 }
 
-/**
- * Shared atlas request for all primed TNT instances.
- *
- * Without this cache, several TNT entities spawned before the global atlas is
- * available can each start an identical texture load and create duplicate GPU
- * texture resources.
- */
 let primedTntAtlasPromise: Promise<
 	ReturnType<typeof getDiffuseTexture2D>
 > | null = null;
@@ -366,22 +332,11 @@ function getPrimedTntAtlas(): Promise<ReturnType<typeof getDiffuseTexture2D>> {
 
 	void loading.then(
 		() => {
-			/*
-			 * Keep future entities on the canonical global-atlas fast path
-			 * when TextureAtlasFactory exposes the newly loaded texture.
-			 *
-			 * Otherwise retaining the resolved promise still prevents another
-			 * duplicate load.
-			 */
 			if (primedTntAtlasPromise === loading && getDiffuseTexture2D()) {
 				primedTntAtlasPromise = null;
 			}
 		},
 		() => {
-			/*
-			 * A failed load must not be cached permanently. A later TNT spawn
-			 * may retry after the texture system has recovered.
-			 */
 			if (primedTntAtlasPromise === loading) {
 				primedTntAtlasPromise = null;
 			}
@@ -391,19 +346,9 @@ function getPrimedTntAtlas(): Promise<ReturnType<typeof getDiffuseTexture2D>> {
 	return loading;
 }
 
-/**
- * Flashing, bouncing primed TNT with a fuse countdown.
- */
 export class PrimedTnt {
 	static readonly #all = new Set<PrimedTnt>();
 
-	/**
-	 * Reused frame snapshot.
-	 *
-	 * A snapshot is still necessary because detonating one TNT can synchronously
-	 * spawn chained TNT. Newly spawned entities must begin ticking next frame,
-	 * matching the original `[...#all]` behavior.
-	 */
 	static readonly #tickSnapshot: PrimedTnt[] = [];
 
 	static #observerRegistered = false;
@@ -426,8 +371,6 @@ export class PrimedTnt {
 				return;
 			}
 
-			// Identical for every TNT this frame; hoisting removes up to
-			// three Math.exp calls from each physics update.
 			const physics: TntFramePhysics = {
 				dt,
 				airHorizontalKeep: Math.exp(-AIR_DAMPING_PER_SEC * dt),
@@ -448,7 +391,6 @@ export class PrimedTnt {
 				snapshot[i].#tick(physics);
 			}
 
-			// Do not retain disposed instances between frames.
 			snapshot.length = 0;
 		});
 	}
@@ -472,7 +414,6 @@ export class PrimedTnt {
 
 	#mesh: Mesh;
 	#material: ShaderMaterial;
-	/** Bumped on dispose so a late atlas bind never resurrects the mesh. */
 	#materialEpoch = 0;
 	#sceneAdded = false;
 	#collider: VoxelAabbCollider;
@@ -523,8 +464,6 @@ export class PrimedTnt {
 		mesh.position.set(x, y, z);
 		mesh.scaling.set(TNT_SCALE, TNT_SCALE, TNT_SCALE);
 		mesh.pickable = false;
-		// Stays out of the scene (and invisible) until the atlas texture is
-		// bound — an unbound sampler crashes the Lite bind-group build.
 		setMeshVisible(mesh, false);
 
 		const material = createPrimedTntMaterial();
@@ -604,10 +543,6 @@ export class PrimedTnt {
 	}
 
 	#updateFlash(): void {
-		// Fuse burn: steady fade toward white, no blinking. uFlash reaches
-		// DETONATION_FLASH (75% white) exactly at detonation. Per-frame
-		// setShaderUniform is a proven path (water time, player uAnim,
-		// crack uCrackStage all update this way).
 		const progress = 1 - this.#fuse / this.#initialFuse;
 		const clampedProgress = progress <= 0 ? 0 : progress >= 1 ? 1 : progress;
 		setShaderUniform(
@@ -648,7 +583,6 @@ export class PrimedTnt {
 				this.#ensureAddedToScene();
 			},
 			() => {
-				// Mesh stays hidden; physics and detonation are unaffected.
 			},
 		);
 	}
@@ -661,8 +595,6 @@ export class PrimedTnt {
 	}
 
 	#updateLightingIfNeeded(force = false): void {
-		// Math.floor (not `| 0`) so negative world coordinates sample the
-		// correct lighting cell.
 		const lx = Math.floor(this.#position.x);
 		const ly = Math.floor(this.#position.y);
 		const lz = Math.floor(this.#position.z);
@@ -780,18 +712,10 @@ export class PrimedTnt {
 			this.#sceneAdded = false;
 			removeFromScene(Map1.mainScene, this.#mesh);
 		}
-		// Invalidate any in-flight atlas bind, then free GPU resources once
-		// previously-submitted frames have drained (see deferTntGpuDisposal).
 		this.#materialEpoch++;
 		deferTntGpuDisposal(this.#mesh, this.#material);
 	}
 }
-// BUGFIX: Deferred GPU disposal (same hazard as Chunk.ts/PackedChunkMesh.ts:
-// disposeMeshGpu() destroys buffers immediately, but the GPU may still be
-// rendering with them from a previously-submitted command buffer, producing
-// "buffer used in submit while destroyed" validation errors every frame).
-// The mesh leaves the scene synchronously (no new submits reference it);
-// buffer and material destruction waits until the GPU is idle.
 function deferTntGpuDisposal(mesh: Mesh, mat: ShaderMaterial): void {
 	const engine = Map1.engine;
 	if (!engine) {

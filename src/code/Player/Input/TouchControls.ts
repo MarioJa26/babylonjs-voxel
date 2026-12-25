@@ -5,22 +5,9 @@ import "./TouchControls.css";
 
 type KeyEventHandler = (key: string, isKeyDown: boolean) => void;
 
-/** Fraction of the stick radius that starts moving. */
 const JOYSTICK_DEADZONE = 0.3;
-/** Knob travel as a fraction of the stick radius. */
 const JOYSTICK_KNOB_TRAVEL = 0.45;
 
-/**
- * Rudimentary on-screen controls for phones/tablets:
- *
- * - left thumb stick → walk (w/a/s/d key events)
- * - drag anywhere on the canvas → look
- * - buttons → jump, mine (hold), use, inventory, pause
- *
- * It feeds the exact same event paths as the desktop input (key events plus
- * WalkingControls button events), so UI state, item use and multiplayer keep
- * working unchanged.
- */
 export class TouchControls {
 	#canvas: HTMLCanvasElement;
 	#playerCamera: PlayerCamera;
@@ -32,11 +19,9 @@ export class TouchControls {
 	#joystick: HTMLDivElement;
 	#joystickKnob: HTMLDivElement;
 
-	// Movement stick state
 	#joystickPointerId: number | null = null;
 	#joystickKeys = new Set<string>();
 
-	// Look-drag state
 	#lookPointerId: number | null = null;
 	#lookLastX = 0;
 	#lookLastY = 0;
@@ -81,7 +66,6 @@ export class TouchControls {
 		);
 		buttons.appendChild(
 			this.#makeHoldButton("Inv", "", (down) => {
-				// toggleInventory() runs on key release, like the keyboard.
 				this.#onKeyEvent("tab", down);
 			}),
 		);
@@ -98,9 +82,6 @@ export class TouchControls {
 		});
 		this.#root.appendChild(pause);
 
-		// iPhone Safari has no element Fullscreen API (fullscreenEnabled is
-		// false): the button is omitted and "Add to Home Screen" is the way
-		// to lose the browser UI there.
 		if (document.fullscreenEnabled) {
 			const fullscreen = document.createElement("button");
 			fullscreen.type = "button";
@@ -135,7 +116,6 @@ export class TouchControls {
 		document.body.classList.remove("touch-mode");
 	}
 
-	// ─── Movement stick ──────────────────────────────────────
 
 	#bindJoystick(): void {
 		this.#on<PointerEvent>(this.#joystick, "pointerdown", (event) => {
@@ -181,7 +161,6 @@ export class TouchControls {
 		this.#setJoystickKeys(next);
 	}
 
-	/** Diff the held direction keys and forward the changes as key events. */
 	#setJoystickKeys(next: Set<string>): void {
 		for (const key of this.#joystickKeys) {
 			if (!next.has(key)) this.#onKeyEvent(key, false);
@@ -192,7 +171,6 @@ export class TouchControls {
 		this.#joystickKeys = next;
 	}
 
-	// ─── Look drag ──────────────────────────────────────────
 
 	#bindLook(): void {
 		this.#on<PointerEvent>(this.#canvas, "pointerdown", (event) => {
@@ -219,9 +197,7 @@ export class TouchControls {
 		this.#on<PointerEvent>(this.#canvas, "pointercancel", release);
 	}
 
-	// ─── Helpers ────────────────────────────────────────────
 
-	/** Fullscreen hides the browser chrome on phones. */
 	async #toggleFullscreen(): Promise<void> {
 		try {
 			if (document.fullscreenElement) {
@@ -230,11 +206,9 @@ export class TouchControls {
 				await document.documentElement.requestFullscreen();
 			}
 		} catch {
-			// Refused (no user gesture / unsupported) - nothing to do.
 		}
 	}
 
-	/** Forward a primary/secondary action to the walking controls. */
 	#walkingButton(button: number, down: boolean): void {
 		const controls = this.#getKeyboardControls();
 		if (controls.controlType !== "walking") return;

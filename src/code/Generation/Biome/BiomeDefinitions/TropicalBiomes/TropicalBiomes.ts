@@ -1,21 +1,19 @@
-// TropicalBiomes.ts
 import { GenerationParams } from "../../../NoiseAndParameters/GenerationParams";
 import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
 import { JUNGLE_TREE, MANGROVE_TREE, PALM_TREE } from "./TropicalTrees";
 
-// ── Existing ──────────────────────────────────────────────────────────────────
 
 export const JUNGLE: Biome = {
 	id: BIOME_ID.JUNGLE,
 	name: "Jungle",
-	topBlock: 51, // jungle grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 51,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.2,
 	grassDensity: 0.6,
-	beachBlock: 3, // sand
-	seafloorBlock: 3, // sand
+	beachBlock: 3,
+	seafloorBlock: 3,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.6,
 	persistence: 0.25,
@@ -29,24 +27,23 @@ export const JUNGLE: Biome = {
 	},
 };
 
-// ── New ───────────────────────────────────────────────────────────────────────
 
 export const MANGROVE: Biome = {
 	id: BIOME_ID.MANGROVE,
 	name: "Mangrove",
-	topBlock: 51, // jungle grass / muddy ground
-	undergroundBlock: 8, // mud
-	stoneBlock: 1, // stone
+	topBlock: 51,
+	undergroundBlock: 8,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.18, // dense mangrove roots/trees at waterline
-	grassDensity: 0.5, // thick undergrowth and reeds
-	beachBlock: 8, // mud shoreline
-	seafloorBlock: 8, // mud seafloor
+	treeDensity: 0.18,
+	grassDensity: 0.5,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.75,
 	persistence: 0.17,
 	heightExponent: 1.1,
-	terrainHeightBase: GenerationParams.SEA_LEVEL + 1, // right at waterline
+	terrainHeightBase: GenerationParams.SEA_LEVEL + 1,
 	terrainHeightAmplitude: 6,
 
 	getTreeForBlock(blockId: number): TreeDefinition | null {
@@ -58,14 +55,14 @@ export const MANGROVE: Biome = {
 export const BAMBOO_FOREST: Biome = {
 	id: BIOME_ID.BAMBOO_FOREST,
 	name: "Bamboo_Forest",
-	topBlock: 51, // jungle grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 51,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.3, // very dense bamboo stalks
+	treeDensity: 0.3,
 	grassDensity: 0.55,
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.65,
 	persistence: 0.22,
@@ -74,7 +71,6 @@ export const BAMBOO_FOREST: Biome = {
 	terrainHeightAmplitude: 50,
 
 	getTreeForBlock(blockId: number): TreeDefinition | null {
-		// TODO: replace with BAMBOO once defined
 		if (blockId === this.topBlock) return JUNGLE_TREE;
 		return null;
 	},
@@ -83,20 +79,20 @@ export const BAMBOO_FOREST: Biome = {
 export const TROPICAL_ISLAND: Biome = {
 	id: BIOME_ID.TROPICAL_ISLAND,
 	name: "Tropical_Island",
-	topBlock: 15, // lush grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.14, // palm trees scattered across the island
+	treeDensity: 0.14,
 	grassDensity: 0.45,
-	beachBlock: 3, // white sand beach
-	seafloorBlock: 84, // coral / tropical seafloor
+	beachBlock: 3,
+	seafloorBlock: 84,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 10,
 	persistence: 0.19,
 	heightExponent: 2.0,
 	terrainHeightBase: -67,
-	terrainHeightAmplitude: 33, // small hills, island peaks
+	terrainHeightAmplitude: 33,
 
 	getTreeForBlock(blockId: number): TreeDefinition | null {
 		if (blockId === this.topBlock) return PALM_TREE;
@@ -107,23 +103,22 @@ export const TROPICAL_ISLAND: Biome = {
 export const CLOUD_FOREST: Biome = {
 	id: BIOME_ID.CLOUD_FOREST,
 	name: "Cloud_Forest",
-	topBlock: 14, // mossy grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 14,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.22, // dense moss-draped trees
-	grassDensity: 0.65, // thick ferns and undergrowth
-	beachBlock: 8, // gravel / rocky cliff base
-	seafloorBlock: 46, // gravel
+	treeDensity: 0.22,
+	grassDensity: 0.65,
+	beachBlock: 8,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.5,
 	persistence: 0.27,
 	heightExponent: 1.35,
-	terrainHeightBase: 65, // high altitude tropical mountains
+	terrainHeightBase: 65,
 	terrainHeightAmplitude: 90,
 
 	getTreeForBlock(blockId: number): TreeDefinition | null {
-		// TODO: replace with MOSSY_TREE once defined
 		if (blockId === this.topBlock) return JUNGLE_TREE;
 		return null;
 	},

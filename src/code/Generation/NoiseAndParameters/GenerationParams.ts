@@ -17,14 +17,11 @@ export const GenerationParams = {
 	RIVER_TUNNEL_THRESHOLD_OFFSET: 6,
 	RIVER_TRANSITION_RANGE: 16,
 
-	// Cave generation — 3 noise layers for multi-scale caves
 	CAVE_CHEESE_FREQ: 0.01,
 	CAVE_TUNNEL_FREQ: 0.025,
 	CAVE_DETAIL_FREQ: 0.04,
 	CAVE_CHEESE_THRESHOLD: 0.65,
 	CAVE_TUNNEL_THRESHOLD: 0.72,
-	// Large open rooms: the cheese field is also carved below this (lower)
-	// threshold, weighted by depth. Tuned against the deep-chunk air fraction.
 	CAVE_ROOM_CHEESE_THRESHOLD: 0.5,
 	CAVE_DETAIL_AMPLITUDE: 0.06,
 	CAVE_SURFACE_BLEND_UPPER: 128,
@@ -34,10 +31,8 @@ export const GenerationParams = {
 	CAVE_DENSITY_MAX: 0.3,
 	LAVA_LEVEL: -1600,
 
-	// Ore generation
 	ORE_SEARCH_RADIUS_CHUNKS: 2,
 
-	// Aquifer generation
 	AQUIFER_FREQ: 0.01,
 	AQUIFER_MIN_Y: -256,
 	AQUIFER_MAX_Y: -16,

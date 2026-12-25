@@ -18,11 +18,6 @@ const HOT_BIOMES = new Set([
 	BIOME_ID.CRACKED_EARTH,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const DESERT_OASIS_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 393939001,
@@ -81,14 +76,11 @@ export class DesertOasisFeature implements IWorldFeature {
 
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 
-		// water pool
 		const cg = b.ground(cx, cz);
 		b.disc(cx, cg - 1, cz, radius, BlockType.Water);
 		b.disc(cx, cg - 2, cz, radius - 1, BlockType.Water);
-		// sandy rim
 		b.ring(cx, cg, cz, radius + 1, BlockType.GravellySand);
 
-		// palms around the rim
 		const palms = 3 + (Math.abs(getPRNGBySeed(regionHash, seed)) % 3);
 		for (let i = 0; i < palms; i++) {
 			const angle = (i / palms) * Math.PI * 2 + 0.5;

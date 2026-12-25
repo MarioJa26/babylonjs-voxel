@@ -19,7 +19,6 @@ export class RemeshStaging {
 		this.pending.delete(chunk);
 	}
 
-	/** Stage a request, upgrading but never downgrading priority. */
 	add(chunk: Chunk, priority: boolean): void {
 		if (priority) {
 			this.pending.set(chunk, true);
@@ -28,12 +27,6 @@ export class RemeshStaging {
 		}
 	}
 
-	/**
-	 * Drain all staged entries into the reusable output array.
-	 *
-	 * Existing tuple objects are updated in place to avoid allocating one
-	 * `[Chunk, boolean]` array per staged entry on every drain.
-	 */
 	drainInto(out: Array<[Chunk, boolean]>): void {
 		let writeIndex = 0;
 

@@ -1,11 +1,5 @@
 import type { Mesh, Vec3 } from "@/code/Engine";
 
-/**
- * Duck-typed "hit landed on a dynamically-moved boat chunk" payload carried
- * in BlockRaycastHit.dynamicContext. Shared by the highlight, cracking and
- * actual block-edit paths, which must all validate it the same way before
- * trusting it.
- */
 export type BoatBlockHitContext = {
 	kind: "boatChunk";
 	boatChunk: {
@@ -24,11 +18,6 @@ export type BoatBlockHitContext = {
 	localZ: number;
 };
 
-/**
- * Validate an unknown dynamicContext as a boat hit context. Returns null
- * unless the shape matches (kind, numeric locals, and a boatChunk exposing
- * the visual root and center the renderers parent to).
- */
 export function resolveBoatBlockContext(
 	context: unknown,
 ): BoatBlockHitContext | null {

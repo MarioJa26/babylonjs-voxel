@@ -25,7 +25,6 @@ import {
 	sealOverlaps,
 } from "./StructureSeal";
 
-/** Jungle family — same gate TropicalTempleFeature uses. */
 const MAYA_BIOMES = new Set([
 	BIOME_ID.JUNGLE,
 	BIOME_ID.BAMBOO_FOREST,
@@ -34,29 +33,14 @@ const MAYA_BIOMES = new Set([
 	BIOME_ID.CLOUD_FOREST,
 ]);
 
-/**
- * Search window, in chunks, around the chunk being generated. Mirrors
- * STRUCTURE_SEARCH_RADIUS in Terrain/StructurePlacer: a structure is only
- * ever emitted by chunks within that radius of its centre chunk, so this
- * feature must probe the same window or it will miss its own centre.
- */
 const SEARCH_RADIUS = 2;
 
-/** Interior air height of a ramp or its landing. */
 const RAMP_HEIGHT = 3;
 
-/**
- * How far out from the temple centre each grand pyramid flight reaches.
- * 32 comfortably clears the base tier (half 23) and the 96x96 plaza edge
- * (half 48) is beyond it, so the flight lands on the plaza proper.
- */
 const MAYA_PYRAMID_STAIR_REACH = 32;
 
-/** Solid block used for the levelled plaza platform. */
 const PLATFORM_BLOCK = BlockType.RedSandstoneWall;
-/** Deck / tread material, reads as packed sand over the platform. */
 const DECK_BLOCK = BlockType.GravellySand;
-/** Weathered accent scattered over the platform and pyramid faces. */
 const WEATHER_BLOCK = BlockType.MossyCobble;
 
 const SURFACE_WALL = BlockType.RedSandstoneWall;
@@ -64,7 +48,6 @@ const SURFACE_FLOOR = BlockType.RedSandstoneWall;
 const SURFACE_ROOF = BlockType.AncientCrackedStone;
 const COLUMN_BLOCK = BlockType.GraniteWall;
 
-/** Dungeon palette, indexed by level — shallower floors are dressed sandstone. */
 const DUNGEON_WALL = [
 	BlockType.RedSandstoneWall,
 	BlockType.RedSandstoneWall,
@@ -84,22 +67,7 @@ const DUNGEON_CEILING = [
 	BlockType.BasaltBlock,
 ];
 
-/**
- * Large Maya temple with a multi-level dungeon beneath it.
- *
- * Perf notes, since this runs in the chunk worker for every chunkY slice in
- * `verticalBounds` for every chunk in the +/-SEARCH_RADIUS window:
- *
- *   1. The seal box (5 ground samples) gates everything else, so a Y slice
- *      that cannot intersect the temple costs one AABB test.
- *   2. The full layout is only built when that box overlaps, and the layout's
- *      Y band spans ~7 chunkY slices, so this is rare.
- *   3. Emission is split into per-band stages, each gated on its own Y range,
- *      so a slice only pays for the one stage that touches it — in particular
- *      the 96x96 platform fill runs at most twice per chunk.
- */
 export class MayaTempleFeature implements IWorldFeature {
-	/** Pyramid top to deepest dungeon floor, rounded out for safety. */
 	public readonly verticalBounds = { minWorldY: -72, maxWorldY: 168 };
 	public readonly maxAboveSurface = 48;
 
@@ -136,21 +104,6 @@ export class MayaTempleFeature implements IWorldFeature {
 				const resolved = resolveTempleInRegion(cx, cz, chunkSize, seed);
 				if (!resolved) continue;
 
-				/*
-				 * One temple per region.
-				 *
-				 * The placer probes a 5x5 window of chunk positions, and this
-				 * feature probes its own 5x5 window inside that, so a temple
-				 * region is reached once per position that lands in it — 418
-				 * times for one chunk. Every one of those built the whole
-				 * temple into the same chunk, which is where the 500 ms
-				 * generation tail came from.
-				 *
-				 * The claim is per chunk, and repeating an emission is
-				 * byte-identical to emitting once (see
-				 * scripts/maya-temple-emit-test.ts), so skipping the repeats
-				 * changes nothing about the generated world.
-				 */
 				if (
 					emitContext !== undefined &&
 					!emitContext.tryClaim(this, `${resolved.centerX}:${resolved.centerZ}`)
@@ -158,8 +111,6 @@ export class MayaTempleFeature implements IWorldFeature {
 					continue;
 				}
 
-				// Cheap XZ test before touching ground: the seal box is a fixed
-				// half-extent around the centre, so this needs no terrain.
 				const half = MAYA_TEMPLE_HALF_EXTENT + 2;
 				if (
 					!aabbOverlaps(
@@ -176,10 +127,6 @@ export class MayaTempleFeature implements IWorldFeature {
 					continue;
 				}
 
-				// Site validity before anything expensive. A site whose surface is
-				// too low cannot fit the dungeon beneath it, and the level clamp
-				// would otherwise invert the temple (rooms above their own
-				// plaza, punching through the pyramid).
 				if (
 					!isMayaTempleSiteValid(
 						resolved.centerX,
@@ -190,8 +137,6 @@ export class MayaTempleFeature implements IWorldFeature {
 					continue;
 				}
 
-				// Full layout, then gate on the exact seal box (which needs the
-				// real plaza Y to know the temple's vertical extent).
 				const layout = buildTempleLayout(resolved, seed);
 				if (chunkMaxY < layout.seal.minY || chunkMinY > layout.seal.maxY) {
 					continue;
@@ -222,9 +167,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-	// -------------------------------------------------------------------------
-	// Emission
-	// -------------------------------------------------------------------------
 
 	private emit(
 		layout: MayaTempleLayout,
@@ -241,13 +183,9 @@ export class MayaTempleFeature implements IWorldFeature {
 		this.emitSurfaceRooms(b, layout, chunkMinY, chunkMaxY);
 		this.emitDungeonSolid(b, layout, chunkMinY, chunkMaxY);
 
-		// Air is always carved after every solid write, so overlapping rooms,
-		// corridors and ramps resolve to connected space rather than one
-		// structure filling in another.
 		this.emitDungeonAir(b, layout, chunkMinY, chunkMaxY);
 	}
 
-	/** Does [chunkMinY, chunkMaxY] intersect [minY, maxY]? */
 	private static overlapsBand(
 		chunkMinY: number,
 		chunkMaxY: number,
@@ -257,14 +195,7 @@ export class MayaTempleFeature implements IWorldFeature {
 		return chunkMaxY >= minY && chunkMinY <= maxY;
 	}
 
-	// --- surface ---------------------------------------------------------
 
-	/**
-	 * Level the whole 96x96 footprint to `plazaY`, filling each column from its
-	 * own ground. Sampling the prepass here (rather than the layout's canonical
-	 * height function) is safe because this only affects decorative fill; the
-	 * dungeon geometry below uses the layout's own Y values.
-	 */
 	private emitPlatform(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -273,7 +204,6 @@ export class MayaTempleFeature implements IWorldFeature {
 	): void {
 		const plazaY = layout.plazaY;
 
-		// Fill spans from the lowest plausible ground up to the deck.
 		if (
 			!MayaTempleFeature.overlapsBand(chunkMinY, chunkMaxY, plazaY - 40, plazaY)
 		) {
@@ -290,15 +220,12 @@ export class MayaTempleFeature implements IWorldFeature {
 				const wz = z0 + dz;
 				const ground = b.ground(wx, wz);
 
-				// The pyramid occupies the middle; skip its footprint so the
-				// tier fill is not buried in a solid slab.
 				if (!MayaTempleFeature.isUnderPyramid(layout, wx, wz)) {
 					if (ground < plazaY) {
 						b.column(wx, ground, wz, plazaY - ground, PLATFORM_BLOCK);
 					}
 				}
 
-				// Deck, weather pattern and the plaza edge kerb.
 				if (dx === 0 || dz === 0 || dx === half * 2 || dz === half * 2) {
 					b.set(wx, plazaY, wz, DECK_BLOCK);
 				} else if ((dx + dz) % 11 === 0) {
@@ -309,8 +236,6 @@ export class MayaTempleFeature implements IWorldFeature {
 			}
 		}
 
-		// Braziers on the four processional approaches: a short pillar with a
-		// torch on top, rather than a torch floating over the deck.
 		for (const sign of [-1, 1]) {
 			for (let i = 0; i < 4; i++) {
 				const offset = half - 4 - i * 9;
@@ -336,10 +261,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		return dx <= base.half && dz <= base.half;
 	}
 
-	/**
-	 * Five stacked tiers, hollowed around the cenote slot, with a staircase on
-	 * each cardinal face and a summit temple on top.
-	 */
 	private emitPyramid(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -367,7 +288,6 @@ export class MayaTempleFeature implements IWorldFeature {
 					const wx = c + dx;
 					const wz = cz + dz;
 
-					// Leave the cenote shaft open through every tier.
 					if (
 						wx >= cenote.x0 &&
 						wx <= cenote.x1 &&
@@ -377,14 +297,10 @@ export class MayaTempleFeature implements IWorldFeature {
 						continue;
 					}
 
-					// Solid from the tier's base to its top.
 					for (let y = tier.y0; y <= tier.y1; y++) {
 						b.set(wx, y, wz, SURFACE_WALL);
 					}
 
-					// The exposed ring of the tier's top surface is the tread
-					// the player actually walks on; the inner part is buried
-					// under the tier above.
 					if (Math.max(Math.abs(dx), Math.abs(dz)) === tier.half) {
 						b.set(wx, tier.y1, wz, DECK_BLOCK);
 					}
@@ -396,21 +312,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		this.emitSummit(b, layout);
 	}
 
-	/**
-	 * One grand 1:1 flight per cardinal face, the way El Castillo does it: a
-	 * wide stair that projects out from the summit and descends to the plaza,
-	 * rather than per-tier steps hugging the tiers.
-	 *
-	 * The flight is cut as a channel through the tiers and then treads are laid
-	 * into it, so the pyramid stays solid underneath the stair. The order
-	 * matters: the channel has to be carved after the tier fill and the treads
-	 * after the carve.
-	 *
-	 * 1:1 is not a style choice — the player's step-up height is 1.01
-	 * (PlayerVehicleMotor) and hostiles' is 1.0 (HostileMob), so anything
-	 * steeper is impassable and anything shallower would need a block state the
-	 * generator cannot set.
-	 */
 	private emitPyramidStairs(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -421,7 +322,7 @@ export class MayaTempleFeature implements IWorldFeature {
 		const topY = layout.pyramidTopY + 1;
 
 		const halfWidth = 3;
-		const innerOffset = layout.summit.x1 - c; // 5
+		const innerOffset = layout.summit.x1 - c;
 		const outerOffset = MAYA_PYRAMID_STAIR_REACH;
 		const rise = topY - plazaY;
 
@@ -432,8 +333,6 @@ export class MayaTempleFeature implements IWorldFeature {
 			["z", -1],
 		] as const) {
 			for (let step = 0; step <= rise; step++) {
-				// Outward is downward: the highest tread sits against the summit,
-				// and each step outward drops one block (1:1).
 				const at = sign * (innerOffset + step);
 				const treadY = topY - step;
 
@@ -441,14 +340,9 @@ export class MayaTempleFeature implements IWorldFeature {
 					const wx = axis === "x" ? c + at : c + w;
 					const wz = axis === "x" ? cz + w : cz + at;
 
-					// Carve only the headroom above the tread. Cutting below it
-					// used to open holes in the plaza deck under the lowest
-					// treads and leave the projecting part of the flight floating.
 					for (let y = treadY + 1; y <= treadY + 3; y++) {
 						b.air(wx, y, wz);
 					}
-					// Support the treads that project past the pyramid, where
-					// nothing solid sits underneath them.
 					for (let y = plazaY; y < treadY; y++) {
 						b.set(wx, y, wz, SURFACE_WALL);
 					}
@@ -458,7 +352,6 @@ export class MayaTempleFeature implements IWorldFeature {
 			}
 		}
 
-		// Landing platform where each flight meets the plaza.
 		for (const [axis, sign] of [
 			["x", 1],
 			["x", -1],
@@ -524,7 +417,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-	/** Four small temples around the plaza. */
 	private emitSurfaceRooms(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -565,7 +457,6 @@ export class MayaTempleFeature implements IWorldFeature {
 				SURFACE_ROOF,
 			);
 
-			// Interior columns and torches.
 			for (let i = 1; i < 4; i++) {
 				const wx = r.x0 + Math.floor(((r.x1 - r.x0) * i) / 4);
 				for (const wz of [r.z0 + 2, r.z1 - 2]) {
@@ -584,7 +475,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-	// --- dungeon: solid pass --------------------------------------------
 
 	private emitDungeonSolid(
 		b: StructureBuilder,
@@ -603,8 +493,6 @@ export class MayaTempleFeature implements IWorldFeature {
 			) {
 				continue;
 			}
-			// Fill the whole footprint solid; the air pass hollows it out. This
-			// makes overlapping rooms and corridors merge cleanly.
 			b.box(
 				room.rect.x0,
 				room.floorY - 1,
@@ -614,7 +502,6 @@ export class MayaTempleFeature implements IWorldFeature {
 				room.rect.z1,
 				DUNGEON_WALL[room.level] ?? DUNGEON_WALL[0],
 			);
-			// Floor and ceiling get their own material.
 			b.box(
 				room.rect.x0,
 				room.floorY - 1,
@@ -673,10 +560,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-	/**
-	 * Fill a straight run of blocks along one axis, extruded `width` blocks
-	 * across the other axis, from `y0` to `y1` inclusive.
-	 */
 	private fillAxisRun(
 		b: StructureBuilder,
 		axis: "x" | "z",
@@ -703,10 +586,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-	/**
-	 * Fill a 1:1 ramp as a solid stepped mass one block wider than the
-	 * walkable strip, so the air pass leaves side walls for free.
-	 */
 	private fillRamp(b: StructureBuilder, ramp: MayaRamp): void {
 		const half = (ramp.width - 1) / 2;
 		const sign = ramp.to >= ramp.from ? 1 : -1;
@@ -726,7 +605,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-	// --- dungeon: air pass ----------------------------------------------
 
 	private emitDungeonAir(
 		b: StructureBuilder,
@@ -734,7 +612,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		chunkMinY: number,
 		chunkMaxY: number,
 	): void {
-		// Rooms first, so corridor carving can punch doorways through walls.
 		for (const room of layout.rooms) {
 			if (
 				!MayaTempleFeature.overlapsBand(
@@ -773,7 +650,6 @@ export class MayaTempleFeature implements IWorldFeature {
 
 	private carveRoom(b: StructureBuilder, room: MayaChamber): void {
 		const r = room.rect;
-		// Interior only — the perimeter stays as wall.
 		b.box(
 			r.x0 + 1,
 			room.floorY,
@@ -784,7 +660,6 @@ export class MayaTempleFeature implements IWorldFeature {
 			BlockType.Air,
 		);
 
-		// Floor dressing, torches, loot caches and the puzzle glyph.
 		this.dressRoom(b, room);
 	}
 
@@ -805,7 +680,6 @@ export class MayaTempleFeature implements IWorldFeature {
 			);
 		}
 
-		// Wall sconces so corridors are navigable without a torch per block.
 		const [x0, z0, x1, z1] = corridor.points;
 		const steps = Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0));
 		const spacing = 7;
@@ -848,13 +722,7 @@ export class MayaTempleFeature implements IWorldFeature {
 		return chunkMaxY >= lo && chunkMinY <= hi;
 	}
 
-	// --- dungeon dressing ----------------------------------------------
 
-	/**
-	 * Per-room detail: torch sconces, loot crates, the puzzle glyph and its
-	 * crystal ring, and a flooded cistern for the cistern rooms. Boss rooms get
-	 * a lava margin instead.
-	 */
 	private emitDungeonDressing(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -863,8 +731,6 @@ export class MayaTempleFeature implements IWorldFeature {
 	): void {
 		const glyphs = layout.glyphs;
 
-		// The boss gate is a free-standing wall, not tied to any one room, so
-		// it is placed once rather than inside the room loop.
 		for (const glyph of glyphs) {
 			if (!glyph.gate) continue;
 			if (
@@ -895,18 +761,14 @@ export class MayaTempleFeature implements IWorldFeature {
 			}
 			const r = room.rect;
 
-			// Sconces.
 			for (const [lx, lz] of room.torches) {
 				b.set(r.x0 + lx, room.floorY + 2, r.z0 + lz, BlockType.Torch);
 			}
 
-			// Loot caches — the crate block itself; contents are rolled at
-			// runtime by TempleLootTable when the player first opens it.
 			for (const [lx, lz] of room.caches) {
 				b.set(r.x0 + lx, room.floorY + 1, r.z0 + lz, BlockType.WoodCrate);
 			}
 
-			// Puzzle glyph + crystal ring.
 			for (const glyph of glyphs) {
 				if (glyph.gate) continue;
 				if (glyph.x < r.x0 || glyph.x > r.x1) continue;
@@ -919,9 +781,7 @@ export class MayaTempleFeature implements IWorldFeature {
 				}
 			}
 
-			// Room-specific set dressing.
 			if (room.kind === "cistern") {
-				// Shallow water sheet over the floor.
 				b.box(
 					r.x0 + 1,
 					room.floorY,
@@ -932,13 +792,6 @@ export class MayaTempleFeature implements IWorldFeature {
 					BlockType.Water,
 				);
 			} else if (room.kind === "boss") {
-				// Lava margin hugging the walls, plus a dais for the boss.
-				//
-				// The dais is laid INTO the floor slab (floorY - 1), not on top of
-				// it: raising it would put a solid block at floorY, which is
-				// exactly where MayaDungeonEncounter looks for the boss's feet,
-				// and the post would then fail its standable test and no boss
-				// would ever spawn.
 				const mid = Math.floor((r.x0 + r.x1) / 2);
 				const midZ = Math.floor((r.z0 + r.z1) / 2);
 				for (let x = r.x0 + 1; x <= r.x1 - 1; x++) {
@@ -953,14 +806,12 @@ export class MayaTempleFeature implements IWorldFeature {
 				}
 				b.disc(mid, room.floorY - 1, midZ, 3, BlockType.Obsidian);
 			} else if (room.kind === "treasury" || room.kind === "armory") {
-				// Storage rows along the walls.
 				for (let x = r.x0 + 2; x <= r.x1 - 2; x += 3) {
 					for (const z of [r.z0 + 2, r.z1 - 2]) {
 						b.column(x, room.floorY + 1, z, 2, COLUMN_BLOCK);
 					}
 				}
 			} else if (room.kind === "gallery") {
-				// Colonnade down the middle.
 				const mid = Math.floor((r.x0 + r.x1) / 2);
 				for (let z = r.z0 + 3; z <= r.z1 - 3; z += 4) {
 					b.column(mid, room.floorY + 1, z, MAYA_ROOM_HEIGHT - 1, COLUMN_BLOCK);
@@ -971,11 +822,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		this.emitDeeperHazards(b, layout, chunkMinY, chunkMaxY);
 	}
 
-	/**
-	 * Molten pools at the bottom of the shaft. Lava is both the hazard and a
-	 * light source (registry emission 15), so it doubles as the deepest
-	 * level's ambient light.
-	 */
 	private emitDeeperHazards(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -992,7 +838,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		for (const room of layout.rooms) {
 			if (room.level !== 3) continue;
 			const r = room.rect;
-			// Skip the arena: it already has its own lava margin.
 			if (room === layout.bossRoom) continue;
 			for (let x = r.x0 + 2; x <= r.x1 - 2; x += 5) {
 				for (let z = r.z0 + 2; z <= r.z1 - 2; z += 5) {
@@ -1003,10 +848,7 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-	/** Kept separate so the room loop above stays readable. */
 	private dressRoom(b: StructureBuilder, room: MayaChamber): void {
-		// Pillars at the room corners double as structural detail and cover the
-		// seam where the floor slab meets the walls.
 		const lx = room.rect.x1 - room.rect.x0 - 1;
 		const lz = room.rect.z1 - room.rect.z0 - 1;
 		for (const [ox, oz] of [

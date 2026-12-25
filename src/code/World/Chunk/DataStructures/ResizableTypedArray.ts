@@ -147,9 +147,6 @@ export class ResizableTypedArray<
 	}
 
 	get finalArray(): T {
-		// If capacity exactly matches length, avoid extra alloc+copy by
-		// handing out the backing buffer directly (caller transfers it, so
-		// allocate fresh backing for next build).
 		if (this.length === this.capacity && this.length > 0) {
 			const out = this.array;
 			this.array = new this.ctor(this.capacity);
@@ -159,15 +156,9 @@ export class ResizableTypedArray<
 	}
 
 	get finalArrayView(): T {
-		// Zero-copy view for in-process merges — caller must not retain past next reset().
 		return this.array.subarray(0, this.length) as unknown as T;
 	}
 
-	/**
-	 * Append the populated portion of another ResizableTypedArray directly
-	 * into our backing buffer. Avoids allocating a sliced copy of `other`
-	 * (which `finalArray` would force) — same allocation cost as a memcpy.
-	 */
 	bulkPush(src: T): void {
 		const n = src.length;
 		if (n === 0) return;

@@ -16,13 +16,8 @@ import {
 import type { Biome } from "./Biome/BiomeTypes";
 import type { GenerationParamsType } from "./NoiseAndParameters/GenerationParams";
 
-/** Low 10 bits of a packed block value (id | state << 10). */
 const PACKED_ID_MASK = 0x3ff;
 
-/**
- * Face of our border cell that touches the neighbor, per face index:
- * [+X, -X, +Y, -Y, +Z, -Z].
- */
 const BORDER_ENTER_BITS = new Uint8Array([
 	FACE_PX,
 	FACE_NX,
@@ -33,9 +28,6 @@ const BORDER_ENTER_BITS = new Uint8Array([
 ]);
 
 export type LightSeedState = {
-	/**
-	 * Compact, independently owned snapshot of the initially seeded queue.
-	 */
 	queue: Uint16Array;
 	length: number;
 };
@@ -55,8 +47,6 @@ export class LightGenerator {
 		lut[64] = 1;
 		lut[66] = 1;
 		lut[91] = 1;
-		// Virtual shape variants inherit source transparency (glass stairs
-		// read as glass, not opaque).
 		for (const source of [
 			WATER_BLOCK_ID,
 			LAVA_BLOCK_ID,
@@ -104,40 +94,16 @@ export class LightGenerator {
 	private readonly chunkSizeSq: number;
 	private readonly chunkVolume: number;
 
-	// PERF (#5): when chunkSize is a power of two (32 in production), BFS
-	// coordinate decoding and ring indexing are shifts/masks instead of two
-	// integer divisions and a float modulo per queue operation. Non-power-of-two
-	// chunk sizes keep the original arithmetic as a fallback.
 	private readonly isPow2: boolean;
 	private readonly chunkShift: number;
 	private readonly chunkMask: number;
 
-	/**
-	 * Reused by initial seeding and the immediate propagation path. Sized to
-	 * exactly `chunkVolume`: with the deduplicated `queued` stamp set a voxel
-	 * can never be pending twice, so the ring can never wrap around and
-	 * overwrite an unprocessed entry.
-	 */
 	private readonly lightQueue: Uint16Array;
 
-	/**
-	 * Stamp set: `queued[i] !== 0` means voxel `i` already has a pending
-	 * queue entry. Enqueueing a voxel that is already pending is a no-op —
-	 * its (possibly increased) light value is read fresh when it is popped.
-	 */
 	private readonly queued: Uint8Array;
 
-	/**
-	 * Allocated only if deferred propagation is actually used.
-	 *
-	 * Immediate-only generators therefore retain one queue rather than two.
-	 */
 	private scratchQueue: Uint16Array | null = null;
 
-	/**
-	 * Epoch used to clear the `queued` stamp set without a full O(volume)
-	 * reset; wraps to a fresh fill after it would overflow.
-	 */
 	private queuedEpoch = 1;
 
 	public static setClosedFaceMaskLUT(lut: Uint8Array | null): void {
@@ -163,34 +129,11 @@ export class LightGenerator {
 		this.queued = new Uint8Array(chunkVolume);
 	}
 
-	/**
-	 * Lowest Y that may contain a light source in a generated chunk.
-	 *
-	 * Chunks entirely below this get an all-zero light array, which keeps the
-	 * skylight column pass off the (vast majority of) solid deep chunks. The
-	 * side effect is that a torch or lava placed at generation time down there
-	 * emits nothing. Structures that build lit interiors below this line
-	 * (MayaTempleFeature's dungeon) pass a lower floor so their emission seeds
-	 * are still collected. Player-placed torches are unaffected: the block-edit
-	 * path adds emission at any depth.
-	 */
 	public static readonly EMISSION_MIN_WORLD_Y =
 		LightGenerator.SKYLIGHT_GENERATION_MIN_WORLD_Y;
 
-	/**
-	 * Emission floor used for chunks that contain a sealed structure. Deep
-	 * enough to cover the lowest dungeon level (MAYA_MIN_DUNGEON_Y = -48) with
-	 * room for the surrounding rock, but still far above the -128 floor below
-	 * which `relightChunk` and friends bail out entirely.
-	 */
 	public static readonly SEALED_EMISSION_MIN_WORLD_Y = -96;
 
-	/**
-	 * Clears the pending-voxel stamp set. Bumps the epoch instead of doing an
-	 * O(volume) fill so repeated seeding stays cheap; because the stamps are
-	 * stored in a Uint8Array the epoch must stay in 1..255, so the array is
-	 * zeroed and the epoch reset before it would overflow.
-	 */
 	private resetQueued(): void {
 		this.queuedEpoch++;
 
@@ -200,10 +143,6 @@ export class LightGenerator {
 		}
 	}
 
-	/**
-	 * Performs initial top-down seeding and returns an independently owned
-	 * compact queue snapshot for deferred propagation.
-	 */
 	public seedInitialLight(
 		chunkX: number,
 		chunkY: number,
@@ -224,17 +163,12 @@ export class LightGenerator {
 			emissionMinWorldY,
 		);
 
-		// This allocation is required because lightQueue is reused by later
-		// generation calls. Returning a view would corrupt deferred seeds.
 		const queue = new Uint16Array(length);
 		queue.set(this.lightQueue.subarray(0, length));
 
 		return { queue, length };
 	}
 
-	/**
-	 * Performs deferred BFS propagation from a stored seed snapshot.
-	 */
 	public propagateLight(
 		blocks: Uint8Array | Uint16Array,
 		light: Uint8Array,
@@ -253,8 +187,6 @@ export class LightGenerator {
 			this.scratchQueue = queue;
 		}
 
-		// Clear the pending stamp set, copy the saved seeds in, then mark each
-		// copied index as queued so propagation never enqueues a seed twice.
 		this.resetQueued();
 		queue.set(seedState.queue, 0);
 
@@ -454,8 +386,6 @@ export class LightGenerator {
 		let tail = 0;
 
 		this.resetQueued();
-		// Callers supply the buffer; keep the clear so the early return below
-		// (and any caller that reuses a buffer) still sees a zeroed light array.
 		light.fill(0);
 
 		if (chunkWorldY + chunkSize - 1 < minimumWorldY) {
@@ -593,8 +523,6 @@ export class LightGenerator {
 				headSlot = 0;
 			}
 
-			// Allow this voxel to be queued again if a stronger light value reaches
-			// it after the current entry has been processed.
 			queued[index] = 0;
 
 			const sourceLight = light[index];
@@ -612,20 +540,6 @@ export class LightGenerator {
 			const reducedSky = skyLight - 1;
 			const reducedBlock = blockLight - 1;
 
-			/*
-			 * Convert the linear index without leaving fractional intermediate
-			 * values. The previous expressions:
-			 *
-			 *   (index / chunkSize) % chunkSize
-			 *   index / chunkSizeSq
-			 *
-			 * produced non-integer coordinates for most voxels, so boundary
-			 * comparisons such as `y !== maxCoordinate` were incorrect.
-			 *
-			 * For power-of-two chunk sizes the same integers are recovered with
-			 * two shifts and two masks; the integer divisions below are the
-			 * fallback for any other chunk size.
-			 */
 			const x = isPow2 ? index & chunkMask : index % chunkSize;
 			const yz = isPow2 ? index >> chunkShift : (index - x) / chunkSize;
 			const y = isPow2 ? yz & chunkMask : yz % chunkSize;
@@ -793,7 +707,6 @@ export class LightGenerator {
 		if (id >= 0 && id < 1024) {
 			if (LightGenerator._transparentLUT[id] !== 0) return true;
 		}
-		// Fallback beyond the LUT: virtual -> source inheritance.
 		if (id >= 500) {
 			const source = Math.floor((id - 500) / 5) + 1;
 			return (
@@ -890,17 +803,6 @@ function tryPropagate(
 	return enqueue(queue, tail, targetIndex, queued, epoch);
 }
 
-/**
- * Appends `index` to the volume-bounded queue only if it is not already
- * pending, stamping it as queued.
- *
- * A voxel is therefore held at most once at a time: if its light value rises
- * while it is pending, the duplicate write is dropped and the latest value is
- * read when the voxel is eventually popped. Because the number of *simultaneously
- * pending* voxels can never exceed the chunk volume, the `volume`-sized ring
- * can never wrap around and clobber an unprocessed entry. Power-of-two-sized
- * rings use a mask instead of `% volume`; other sizes keep the modulo.
- */
 function enqueue(
 	queue: Uint16Array,
 	tail: number,

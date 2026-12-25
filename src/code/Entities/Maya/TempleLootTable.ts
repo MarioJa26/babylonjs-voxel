@@ -16,23 +16,7 @@ import {
 	worldSeedFor,
 } from "@/code/World/Core/WorldContext";
 
-// ---------------------------------------------------------------------------
-// Deterministic loot for Maya temple caches.
-//
-// Neither container store ever rolls loot: BlockInventoryManager.getBlockInventory
-// and ServerContainerStore.open both hand back a fresh empty grid, so every
-// crate in the game is empty until a player puts something in it. Temple
-// caches are the first thing that needs real loot, and they are the right place
-// to introduce it.
-//
-// The roll is keyed on (templeId, cache position) rather than on the moment the
-// crate is opened, so:
-//   - a cache holds the same treasure every session and every player,
-//   - two clients opening the same crate always agree,
-//   - the server can reproduce it from the seed alone.
-// ---------------------------------------------------------------------------
 
-/** Item ids from public/data/items.json. */
 const ITEM = {
 	woodenSword: 1000,
 	woodenPickaxe: 1002,
@@ -62,17 +46,11 @@ type LootEntry = {
 	itemId: number;
 	min: number;
 	max: number;
-	/** Probability the entry appears at all. */
 	weight: number;
 };
 
 type LootTable = readonly LootEntry[];
 
-/**
- * Tier tables. `weight` is a 0..1 roll, and each table is sampled until the
- * crate's 18 slots are full, so a table's total weight roughly controls how
- * full the crate ends up.
- */
 const TABLES: Record<MayaLootTier, LootTable> = {
 	alcove: [
 		{ itemId: ITEM.torch, min: 4, max: 12, weight: 0.9 },
@@ -106,8 +84,6 @@ const TABLES: Record<MayaLootTier, LootTable> = {
 		{ itemId: ITEM.tntArrow, min: 4, max: 14, weight: 0.4 },
 	],
 	boss: [
-		// Diamond has no other producer in the game, which makes it the right
-		// thing to hang on the thing that took 45 minutes to reach.
 		{ itemId: ITEM.diamond, min: 1, max: 3, weight: 1 },
 		{ itemId: ITEM.emerald, min: 2, max: 5, weight: 1 },
 		{ itemId: ITEM.goldIngot, min: 8, max: 20, weight: 1 },
@@ -118,11 +94,9 @@ const TABLES: Record<MayaLootTier, LootTable> = {
 	],
 };
 
-/** Mirrors the crate grid in both container stores. */
 const CRATE_COLS = 3;
 const CRATE_ROWS = 6;
 
-/** Cursor-based stream so each cache's roll is independent but reproducible. */
 class LootRandom {
 	private cursor: number;
 
@@ -151,11 +125,6 @@ class LootRandom {
 	}
 }
 
-/**
- * Build the saved-inventory shape for a temple cache. One item per slot, since
- * the game's stack model keeps tools unstackable anyway and a mixed crate reads
- * better than a grid of identical stacks.
- */
 export function rollTempleCrate(
 	templeId: number,
 	seed: number,
@@ -179,7 +148,6 @@ export function rollTempleCrate(
 
 	const entries = table.filter((entry) => rng.unit() < entry.weight);
 	if (entries.length === 0) {
-		// Never hand out a literally empty crate — fall back to something small.
 		entries.push(table[0]);
 	}
 
@@ -209,18 +177,9 @@ export type TempleCacheLookup = {
 	templeId: number;
 	layout: MayaTempleLayout;
 	tier: MayaLootTier;
-	/** Index of the cache inside `layout.caches`. */
 	index: number;
 };
 
-/**
- * Look up the temple cache at a world position, or null when the position is
- * not a temple cache.
- *
- * Used when the player opens a crate: the crate block itself carries no
- * identity, so the position is the key. This mirrors exactly what
- * MayaTempleFeature wrote, because both go through `buildTempleLayout`.
- */
 export function findTempleCacheAt(
 	worldX: number,
 	worldY: number,
@@ -230,8 +189,6 @@ export function findTempleCacheAt(
 	const chunkX = Math.floor(worldX / CHUNK_SIZE);
 	const chunkZ = Math.floor(worldZ / CHUNK_SIZE);
 
-	// A cache can only exist where a temple's seal reaches, and a temple is
-	// only ever emitted by chunks within SEARCH_RADIUS of its centre chunk.
 	for (let dx = -2; dx <= 2; dx++) {
 		for (let dz = -2; dz <= 2; dz++) {
 			const resolved = resolveTempleInRegion(
@@ -267,20 +224,12 @@ export function findTempleCacheAt(
 	return null;
 }
 
-/** The active world's seed, folded to the int32 worldgen features hash against. */
 export function currentWorldSeedAsInt(worldName: string): number {
 	return computeSeedAsInt(worldSeedFor(worldName));
 }
 
 let _activeSeedAsInt: number | null = null;
 
-/**
- * Seed for the world the player is currently in, resolved lazily from the URL.
- *
- * Cached because it is read on every crate open, and because the terrain seed
- * cannot change while a world is loaded. Multiplay does not use this path — the
- * server owns crate contents there.
- */
 export function activeWorldSeedAsInt(): number {
 	if (_activeSeedAsInt === null) {
 		const worldName = getWorldNameFromUrl();
@@ -290,10 +239,8 @@ export function activeWorldSeedAsInt(): number {
 	return _activeSeedAsInt;
 }
 
-/** Drop the cached seed. Only needed if a world is swapped without a reload. */
 export function resetActiveWorldSeed(): void {
 	_activeSeedAsInt = null;
 }
 
-/** Re-exported so callers do not need to reach into the item table. */
 export const TEMPLE_LOOT_ITEM_IDS = ITEM;

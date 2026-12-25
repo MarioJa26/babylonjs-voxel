@@ -1,13 +1,3 @@
-/**
- * Player-owned mods and the 12-slot loadout (8 general + 4 QoL).
- *
- * This is the player-level loadout: mods equipped here modify the player
- * directly. Per-item sockets (gear, airship, machines) come later and reuse
- * the same instance rules.
- *
- * Capacity grows with character level; the level is read through a provider so
- * this class never has to be told when XP changes.
- */
 import {
 	clampModRank,
 	getModAttributeMultiplier,
@@ -23,9 +13,7 @@ export const MOD_GENERAL_SLOTS = 8;
 export const MOD_QOL_SLOTS = 4;
 export const MOD_SLOT_COUNT = MOD_GENERAL_SLOTS + MOD_QOL_SLOTS;
 
-/** Capacity at level 0, before level bonuses. */
 export const MOD_CAPACITY_BASE = 20;
-/** One extra capacity point per this many character levels. */
 export const MOD_CAPACITY_LEVELS_PER_POINT = 2;
 
 export function modCapacityForLevel(level: number): number {
@@ -40,7 +28,6 @@ export type SavedModsState = {
 	slots: (ModInstance | null)[];
 };
 
-/** Keep a valid mod entry, or null (unknown def ids and bad ranks dropped). */
 function sanitizeMod(value: unknown): ModInstance | null {
 	if (value === null || typeof value !== "object") return null;
 	const defId = (value as { defId?: unknown }).defId;
@@ -55,9 +42,7 @@ function sanitizeMod(value: unknown): ModInstance | null {
 }
 
 export class PlayerMods {
-	/** Owned mods that are not equipped. */
 	readonly inventory: ModInstance[] = [];
-	/** 0-7 general, 8-11 QoL. */
 	readonly slots: (ModInstance | null)[] = new Array<ModInstance | null>(
 		MOD_SLOT_COUNT,
 	).fill(null);
@@ -67,7 +52,6 @@ export class PlayerMods {
 		private readonly levelProvider: () => number = () => 0,
 	) {}
 
-	/** Called after any loadout change (equip, unequip, restore). */
 	public onChanged?: () => void;
 
 	public get capacity(): number {
@@ -82,12 +66,10 @@ export class PlayerMods {
 		return used;
 	}
 
-	/** QoL slots only accept utility mods. */
 	public static isQolSlot(slotIndex: number): boolean {
 		return slotIndex >= MOD_GENERAL_SLOTS;
 	}
 
-	/** Whether a mod may be equipped into a specific slot right now. */
 	public canEquipInSlot(mod: ModInstance, slotIndex: number): boolean {
 		if (slotIndex < 0 || slotIndex >= MOD_SLOT_COUNT) return false;
 		const def = getModDefinition(mod.defId);
@@ -101,12 +83,6 @@ export class PlayerMods {
 		this.inventory.push(mod);
 	}
 
-	/**
-	 * Sum of magnitudes for an effect across equipped mods.
-	 *
-	 * Duplicate mods do not stack: the same definition applies once, at its
-	 * best equipped rank.
-	 */
 	public getFlatBonus(effect: ModEffect): number {
 		const bestByDef = new Map<string, number>();
 		for (const mod of this.slots) {
@@ -123,15 +99,10 @@ export class PlayerMods {
 		return total;
 	}
 
-	/** 1 + flat bonus, for effects read as multipliers. */
 	public getEffectMultiplier(effect: ModEffect): number {
 		return 1 + this.getFlatBonus(effect);
 	}
 
-	/**
-	 * Whether the inventory mod at `index` can be fused: it needs another copy
-	 * of the same definition at the same rank, and room to rank up.
-	 */
 	public canFuseInventoryMod(index: number): boolean {
 		const target = this.inventory[index];
 		if (!target) return false;
@@ -143,10 +114,6 @@ export class PlayerMods {
 		);
 	}
 
-	/**
-	 * Fuse one duplicate into the inventory mod at `index`, raising it one rank
-	 * (the duplicate is consumed; cost rises with rank via getModCost).
-	 */
 	public fuseInventoryMod(index: number): boolean {
 		const target = this.inventory[index];
 		if (!target || !this.canFuseInventoryMod(index)) return false;
@@ -172,10 +139,6 @@ export class PlayerMods {
 		return true;
 	}
 
-	/**
-	 * First slot that would accept the mod. Utility mods try the QoL slots
-	 * first so the general slots stay free for combat mods.
-	 */
 	public findSlotFor(mod: ModInstance): number {
 		const def = getModDefinition(mod.defId);
 		if (!def) return -1;
@@ -191,7 +154,6 @@ export class PlayerMods {
 		return -1;
 	}
 
-	/** Equip the inventory entry at index into a slot. */
 	public equipFromInventory(index: number, slotIndex: number): boolean {
 		const mod = this.inventory[index];
 		if (!mod || !this.canEquipInSlot(mod, slotIndex)) return false;
@@ -202,7 +164,6 @@ export class PlayerMods {
 		return true;
 	}
 
-	/** Return a slot's mod to the inventory. */
 	public unequip(slotIndex: number): ModInstance | null {
 		const mod = this.slots[slotIndex] ?? null;
 		if (!mod) return null;
@@ -213,11 +174,6 @@ export class PlayerMods {
 		return mod;
 	}
 
-	/**
-	 * Push every equipped mod's contribution into PlayerAttributes and clear
-	 * contributions from now-empty slots. Source is the slot, so moving a mod
-	 * between slots replaces rather than stacks.
-	 */
 	public applyToAttributes(): void {
 		for (let i = 0; i < MOD_SLOT_COUNT; i++) {
 			const source = `modSlot:${i}`;
@@ -238,14 +194,6 @@ export class PlayerMods {
 		};
 	}
 
-	/**
-	 * Restore a persisted snapshot.
-	 *
-	 * Tolerant per entry: malformed mods are skipped rather than wiping the
-	 * whole loadout, which is the failure mode the inventory restore
-	 * deliberately avoids. Returns false only when the payload shape itself
-	 * is wrong (then nothing is changed).
-	 */
 	public restoreSavedState(saved: unknown): boolean {
 		if (saved === null || typeof saved !== "object") return false;
 		const inventoryRaw = (saved as { inventory?: unknown }).inventory;

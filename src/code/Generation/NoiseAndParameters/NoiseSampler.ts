@@ -9,8 +9,6 @@ export type NoiseCellParams = {
 	fz: number;
 };
 
-// Module-level scratch: params are fully consumed within each get()/getFrom()
-// call, so sharing across instances and callers is safe.
 const _cellScratch: NoiseCellParams = {
 	cellX: 0,
 	cellY: 0,
@@ -21,21 +19,14 @@ const _cellScratch: NoiseCellParams = {
 };
 
 export class NoiseSampler {
-	// PERF: exposed for CaveNoiseGrid.get3, which samples three same-geometry
-	// grids and reuses one set of indices across all three. Read-only there.
 	readonly noiseSamples: Float32Array;
 	private sampleRate: number;
 	readonly pointsPerDim: number;
 	private noiseFunction: (x: number, y: number, z: number) => number;
-	/** When present, the underlying FastNoiseLite instance is used to batch the
-	 * entire grid in one FillNoise3DAffine call (SIMD-friendly on the wasm
-	 * backend) instead of `pointsPerDim³` scalar crossings. */
 	private instance?: NoiseInstance;
 	private scale: number;
 	private xzFactor: number;
 
-	// PERF (#3): When sampleRate is a power of two (the common case, 4), the
-	// hot per-voxel get() can replace `/` and `%` with a shift and a mask.
 	private readonly isPow2: boolean;
 	private readonly rateShift: number;
 	private readonly rateMask: number;
@@ -95,21 +86,13 @@ export class NoiseSampler {
 		const chunkWorldY = chunkY * chunkSize;
 		const chunkWorldZ = chunkZ * chunkSize;
 
-		// PERF: Batch the whole coarse grid through the backend's
-		// FillNoise3DAffine (4-lane SIMD on the wasm backend) instead of
-		// pointsPerDim³ scalar crossings. The affine map reduces to a plain
-		// per-axis grid here (bx = bz = 0).
 		const instance = this.instance;
 		if (instance) {
-			// Sampling coords: x' = chunkWorldX + col*sampleRate*scale*xzFactor
-			//                  y' = chunkWorldY + row*sampleRate*scale
-			//                  z' = chunkWorldZ + slice*sampleRate*scale*xzFactor
-			// Buffers in x,y,z order (memory order matches affine's col,row,slice).
 			instance.FillNoise3DAffine(
 				noiseSamples,
-				pointsPerDim, // width  (X)
-				pointsPerDim, // height (Y)
-				pointsPerDim, // depth  (Z)
+				pointsPerDim,
+				pointsPerDim,
+				pointsPerDim,
 				chunkWorldX * scale * xzFactor,
 				chunkWorldY * scale,
 				chunkWorldZ * scale * xzFactor,
@@ -124,8 +107,6 @@ export class NoiseSampler {
 
 		const noiseFunction = this.noiseFunction;
 
-		// Fallback: scalar crossing per grid point. Memory order x,y,z matches
-		// the affine branch so the interpolation code is shared.
 		for (let y = 0; y < pointsPerDim; y++) {
 			const wy = chunkWorldY + y * sampleRate;
 			for (let z = 0; z < pointsPerDim; z++) {
@@ -176,7 +157,6 @@ export class NoiseSampler {
 		}
 	}
 
-	/** Trilinear sample at precomputed cell/fraction params (see getCellParams). */
 	public getFrom(p: NoiseCellParams): number {
 		return NoiseSampler.trilinear(
 			this.noiseSamples,
@@ -189,15 +169,6 @@ export class NoiseSampler {
 		);
 	}
 
-	/**
-	 * PERF: static trilinear core, hoisted out of `getFrom` so a caller sampling
-	 * several fields from the SAME grid geometry (see CaveNoiseGrid.get3) can
-	 * compute `idx` and its 7 corner offsets once and reuse them, instead of
-	 * repeating the whole index derivation per field.
-	 *
-	 * `fx`/`fy`/`fz` are the per-axis fractions; `fy` indexes the Y row and
-	 * `fz` the Z plane, matching the original nest order.
-	 */
 	public static trilinear(
 		s: Float32Array,
 		idx: number,
@@ -227,11 +198,6 @@ export class NoiseSampler {
 		return n0 + (n1 - n0) * fx;
 	}
 
-	/**
-	 * PERF: cell/fraction params plus the derived flat sample index, for callers
-	 * that need to sample several same-geometry grids (see CaveNoiseGrid.get3).
-	 * Avoids recomputing `cellX + cellY*ppd + cellZ*ppd2` per field.
-	 */
 	public getCellParamsAndIndex(
 		localX: number,
 		localY: number,

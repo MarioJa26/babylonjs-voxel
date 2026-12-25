@@ -1,13 +1,3 @@
-/**
- * Singleplayer chat — a thin adapter over the reusable `@b102/chat` widget.
- *
- * The presentation, input history, fade, and `!command` dispatch all live in the
- * package. This class owns only the game-specific wiring:
- *   - registering this game's commands (`!g`, `!tp`, `!time`, `!weather`,
- *     `!locate`, `!seed`, `!help`) against the live `Player` / `Map1` / world;
- *   - bridging the widget's open/close to the game's UI-focus state (which pauses
- *     the camera) and to pointer-lock release.
- */
 import { Chat as BaseChat } from "@b102/chat/client";
 import { closeUi, openUi, UiFocus } from "@/code/Lib/GameRuntimeState";
 import { Map1 } from "@/code/Maps/Map1";
@@ -49,18 +39,14 @@ export class Chat {
 		this.#chat = new BaseChat({
 			onOpen: () => openUi(UiFocus.chat),
 			onClose: () => closeUi(UiFocus.chat),
-			// Singleplayer: no network, so echo the typed line locally and do
-			// nothing else with it.
 			handleCommands: true,
 			echoLocalMessages: true,
 			ownName: "You",
-			// Prefix each line with a [HH:MM:SS] clock time.
 			showTimestamps: true,
 		});
 
 		this.#registerCommands();
 
-		// Game-specific quick-fill shortcuts (alt+1/alt+2 → !g 0 / !g 1).
 		this.#chat.input.addEventListener("keydown", (e) => {
 			if (e.altKey && e.key === "1") this.#chat.input.value = "!g 0";
 			else if (e.altKey && e.key === "2") this.#chat.input.value = "!g 1";
@@ -94,11 +80,8 @@ export class Chat {
 		this.#chat.dispose();
 	}
 
-	// ── Command registrations ──────────────────────────────────────────────
 
 	#registerCommands(): void {
-		// Call through `this.#chat.` directly (no destructuring): the methods
-		// need the Chat instance as `this` to reach its #registry field.
 		this.#chat.registerCommand("g", (args) => {
 			const gm = this.#parseGamemode(args[0]);
 			if (gm !== null) {

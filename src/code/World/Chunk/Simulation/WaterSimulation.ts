@@ -34,7 +34,6 @@ export interface WaterScheduler {
 	processFrame(): void;
 }
 
-/** Minimal chunk view needed to seed liquid ticks after a chunk load. */
 export interface WaterChunkAccess {
 	readonly chunkX: number;
 	readonly chunkY: number;
@@ -65,11 +64,6 @@ const FLOW_GRID_CELLS = FLOW_GRID_DIM * FLOW_GRID_DIM;
 const FLOW_NOT_FOUND = 255;
 const FLOW_CACHE_UNKNOWN = -1;
 const LIQUID_SOURCE_STATE = 0;
-/**
- * Fallback tick delay for non-liquid cells that may become liquid-fed.
- * Matches the water cadence so an empty cell reacts to a neighbouring
- * liquid on the same schedule the liquid itself flows on.
- */
 const DEFAULT_FLOW_DELAY = WATER_LIQUID.flowDelay;
 
 function packBlockAndState(blockId: number, blockState: number): number {
@@ -98,10 +92,6 @@ export class WaterSimulation {
 	private readonly flowQueueDist = new Uint8Array(FLOW_GRID_CELLS);
 	private readonly flowCosts = new Uint8Array(HORIZONTAL_DIR_COUNT);
 
-	/**
-	 * Stores the complete packed ID/state value, not only the ID. This lets
-	 * flowInto reuse both values without performing another world lookup.
-	 */
 	private readonly flowDirectionTargetPacked = new Int32Array(
 		HORIZONTAL_DIR_COUNT,
 	);
@@ -113,16 +103,6 @@ export class WaterSimulation {
 		private readonly scheduler: WaterScheduler,
 	) {}
 
-	/**
-	 * Seed the scheduler from a newly available chunk. Generated liquid
-	 * (water, lava, oil) is written directly into the chunk buffer, so it does
-	 * not pass through the normal block-placement hook that schedules a tick.
-	 *
-	 * Only liquid cells that can actually flow are scheduled. In particular,
-	 * solidly surrounded ocean cells do not need a tick. Replaceable cells on a
-	 * chunk face also probe the adjacent chunk, so a neighbouring source gets a
-	 * retry when its previously-missing destination becomes available.
-	 */
 	scheduleChunkWaterUpdates(chunk: WaterChunkAccess): void {
 		if (!chunk.isLoaded) {
 			return;
@@ -168,8 +148,6 @@ export class WaterSimulation {
 					if (liquid !== null) {
 						let canFlow = false;
 
-						// Check local neighbours first. Usually this resolves the
-						// result without requiring slower cross-chunk lookups.
 						if (
 							(!isMinX &&
 								this.isReplaceableBlock(
@@ -199,8 +177,6 @@ export class WaterSimulation {
 							canFlow = true;
 						}
 
-						// Only query the world outside the chunk when no local
-						// replaceable destination has already been found.
 						if (
 							!canFlow &&
 							((isMinX &&
@@ -238,11 +214,6 @@ export class WaterSimulation {
 						continue;
 					}
 
-					/*
-					 * At this point the cell is replaceable. Retry any liquid in
-					 * an already-loaded neighbouring chunk when this boundary
-					 * cell becomes available.
-					 */
 					if (isMinX) this.retryBoundaryLiquid(worldX - 1, worldY, worldZ);
 					if (isMaxX) this.retryBoundaryLiquid(worldX + 1, worldY, worldZ);
 					if (isMinY) this.retryBoundaryLiquid(worldX, worldY - 1, worldZ);
@@ -312,9 +283,6 @@ export class WaterSimulation {
 			const neighborY = worldY + dy;
 			const neighborZ = worldZ + dz;
 
-			// Empty cells do nothing in processWaterUpdate. Queueing them here
-			// lets a newly placed flow cell inherit an already-due neighbor tick,
-			// so it can flow again immediately in the same scheduler pass.
 			if (
 				!isLiquidBlockId(this.blocks.getBlock(neighborX, neighborY, neighborZ))
 			) {
@@ -360,10 +328,6 @@ export class WaterSimulation {
 		return packed;
 	}
 
-	/**
-	 * Advances the visit generation while preventing signed Int32 epoch
-	 * rollover from making old cells appear visited.
-	 */
 	private nextFlowEpoch(): number {
 		if (this.flowEpoch === 0x7fffffff) {
 			this.flowVisitEpoch.fill(0);
@@ -515,8 +479,6 @@ export class WaterSimulation {
 			if (targetLiquid !== null) {
 				const targetState = unpackBlockState(targetPacked);
 
-				// Only a flowing cell of the same liquid can be overwritten;
-				// other liquids and sources are barriers for this flow.
 				canFlow =
 					targetLiquid === liquid &&
 					!isLiquidSourceBlock(targetId, targetState) &&
@@ -612,10 +574,6 @@ export class WaterSimulation {
 		this.blocks.setBlock(worldX, worldY, worldZ, BlockType.Air, 0);
 	}
 
-	/**
-	 * targetPacked avoids another block lookup when the caller has already
-	 * read both target ID and target state.
-	 */
 	private flowInto(
 		worldX: number,
 		worldY: number,
@@ -722,11 +680,6 @@ export class WaterSimulation {
 		return true;
 	}
 
-	/**
-	 * Finds a liquid with at least two horizontally adjacent sources around
-	 * the given cell, or null. At most two distinct liquids can reach a count
-	 * of two within four neighbours, so two tracking slots suffice.
-	 */
 	private findInfiniteSourceLiquid(
 		worldX: number,
 		worldY: number,
@@ -781,7 +734,6 @@ export class WaterSimulation {
 		return null;
 	}
 
-	/** True when any of the 6 neighbours is the given liquid. */
 	private hasNeighborLiquid(
 		worldX: number,
 		worldY: number,
@@ -803,10 +755,6 @@ export class WaterSimulation {
 		return false;
 	}
 
-	/**
-	 * Replaces a liquid block with its reaction result: a source becomes
-	 * `sourceResult`, a flowing block becomes `flowingResult`.
-	 */
 	private solidifyLiquid(
 		worldX: number,
 		worldY: number,
@@ -823,15 +771,6 @@ export class WaterSimulation {
 		this.scheduleNeighborUpdates(worldX, worldY, worldZ, DEFAULT_FLOW_DELAY);
 	}
 
-	/**
-	 * Registry-driven liquid solidification (water + lava -> obsidian /
-	 * cobblestone). Returns true when the processed cell itself solidified,
-	 * in which case its flow update must stop.
-	 *
-	 * A cell also solidifies reactive neighbours, so water arriving next to
-	 * static lava converts it immediately instead of waiting for the lava's
-	 * own (possibly never scheduled) tick.
-	 */
 	private applyLiquidReactions(
 		worldX: number,
 		worldY: number,
@@ -1108,28 +1047,6 @@ export class WaterSimulation {
 let defaultInstance: WaterSimulation | null = null;
 let initPromise: Promise<WaterSimulation> | null = null;
 
-/**
- * Lazily create the default instance.
- *
- * ChunkLoadingSystem MUST be imported dynamically, not statically: CLS
- * already statically imports WaterSimulation (for the schedule* exports), so
- * a static import back would create a module-evaluation cycle
- * (WaterSimulation <-> ChunkLoadingSystem). In the browser the cycle only
- * reorders evaluation, but the Node server enters this graph from
- * WaterSimulation (VoxelRoom) and the cycle makes ChunkWorkerPool's top-level
- * addChunkDisposeHook() run while Chunk.ts's _chunkDisposeHooks const is still
- * in its temporal dead zone -> ReferenceError at startup. The dynamic import
- * breaks the static cycle; by the time it resolves, CLS has fully evaluated
- * (it is only awaited here, never at module init).
- *
- * Note for the bundler: this import is "ineffective" (CLS is already in the
- * static module graph), which is expected and intentional — it exists purely
- * to keep the static import graph acyclic. The resulting
- * INEFFECTIVE_DYNAMIC_IMPORT notice is suppressed in vite.config.ts.
- *
- * BlockTickScheduler, by contrast, is a leaf module (no imports of its own),
- * so it is imported statically — no cycle risk.
- */
 async function createDefaultInstance(): Promise<WaterSimulation> {
 	if (defaultInstance) {
 		return defaultInstance;
@@ -1142,10 +1059,6 @@ async function createDefaultInstance(): Promise<WaterSimulation> {
 			getBlock: chunkLoading.getBlockByWorldCoords,
 			getBlockState: chunkLoading.getBlockStateByWorldCoords,
 			getBlockAndStateInto: chunkLoading.getBlockAndStateByWorldCoordsInto,
-			// A write into an unloaded chunk is ignored downstream (with a
-			// warning). Flow routinely reaches chunk borders, so skip it here:
-			// the destination would otherwise be retried forever, one warning
-			// per attempt.
 			setBlock: (x, y, z, blockId, state) => {
 				if (!chunkLoading.resolveBlockAtWorldCoords(x, y, z).loaded) return;
 				chunkLoading.setBlock(x, y, z, blockId, state);
@@ -1208,8 +1121,6 @@ export function scheduleChunkWaterUpdates(chunk: WaterChunkAccess): void {
 		return;
 	}
 
-	// Player startup initializes the default instance before streaming starts,
-	// but keep the load hook safe if a chunk arrives during that async import.
 	const chunkX = chunk.chunkX;
 	const chunkY = chunk.chunkY;
 	const chunkZ = chunk.chunkZ;

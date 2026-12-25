@@ -2,22 +2,11 @@ import type { Chunk } from "../Chunk";
 
 const LOD_MASK = 0xf;
 
-/**
- * Retained for compatibility with existing callers and diagnostics.
- *
- * Avoid bit shifts here because JavaScript bitwise operations coerce the
- * numeric chunk ID to a signed 32-bit integer.
- */
 export function packInflightKey(numericId: number, lod: number): number {
 	return numericId * 16 + (lod & LOD_MASK);
 }
 
 export class RemeshFlightTracker {
-	/**
-	 * Chunk numeric ID -> 16-bit mask of in-flight LOD levels.
-	 *
-	 * Bit N is set when LOD N is in flight.
-	 */
 	private inflightLods = new Map<number, number>();
 
 	private baselines = new Map<bigint, number>();

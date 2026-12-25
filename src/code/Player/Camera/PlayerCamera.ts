@@ -7,7 +7,6 @@ function clamp(value: number, min: number, max: number): number {
 	return value < min ? min : value > max ? max : value;
 }
 
-/** Atomic camera snapshot. See `writeFrameState`. */
 export interface CameraFrameState {
 	x: number;
 	y: number;
@@ -19,19 +18,12 @@ export interface CameraFrameState {
 	forwardZ: number;
 }
 
-/**
- * Lite native port of PlayerCamera.
- * Third-person follow camera. Drives a Lite `FreeCamera`'s
- * `position` and `target` ObservableVec3 directly.
- */
 export class PlayerCamera {
 	#playerCamera: FreeCamera;
 
 	#followDistance = 0.001;
 	#eyeHeight = 1.8;
 
-	// Smoothed vertical eye height in world units.
-	// Lazily synchronized by moveWithPlayer/snapToPlayer.
 	#smoothedEyeY = this.#eyeHeight;
 	readonly #verticalSmoothSpeed = 25;
 
@@ -41,7 +33,6 @@ export class PlayerCamera {
 
 	public mouseSensitivity = 0.003;
 
-	// Explosion screen shake. 0 = steady, 1 = full trauma.
 	#trauma = 0;
 	readonly #traumaDecayPerSec = 1.4;
 	readonly #traumaMaxOffset = 0.45;
@@ -50,22 +41,15 @@ export class PlayerCamera {
 	readonly #maxZoom = 10000;
 	readonly #zoomSpeed = 5;
 
-	// Eye height used at exactly #minZoom. A separate concept from the body
-	// visibility boundary below: [minZoom] uses the low first-person eye,
-	// (minZoom..bodyVisible] uses the full eye height but still counts as
-	// first person, and (bodyVisible..] is third person. Intentional.
 	readonly #minZoomEyeHeight = 0.66;
 	readonly #bodyVisibleDistance = 0.5;
 
-	// Cached unit forward vector. Updated only when yaw/pitch changes.
 	#forwardX = 0;
 	#forwardY = 0;
 	#forwardZ = 1;
 
-	/** Base, unzoomed FOV in degrees. */
 	#baseFov = SETTING_PARAMS.CAMERA_FOV;
 
-	// Shared scratch objects. Callers must consume their values immediately.
 	readonly #forwardScratch: Vec3 = { x: 0, y: 0, z: 0 };
 	readonly #positionScratch: Vec3 = { x: 0, y: 0, z: 0 };
 
@@ -80,18 +64,9 @@ export class PlayerCamera {
 		this.#playerCamera.fov = this.#baseFov * DEG_TO_RAD;
 		this.#playerCamera.nearPlane = 0.1;
 
-		// Must exceed the far-tile horizon so the full render distance
-		// remains inside the camera frustum.
 		this.#playerCamera.farPlane = 20000;
 	}
 
-	/**
-	 * Follow `characterPosition`.
-	 *
-	 * With a positive `deltaSeconds`, vertical movement is exponentially
-	 * smoothed while horizontal tracking remains exact. An omitted, zero, or
-	 * negative delta snaps immediately, which is useful for teleports.
-	 */
 	public moveWithPlayer(characterPosition: Vec3, deltaSeconds?: number): void {
 		const distance = this.#followDistance;
 		const eyeHeight =
@@ -154,15 +129,10 @@ export class PlayerCamera {
 		);
 	}
 
-	/**
-	 * Add explosion-shake trauma.
-	 * The accumulated value is clamped to the range 0..1.
-	 */
 	public addTrauma(amount: number): void {
 		this.#trauma = clamp(this.#trauma + amount, 0, 1);
 	}
 
-	/** Snap the camera to the player for respawns, restores, or locks. */
 	public snapToPlayer(characterPosition: Vec3): void {
 		this.moveWithPlayer(characterPosition, 0);
 	}
@@ -208,11 +178,6 @@ export class PlayerCamera {
 		this.#updateForwardCache();
 	}
 
-	/**
-	 * Returns a shared scratch vector containing the camera's forward
-	 * direction. Do not retain or mutate it; prefer `writeForwardDirection`
-	 * for hot paths.
-	 */
 	public getForwardDirection(): Vec3 {
 		const result = this.#forwardScratch;
 
@@ -223,26 +188,16 @@ export class PlayerCamera {
 		return result;
 	}
 
-	/**
-	 * Non-allocating forward-direction read. `out` may be caller-owned
-	 * storage; nothing is retained.
-	 */
 	public writeForwardDirection(out: Vec3): void {
 		out.x = this.#forwardX;
 		out.y = this.#forwardY;
 		out.z = this.#forwardZ;
 	}
 
-	/** True when zoomed out far enough to see the player body. */
 	public get isThirdPerson(): boolean {
 		return this.#followDistance > this.#bodyVisibleDistance;
 	}
 
-	/**
-	 * Atomic camera snapshot: position, yaw/pitch, and the cached forward
-	 * vector are captured together so callers cannot observe a half-updated
-	 * camera (e.g. new position with a stale yaw).
-	 */
 	public writeFrameState(out: CameraFrameState): void {
 		const position = this.#playerCamera.position;
 
@@ -265,11 +220,6 @@ export class PlayerCamera {
 		this.#playerCamera.fov = value * DEG_TO_RAD;
 	}
 
-	/**
-	 * Apply a bow-draw zoom effect.
-	 *
-	 * @param drawProgress 0 = no zoom, 1 = full draw zoom.
-	 */
 	public setBowZoom(drawProgress: number): void {
 		const progress = clamp(drawProgress, 0, 1);
 		const zoomFactor = 1 - 0.22 * progress * progress;
@@ -277,18 +227,10 @@ export class PlayerCamera {
 		this.#playerCamera.fov = this.#baseFov * zoomFactor * DEG_TO_RAD;
 	}
 
-	/** Restore the camera to its base FOV. */
 	public clearBowZoom(): void {
 		this.#playerCamera.fov = this.#baseFov * DEG_TO_RAD;
 	}
 
-	/**
-	 * Returns a shared scratch vector containing the camera position.
-	 * Do not retain or mutate it; prefer `writePosition` for hot paths.
-	 *
-	 * Note: successive reads alias — `const a = camera.position; const b =
-	 * camera.position;` leaves `a === b`.
-	 */
 	public get position(): Vec3 {
 		const position = this.#playerCamera.position;
 		const result = this.#positionScratch;
@@ -300,10 +242,6 @@ export class PlayerCamera {
 		return result;
 	}
 
-	/**
-	 * Non-allocating camera-position read. `out` may be caller-owned
-	 * storage; nothing is retained.
-	 */
 	public writePosition(out: Vec3): void {
 		const position = this.#playerCamera.position;
 
@@ -312,7 +250,6 @@ export class PlayerCamera {
 		out.z = position.z;
 	}
 
-	/** Scalar camera-position reads for when only one axis is needed. */
 	public get x(): number {
 		return this.#playerCamera.position.x;
 	}

@@ -18,16 +18,11 @@ export const WATER_BLOCK_ID = 30;
 export const LAVA_BLOCK_ID = 163;
 export const OIL_BLOCK_ID = 164;
 export const FIRE_BLOCK_ID = 165;
-/** All liquid source ids (see World/Liquid/LiquidRegistry.ts). */
 export const LIQUID_BLOCK_IDS = [WATER_BLOCK_ID, LAVA_BLOCK_ID, OIL_BLOCK_ID];
-// 0 = opaque / air
 for (const id of [...LIQUID_BLOCK_IDS, FIRE_BLOCK_ID, 60, 61, 64, 66]) {
 	BLOCK_TYPE[id] = BLOCK_TYPE_TRANSPARENT;
 }
 
-// Transparent shape variants (e.g. glass stairs) inherit their source
-// material: mark every virtual ID derived from a transparent base as
-// transparent as well. Must stay in sync with BlockMaterial.ts.
 {
 	const TRANSPARENT_SOURCES = [...LIQUID_BLOCK_IDS, 60, 61, 64, 66];
 	const VIRTUAL_START = 500;
@@ -43,13 +38,6 @@ for (const id of [...LIQUID_BLOCK_IDS, FIRE_BLOCK_ID, 60, 61, 64, 66]) {
 	}
 }
 
-// Water is the only material that dims (but doesn't block) sunlight, and
-// its slab/stair/... shape variants filter identically. Only two id sets
-// can ever return true — WATER_BLOCK_ID itself and its virtual variants
-// (500 + (30-1)*5 .. +4 = 645..649, same encoding as above) — all below
-// 1024, so a 1 KiB lookup table answers every input with zero branches:
-// out-of-range, negative, NaN, and Infinity ids all read back `undefined`,
-// which is !== 1 (false), exactly matching the old early-outs.
 const FILTERS_SUNLIGHT_LUT = new Uint8Array(1024);
 FILTERS_SUNLIGHT_LUT[WATER_BLOCK_ID] = 1;
 {
@@ -62,8 +50,6 @@ FILTERS_SUNLIGHT_LUT[WATER_BLOCK_ID] = 1;
 }
 
 export function filtersFullSunlight(blockId: number): boolean {
-	// Block ids are integers by construction (unpackBlockId masks 10 bits);
-	// typed-array indexing already truncates and reads undefined out of range.
 	return FILTERS_SUNLIGHT_LUT[blockId] === 1;
 }
 
@@ -87,11 +73,6 @@ for (let mask = 0; mask < 64; mask++) {
 	const pz = (mask & FACE_PZ) !== 0 ? 1 : 0;
 	const nz = (mask & FACE_NZ) !== 0 ? 1 : 0;
 
-	// One 90° CW rotation around Y:
-	// +X -> +Z
-	// +Z -> -X
-	// -X -> -Z
-	// -Z -> +X
 	const rot1 =
 		(nz << 0) | (pz << 1) | (py << 2) | (ny << 3) | (px << 4) | (nx << 5);
 
@@ -121,7 +102,6 @@ for (let mask = 0; mask < 64; mask++) {
 
 	ROTATE_Y_FACE_MASK_3[mask] = rot3;
 
-	// Flip Y: swap +Y and -Y
 	FLIP_Y_FACE_MASK[mask] =
 		(px << 0) | (nx << 1) | (ny << 2) | (py << 3) | (pz << 4) | (nz << 5);
 }

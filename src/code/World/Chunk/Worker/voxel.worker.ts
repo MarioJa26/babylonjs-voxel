@@ -1,4 +1,3 @@
-// src/code/World/Chunk/Worker/voxel.worker.ts
 
 import { MeshEmitters } from "../../MeshPipeline/core/MeshEmitters";
 import {
@@ -37,30 +36,10 @@ export type VoxelWorkerRequest =
 	| VoxelRecycleBuffersRequest
 	| { type: WorkerTaskType.InitWorkerChannel; port: MessagePort };
 
-// ---------------------------------------------------------------------------
-// Voxel registration — SAB-direct mesh data
-//
-// Every chunk's block/palette/light storage is a SharedArrayBuffer. The mesh
-// worker registers the handles once (VoxelRegisterChunk) and then reads the
-// center grid and the 26 neighbor border slabs directly from shared memory on
-// every mesh task, instead of the main thread extracting and transferring up
-// to 55 copies per remesh.
-//
-// Handle delivery mirrors the light-worker pattern: the OPFS worker forwards
-// the SAB references through a worker-to-worker MessageChannel (direct=true
-// registration carries them inline instead — fresh generation, storage layout
-// change, worker restart), and the main thread sends only metadata
-// (coords + uniform state). The two halves are merged when both arrive; a mesh
-// task racing ahead of the channel data falls back to air borders and is
-// healed by the next remesh (the revision-validated relight cache guarantees
-// a subsequent full rebuild).
-// ---------------------------------------------------------------------------
 type VoxelRegistration = {
 	blockSAB: SharedArrayBuffer | null;
 	paletteSAB: SharedArrayBuffer | null;
 	lightSAB: SharedArrayBuffer | null;
-	// Cached views. Creating typed-array views is cheap, but doing it for
-	// center + 26 borders on every mesh task adds avoidable GC pressure.
 	blockU8: Uint8Array | null;
 	blockU16: Uint16Array | null;
 	palette: Uint16Array | null;
@@ -70,9 +49,7 @@ type VoxelRegistration = {
 	uniformBlockId: number;
 };
 
-// SAB handles from the OPFS worker (via the worker-to-worker channel).
 const _pendingChannelData = new Map<bigint, VoxelRegistration>();
-// Metadata from the main thread (usually arrives after the channel data).
 const _pendingMetadata = new Map<
 	bigint,
 	{ isUniform: boolean; uniformBlockId: number }
@@ -80,12 +57,7 @@ const _pendingMetadata = new Map<
 
 const _voxelRegistrations = new Map<bigint, VoxelRegistration>();
 
-// ---------------------------------------------------------------------------
-// Allocation-free neighbor offsets
-// ---------------------------------------------------------------------------
 
-// Offset order remains:
-// dz outer -> dy middle -> dx inner, with center omitted.
 const NEIGHBOR_DX = new Int8Array(26);
 const NEIGHBOR_DY = new Int8Array(26);
 const NEIGHBOR_DZ = new Int8Array(26);
@@ -107,7 +79,6 @@ const NEIGHBOR_DZ = new Int8Array(26);
 	}
 }
 
-// chunk_size is always Chunk.SIZE (32); 32^2 covers the largest face slab.
 const _MAX_BORDER = 32 * 32;
 
 const _blockBorderScratch: Uint16Array[] = new Array(26);
@@ -121,7 +92,6 @@ for (let i = 0; i < 26; i++) {
 const _neighborBlocks: (Uint16Array | undefined)[] = new Array(26);
 const _neighborLights: (Uint8Array | undefined)[] = new Array(26);
 
-// Truthy presence marker. It is never dereferenced.
 const _PRESENT = new Uint16Array(0);
 
 const _presenceMaskCache = new Map<number, (Uint16Array | undefined)[]>();
@@ -132,7 +102,6 @@ function presenceFromMask(mask: number): (Uint16Array | undefined)[] {
 	const cached = _presenceMaskCache.get(normalizedMask);
 
 	if (cached !== undefined) {
-		// Maintain true LRU order. This does not allocate a replacement array.
 		_presenceMaskCache.delete(normalizedMask);
 		_presenceMaskCache.set(normalizedMask, cached);
 		return cached;
@@ -158,9 +127,6 @@ function presenceFromMask(mask: number): (Uint16Array | undefined)[] {
 	return presence;
 }
 
-// ---------------------------------------------------------------------------
-// Voxel registration
-// ---------------------------------------------------------------------------
 
 function createVoxelRegistration(args: {
 	blockSAB?: SharedArrayBuffer | null;
@@ -199,10 +165,6 @@ function createVoxelRegistration(args: {
 	};
 }
 
-/**
- * Primitive-argument implementation used by both single and batch messages.
- * This avoids constructing one temporary request object per batch item.
- */
 function registerVoxel(
 	chunkX: number,
 	chunkY: number,
@@ -250,8 +212,6 @@ function registerVoxel(
 	const metadata = _pendingMetadata.get(key);
 
 	if (metadata !== undefined) {
-		// Reuse the existing metadata object if duplicate metadata arrives
-		// before the worker-to-worker SAB message.
 		metadata.isUniform = isUniform;
 		metadata.uniformBlockId = uniformBlockId;
 	} else {
@@ -295,8 +255,6 @@ function unregisterVoxel(chunkX: number, chunkY: number, chunkZ: number): void {
 	_pendingChannelData.delete(key);
 	_pendingMetadata.delete(key);
 
-	// These caches are keyed by chunkId rather than coordinates, so they
-	// cannot safely be cleared here without the chunkId.
 }
 
 function _handleVoxelUnregister(req: VoxelUnregisterChunkRequest): void {
@@ -346,9 +304,6 @@ function _handleVoxelUpdateBuffers(req: VoxelUpdateChunkBuffersRequest): void {
 	);
 }
 
-// ---------------------------------------------------------------------------
-// Allocation-free border copying
-// ---------------------------------------------------------------------------
 
 function extractBlockBorder(
 	reg: VoxelRegistration,
@@ -435,8 +390,6 @@ function extractBlockBorder(
 				let blockIndex = rowBase;
 				const rowEnd = rowBase + xCount;
 
-				// Align to an even block index so each following byte can be
-				// decoded as a low/high pair.
 				if ((blockIndex & 1) !== 0 && blockIndex < rowEnd) {
 					const paletteIndex = packed[blockIndex >>> 1] >>> 4;
 
@@ -469,8 +422,6 @@ function extractBlockBorder(
 		return out;
 	}
 
-	// No usable palette means blockU8 is interpreted as a dense byte-per-block
-	// array, preserving the existing storage behavior.
 	let write = 0;
 
 	for (let bz = 0; bz < zCount; bz++) {
@@ -525,8 +476,6 @@ function extractLightBorder(
 			const rowBase = zBase + (lyStart + by) * size;
 
 			if (dx === 0) {
-				// Avoid light.subarray(...), which creates one typed-array
-				// view for every copied face row.
 				const rowEnd = rowBase + xCount;
 
 				for (let read = rowBase; read < rowEnd; read++) {
@@ -554,11 +503,6 @@ function buildNeighborArrays(
 	const neighborBlocks = _neighborBlocks;
 	const neighborLights = _neighborLights;
 
-	/*
-	 * Always overwrite all 26 entries because these arrays are shared between
-	 * mesh tasks. Leaving entries from a previous task would expose stale
-	 * neighbor data.
-	 */
 	for (let i = 0; i < 26; i++) {
 		if ((normalizedMask & (1 << i)) === 0) {
 			neighborBlocks[i] = undefined;
@@ -586,9 +530,6 @@ function buildNeighborArrays(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Decoded center cache
-// ---------------------------------------------------------------------------
 
 type DecodedBlocksEntry = {
 	generation: number;
@@ -596,9 +537,6 @@ type DecodedBlocksEntry = {
 	blocks: Uint8Array | Uint16Array;
 };
 
-// PERF: sized for streaming bursts — a worker can touch dozens of distinct
-// chunks between two touches of the same one, and every miss here means a
-// fresh 64 KiB expandPalette allocation. 32 entries ≈ 2 MiB per worker.
 const DECODED_BLOCKS_CACHE_MAX = 32;
 const decodedBlocksCache = new Map<bigint, DecodedBlocksEntry>();
 
@@ -663,8 +601,6 @@ function getDecodedCenterBlocks(
 	const existing = cached;
 
 	if (existing !== undefined) {
-		// Reuse the cache-entry shell even when its decoded storage became
-		// stale. The decoded array itself must still be replaced.
 		existing.generation = generation;
 		existing.blockRevision = blockRevision;
 		existing.blocks = blocks;
@@ -686,42 +622,16 @@ function centerLightArray(
 	return reg?.light ?? undefined;
 }
 
-// ---------------------------------------------------------------------------
-// T2-8 + micro: relight block-grid cache.
-//
-// A light-only remesh re-runs the identical greedy pipeline with a fresh
-// light grid, so the worker can reuse the block grid (center + neighbor
-// borders) it received for the chunk's last full mesh — the main thread then
-// skips the block-border extraction and block/palette transfers entirely.
-// Entries are validated against (generation, blockRevision) so disposed-and-
-// recreated chunks (reused chunk ids) and block mutations can never serve
-// stale borders. Uniform chunks fill the padded grid directly from the fill
-// id instead of a dense grid.
-//
-// Each entry OWNS its (size+2)^3 padded grids (block/light/opaque/needsCustom).
-// The full build fills them; a light-only rebuild binds the session to them
-// and refills only the light grid — skipping the ~33k center stores, the 26
-// border copies and the full-grid opacity classification.
-// ---------------------------------------------------------------------------
 type RelightCacheEntry = {
 	generation: number;
 	blockRevision: number;
 	grids: PaddedGrids;
-	// 26-slot presence array — kept only as the hasNeighborChunk gate for the
-	// light-border copy on light-only rebuilds (the border content is already
-	// baked into grids.block). Built from the full mesh's neighborMask, so
-	// scratch reuse across tasks can never change a chunk's presence.
 	neighbors: (Uint16Array | undefined)[];
 };
 
-// PERF: each entry owns ~190 KiB of padded grids; 16 entries ≈ 3 MiB per
-// worker. The old cap of 6 fell over during streaming bursts (each worker sees
-// far more than 6 distinct chunks between repeats), forcing light-only remeshes
-// down the full-rebuild fallback path.
 const RELIGHT_CACHE_MAX = 16;
 const relightCache = new Map<bigint, RelightCacheEntry>();
 
-/** Refresh insertion order so Map-order eviction stays true LRU. */
 function touchRelightEntry(chunkId: bigint, entry: RelightCacheEntry): void {
 	relightCache.delete(chunkId);
 	relightCache.set(chunkId, entry);
@@ -735,8 +645,6 @@ function getOrCreateRelightEntry(
 ): RelightCacheEntry {
 	const existing = relightCache.get(chunkId);
 	if (existing) {
-		// Same chunk re-meshed: refresh versions + presence mask. The grids
-		// are refilled in full by the build itself (skipBlockFill=false).
 		existing.generation = generation;
 		existing.blockRevision = blockRevision;
 		existing.neighbors = neighbors;
@@ -744,8 +652,6 @@ function getOrCreateRelightEntry(
 		return existing;
 	}
 	if (relightCache.size >= RELIGHT_CACHE_MAX) {
-		// Map iteration order = insertion order, so the first key is the
-		// oldest entry.
 		const oldest = relightCache.keys().next();
 		if (!oldest.done) relightCache.delete(oldest.value);
 	}
@@ -768,15 +674,6 @@ function getOrCreateRelightEntry(
 	return entry;
 }
 
-// PERF: Reuse the session (padded grids, greedy scratch, cached pipeline) and
-// the output buffers across every mesh task in this worker.
-// buildVoxelMesh reserves a worst-case (size^3 * 16) capacity up front so the
-// hot-path emitters can write branchlessly; allocating fresh WorkerInternalMeshData
-// per task threw away ~12 MB of backing storage on every chunk. The
-// ResizableTypedArray keeps its capacity across builds — reset() only zeroes
-// length — so we allocate once and clear between tasks. toTransferableMeshData
-// slices to a right-sized copy for transfer, so these reused buffers are never
-// detached.
 const _session = new MeshBuildSession();
 const _opaqueOut = createEmptyWorkerInternalMeshData();
 const _waterOut = createEmptyWorkerInternalMeshData();
@@ -805,26 +702,6 @@ function buildVoxelMeshFromInput(
 	MeshEmitters.buildVoxelMesh(_session, _opaqueOut, _waterOut, _cutoutOut);
 }
 
-// ---------------------------------------------------------------------------
-// Mesh output buffer pool (T3-2).
-//
-// toTransferableMeshData slices a fresh exact-size copy per response buffer
-// (up to 9 per mesh). The main thread copies those bytes into merged group
-// buffers, so every dropped result generation became garbage on BOTH sides.
-// Dropped results (stale revision / unknown chunk / LOD skip) are now
-// transferred back here and reused: takeTransferableOutput copies into a
-// pooled exact-size buffer when one is available, else falls back to the
-// plain slice. Exact-size invariant is preserved — downstream consumers
-// derive face counts from array lengths, so pooled buffers must match
-// byteLength exactly (no slack).
-//
-// Only dropped results are ever recycled. Applied results stay alive in the
-// main thread's LOD caches and the MergedMeshManager member data (the
-// opaqueData/waterData/cutoutData refs) until those members are re-meshed or
-// the group is destroyed; recycling those would be use-after-free.
-// ---------------------------------------------------------------------------
-// PERF: size-keyed pool (Map<byteLength, stack>) gives O(1) lookup instead of
-// the previous O(n) linear scan over up to 96 buffers (9 lookups per mesh).
 const _recyclePool = new Map<number, Uint8Array[]>();
 let _recyclePoolBytes = 0;
 let _recyclePoolCount = 0;
@@ -853,9 +730,6 @@ function givePooledMeshBuffer(buf: Uint8Array): void {
 	_recyclePoolCount++;
 }
 
-// ---------------------------------------------------------------------------
-// Transfer buffer handling
-// ---------------------------------------------------------------------------
 
 function copyMeshBytes(
 	source: Uint8Array,
@@ -876,12 +750,9 @@ function fillMeshBuffer(
 		return pooled;
 	}
 
-	// This exact-size allocation is required because the buffer is transferred
-	// and downstream code derives counts from its exact byte length.
 	return rta.finalArray;
 }
 
-// Reused relight-miss message.
 const _relightMissScratch: RelightMeshMissMessage = {
 	type: WorkerTaskType.RelightMesh,
 	chunkId: 0n,
@@ -901,11 +772,6 @@ function postRelightMiss(
 	self.postMessage(miss);
 }
 
-// PERF: MeshData shells are reused across responses. self.postMessage clones
-// the payload synchronously (same reasoning as _meshResponseScratch) and the
-// transfer list detaches only the backing ArrayBuffers, so every field of the
-// shell can be overwritten on the next use without aliasing. Pool size
-// naturally stabilizes at ≤3 (one per output bucket).
 const _meshShellPool: MeshData[] = [];
 
 function takeTransferableOutput(data: WorkerInternalMeshData): MeshData | null {
@@ -918,10 +784,6 @@ function takeTransferableOutput(data: WorkerInternalMeshData): MeshData | null {
 	return out;
 }
 
-// PERF: reused across postMeshResponse calls. self.postMessage structured-clones
-// the message synchronously, so the same object can be reused each call without
-// aliasing. Avoids one FullMeshMessage object + one Transferable[] allocation
-// per mesh result.
 const _meshResponseScratch: FullMeshMessage = {
 	type: WorkerTaskType.GenerateFullMesh,
 	chunkId: 0n,
@@ -970,16 +832,11 @@ function postMeshResponse(
 
 	self.postMessage(response, localTransferables);
 
-	// Clones completed synchronously above — reclaim the shells for the next
-	// response instead of allocating fresh MeshData objects per bucket.
 	if (opaque) _meshShellPool.push(opaque);
 	if (water) _meshShellPool.push(water);
 	if (cutout) _meshShellPool.push(cutout);
 }
 
-// ---------------------------------------------------------------------------
-// Message dispatch
-// ---------------------------------------------------------------------------
 
 self.onmessage = (event: MessageEvent<VoxelWorkerRequest>): void => {
 	const data = event.data;
@@ -1042,8 +899,6 @@ self.onmessage = (event: MessageEvent<VoxelWorkerRequest>): void => {
 			const buffers = data.buffers;
 
 			for (let i = 0; i < buffers.length; i++) {
-				// The Uint8Array shell is required to access and pool the
-				// transferred ArrayBuffer. Its backing memory is not copied.
 				givePooledMeshBuffer(new Uint8Array(buffers[i]));
 			}
 
@@ -1072,10 +927,6 @@ self.onmessage = (event: MessageEvent<VoxelWorkerRequest>): void => {
 				packCoords(data.chunkX, data.chunkY, data.chunkZ),
 			);
 
-			/*
-			 * A relight requires the current center light storage. Continuing without
-			 * it would rebuild the mesh with an empty light grid.
-			 */
 			const centerLight = centerLightArray(reg);
 
 			if (centerLight === undefined) {
@@ -1092,13 +943,6 @@ self.onmessage = (event: MessageEvent<VoxelWorkerRequest>): void => {
 				false,
 			);
 
-			/*
-			 * Use presence for the current request rather than entry.neighbors.
-			 *
-			 * A neighboring chunk may have loaded or unloaded since the full mesh that
-			 * created this cache entry. Reusing the old presence array would make the
-			 * current light-border data disagree with the session's neighbor gates.
-			 */
 			const currentNeighbors = presenceFromMask(data.neighborMask);
 
 			buildVoxelMeshFromInput(
@@ -1115,10 +959,6 @@ self.onmessage = (event: MessageEvent<VoxelWorkerRequest>): void => {
 				true,
 			);
 
-			/*
-			 * Keep the cached presence state aligned with the most recent successful
-			 * relight. This is primarily useful for diagnostics and subsequent reuse.
-			 */
 			entry.neighbors = currentNeighbors;
 
 			postMeshResponse(data.chunkId, data.meshRevision, data.lod);

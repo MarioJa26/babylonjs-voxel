@@ -1,32 +1,3 @@
-/**
- * RemoteChunkProvider — fetches chunk voxel data from the server
- * instead of generating it locally. Replaces the terrain worker
- * when in multiplayer mode.
- *
- * Caches chunk versions and sends them with requests. If the server's chunk
- * hasn't changed, it responds with a short "unchanged" stamp instead of
- * re-sending all the data.
- *
- * Response handling invariants:
- * - A response is only honored when it resolves a pending request created
- *   in the current epoch (see resetSession). Responses that cannot be
- *   associated with a current pending request are dropped.
- * - The epoch does NOT identify packets: chunk packets carry no request or
- *   connection identifier, so a late packet can still match a pending
- *   request by coordinates alone. Packet provenance (old-connection data)
- *   is guaranteed by NetClient, which discards every message delivered by
- *   a room that is no longer the current one. The epoch only protects
- *   pending-request cleanup and post-clear persistence callbacks.
- * - An "unchanged" stamp is only honored when its version exactly matches
- *   the cachedVersion sent with the request. Anything else is a protocol
- *   violation: the pending request is rejected, the cached version is
- *   forgotten, and the local blob is evicted, so the caller's retry
- *   re-fetches full data with cachedVersion 0.
- * - chunkVersions only ever records a version for which a local payload
- *   was actually persisted (data responses) or confirmed (cache reads).
- *   "unchanged" stamps never write the map, so a nonzero cachedVersion
- *   always implies a usable local blob exists.
- */
 
 import { DEBUG_ENABLED, debugLog } from "../../Lib/debugLog";
 import { FRAME_WORK_BUDGET } from "../../Lib/FrameWorkBudget";
@@ -72,9 +43,7 @@ import {
 import { ChunkResultKind, MessageType } from "../protocol/messages";
 
 const CHUNK_VOLUME = 32 * 32 * 32;
-/** Nibble-packed block payload size for palette chunks (CHUNK_VOLUME / 2). */
 const PACKED_BLOCK_SIZE = CHUNK_VOLUME >>> 1;
-/** Sentinel for uniform chunks: their single block ID lives in uniformBlockId. */
 const EMPTY_ENCODED_BLOCKS = new Uint8Array(0);
 
 export interface RemoteChunkBase {
@@ -86,7 +55,6 @@ export interface RemoteChunkBase {
 
 export interface RemoteChunkData extends RemoteChunkBase {
 	kind: ChunkResultKind.Data;
-	/** Encoded block payload: nibble-packed (palette), dense u8, or dense u16. */
 	blocks: Uint8Array | Uint16Array;
 	light: Uint8Array;
 	palette?: Uint16Array;
@@ -100,8 +68,6 @@ export interface RemoteChunkUnchanged extends RemoteChunkBase {
 
 export type RemoteChunkResult = RemoteChunkData | RemoteChunkUnchanged;
 
-/** A server response that violates the chunk protocol (e.g. an unchanged
- * stamp whose version does not match the requested cachedVersion). */
 export class ChunkProtocolError extends Error {
 	constructor(message: string) {
 		super(message);
@@ -109,13 +75,9 @@ export class ChunkProtocolError extends Error {
 	}
 }
 
-/** Result of processing one unchanged stamp against the pending map. */
 enum UnchangedOutcome {
-	/** No pending request (or a stale-epoch one) — stamp dropped. */
 	Ignored,
-	/** Stamp matched the requested cachedVersion — request resolved. */
 	Resolved,
-	/** Stamp violated the protocol — request rejected and cache evicted. */
 	Rejected,
 }
 
@@ -124,26 +86,14 @@ type PendingChunk = {
 	reject: (error: Error) => void;
 	deadline: number;
 	epoch: number;
-	/**
-	 * `NetClient.roomGeneration` at the moment this request was created.
-	 *
-	 * Distinguishes "the cache was reset" (`epoch`) from "the room was replaced"
-	 * (`connectionGeneration`). Both are needed: a room swap can happen without
-	 * a cache clear, and in that case epoch alone would let a stale in-flight
-	 * result through.
-	 */
 	connectionGeneration: number;
-	/** Exact cachedVersion sent with this request. */
 	cachedVersion: number;
-	/** True when the sent cachedVersion referenced a real local payload
-	 * (chunkVersions had an entry), as opposed to a cache-miss sentinel 0. */
 	hasCachedPayload: boolean;
 };
 
 type InflatedResult = ChunkWrite | null;
 const DEFAULT_LOD = 0;
 
-/** Wire shape of one chunk request. Structurally matches NetClient's ChunkRequest. */
 type ChunkRequestEntry = {
 	cx: number;
 	cy: number;
@@ -152,7 +102,6 @@ type ChunkRequestEntry = {
 	cachedVersion: number;
 };
 
-/** Below this batch size, priority ordering is not worth its overhead. */
 const MIN_BATCH_TO_SORT = 8;
 
 export class RemoteChunkProvider {
@@ -164,7 +113,6 @@ export class RemoteChunkProvider {
 	private static readonly CHUNK_VERSIONS_MAX = 32768;
 	private static readonly DEFAULT_TIMEOUT_MS = 30_000;
 	private static readonly SWEEP_INTERVAL_MS = 1_000;
-	/** Number of deflated chunks inflated concurrently per batch window. */
 	private static readonly INFLATE_WINDOW_SIZE = 4;
 	private static readonly HEAP_COMPACT_MIN_SIZE = 64;
 	private static readonly HEAP_COMPACT_GHOST_RATIO = 4;
@@ -337,13 +285,6 @@ export class RemoteChunkProvider {
 			return;
 		}
 
-		/*
-		 * These are allocated lazily instead of up-front at the full packet
-		 * size: most batch entries frequently have no matching pending request,
-		 * so sizing by the entry count would waste three arrays. Note they must
-		 * stay local (not class-level scratch) — writeChunks() retains them until
-		 * its promise settles, so reusing them across calls would corrupt data.
-		 */
 		let writes: ChunkWrite[] | null = null;
 		let writtenKeys: bigint[] | null = null;
 		let writtenVersions: number[] | null = null;
@@ -764,15 +705,6 @@ export class RemoteChunkProvider {
 		return this.finishInflatedEntry(entry, key, expectedPending, blob);
 	}
 
-	/**
-	 * Inflate one window of entries in a single batched codec message, then
-	 * validate each result.
-	 *
-	 * The window is INFLATE_WINDOW_SIZE entries, so peak memory and the
-	 * per-item fallback behaviour match the inline path; the difference is
-	 * that the deflate work happens once per window off the main thread
-	 * instead of once per entry on it.
-	 */
 	private async inflateWindow(
 		entries: readonly DeflatedChunk[],
 		sourceIndices: readonly number[],
@@ -826,12 +758,6 @@ export class RemoteChunkProvider {
 		return results;
 	}
 
-	/**
-	 * Validate, deserialize and resolve one already-inflated entry.
-	 *
-	 * `blob` is undefined when the codec could not inflate the payload; that
-	 * is the same abandonment path as a thrown inline inflate.
-	 */
 	private finishInflatedEntry(
 		entry: DeflatedChunk,
 		key: bigint,
@@ -1190,13 +1116,6 @@ export class RemoteChunkProvider {
 			});
 	}
 
-	/**
-	 * Reset the in-memory session state for a new connection.
-	 *
-	 * The persistent chunk store is intentionally left untouched: the cache is
-	 * per server and must survive reconnects so it can keep expanding. Chunk
-	 * versions are re-learned from cached payloads or server responses.
-	 */
 	resetSession(): void {
 		this.epoch++;
 		this.chunkVersions.clear();
@@ -1682,11 +1601,6 @@ export class RemoteChunkProvider {
 			const coord = coords[i];
 			const key = packCoords(coord.cx, coord.cy, coord.cz);
 
-			/*
-			 * This also deduplicates repeated coordinates inside this same batch:
-			 * the first occurrence inserts into inFlight before later entries are
-			 * inspected.
-			 */
 			const existing = this.inFlight.get(key);
 
 			if (existing !== undefined) {
@@ -1760,11 +1674,6 @@ export class RemoteChunkProvider {
 		this.scheduleSweep();
 		this.sortRequestsByPriority(requests, createdKeys);
 
-		/*
-		 * sendChunkRequestBatch is the authoritative signal: it can fail
-		 * between the isConnected check above and the actual send. Reject
-		 * every pending entry it did not put on the wire.
-		 */
 		let sendError: Error | null = null;
 
 		try {

@@ -43,7 +43,6 @@ function buildSquidParts(): readonly MobPartSpec[] {
 			uv: SQUID_HEAD_UV,
 		},
 	];
-	// 8 tentacles radiating below head
 	const radius = 0.16;
 	for (let i = 0; i < 8; i++) {
 		const ang = (i / 8) * Math.PI * 2;
@@ -101,9 +100,6 @@ export class Squid extends AquaticMob {
 	readonly CHUNK_ENTITY_TYPE = SQUID_CHUNK_ENTITY_TYPE;
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 
 	constructor(
@@ -115,9 +111,6 @@ export class Squid extends AquaticMob {
 	) {
 		super(hp ?? SQUID_DEFAULT_HP, scene, SQUID_BODY_HALF_SIZE);
 		this.setPosition(x, y, z);
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -174,7 +167,7 @@ export class Squid extends AquaticMob {
 	}
 
 	protected override getWaterSearchBias(): number {
-		return 0.7; // deeper: 70% picks 4 down over 3 up
+		return 0.7;
 	}
 
 	protected override getIdleChance(): number {
@@ -189,7 +182,6 @@ export class Squid extends AquaticMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

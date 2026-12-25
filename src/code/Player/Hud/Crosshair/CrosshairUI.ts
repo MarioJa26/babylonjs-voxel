@@ -82,7 +82,6 @@ export class CrosshairUI {
 		}
 	}
 
-	/** Apply a full visual option set (used at boot and by settings menus). */
 	applyVisualOptions(options: Partial<CrosshairVisualOptions>): void {
 		if (options.crosshairId !== undefined) {
 			this.setCrosshair(options.crosshairId);

@@ -49,17 +49,12 @@ import {
 const _scratchLightPos = vec3Zero();
 const _scratchParticlePos = vec3Zero();
 const _scratchMiningPos = vec3Zero();
-/** Reused for every drop velocity: a break or spill allocates no vector. */
 const _scratchDropVelocity = { x: 0, y: 0, z: 0 };
 
 type ItemStackLike = { itemId: number; stackSize: number };
 
 let variation = 1834927911;
 
-// Module-level mirror of the multiplayer block-broken callback (set alongside
-// the instance field in setOnBlockBroken). Systems that delete blocks outside
-// the mining path — e.g. TNT ignition — use getOnBlockBroken() to notify the
-// server without reaching into the handler instance.
 let globalOnBlockBroken:
 	| ((x: number, y: number, z: number, blockId: number) => void)
 	| undefined;
@@ -70,9 +65,6 @@ export function getOnBlockBroken():
 	return globalOnBlockBroken;
 }
 
-// Mirror holder for the multiplayer explosion callback (single Explosion
-// message per detonation — see ExplosionData). Wired alongside the block
-// callbacks in Player.setDefaultBlockEditCallbacks; undefined in singleplayer.
 let globalOnExplosion:
 	| ((x: number, y: number, z: number, radius: number) => void)
 	| undefined;
@@ -89,9 +81,6 @@ export function setOnExplosion(
 	globalOnExplosion = callback;
 }
 
-// Mirror holder for the multiplayer ignite callback (one TntIgnite message
-// per ignition so other clients spawn the primed entity — the separate Break
-// edit only removes the block for them). Undefined in singleplayer.
 let globalOnTntIgnite:
 	| ((x: number, y: number, z: number, fuse: number, radius: number) => void)
 	| undefined;
@@ -116,17 +105,6 @@ export function setOnTntIgnite(
 
 type CrackBlockPosition = { x: number; y: number; z: number };
 
-/**
- * Item id a block drops when broken.
- *
- * `toolLookupId` is the breaking tool's id, or 0 for bare hands / a spent tool.
- * A block whose `requiredLevel` exceeds the tool's mining level still breaks —
- * it just yields nothing, which is what makes high-tier stone read as a wall
- * without ever producing a dead end the player cannot leave.
- *
- * Multiplayer note: `dropWorldItem` is server-authoritative, so this must
- * resolve identically on both sides or MP will desync the drop.
- */
 export function getDroppedBlockId(
 	blockId: number,
 	toolLookupId: number,
@@ -135,8 +113,6 @@ export function getDroppedBlockId(
 		return 0;
 	}
 
-	// Directional belt variants are one belt in the economy: breaking any of
-	// them returns the universal belt item, not the direction it was set to.
 	if (
 		blockId >= BlockType.WoodenBeltNorth &&
 		blockId <= BlockType.WoodenBeltWest
@@ -146,7 +122,6 @@ export function getDroppedBlockId(
 	if (blockId >= BlockType.IronBeltNorth && blockId <= BlockType.IronBeltWest) {
 		return BlockType.IronBelt;
 	}
-	// Both splitter cells are one item in the economy.
 	if (isSplitterBlock(blockId)) {
 		return BlockType.Splitter;
 	}
@@ -188,11 +163,6 @@ function stirVariation(seed: number): void {
 	variation ^= variation >>> 2;
 }
 
-/**
- * Allocation-free form of computeDeterministicDropVelocity: writes into `out`
- * and returns it. Advances the shared variation state exactly like the
- * allocating form, so both produce the same sequence.
- */
 export function writeDeterministicDropVelocity(
 	seed: number,
 	baseY: number,
@@ -215,8 +185,6 @@ export function computeDeterministicDropVelocity(
 }
 
 function isBoatBlockContext(context: unknown): context is BoatBlockHitContext {
-	// Almost every hit is a plain world block with no dynamic context; this
-	// runs every frame while mining, so skip the resolver for it.
 	if (context === null || context === undefined) return false;
 	return (
 		resolveBoatBlockContext(context) !== null &&
@@ -243,7 +211,6 @@ export class BlockBreakingHandler {
 	#cachedLocalZ = 0;
 
 	#hasCachedBlock = false;
-	/** Last break-time lookup, keyed by (block, tool): see #breakTimeFor. */
 	#btBlockId = -1;
 	#btTool: number | undefined = -1;
 	#btValue = 0;
@@ -267,7 +234,6 @@ export class BlockBreakingHandler {
 		this.#active = true;
 	}
 
-	/** True while the mouse is held for mining (until stop()/reset()). */
 	public get isActive(): boolean {
 		return this.#active;
 	}
@@ -319,9 +285,6 @@ export class BlockBreakingHandler {
 		const item =
 			this.#player.playerInventory.inventory[0][selectedHotbarSlot]?.item;
 
-		// getToolLookupId() reports 0 once a tool is spent, which every lookup
-		// already treats as bare hands — so a worn-out pickaxe mines slowly and
-		// stops being able to harvest gated blocks without a special case here.
 		const toolLookupId = item?.getToolLookupId();
 
 		const breakTime = this.#breakTimeFor(blockId, toolLookupId);
@@ -373,11 +336,6 @@ export class BlockBreakingHandler {
 		this.#emitMiningParticles(hit, x, y, z, blockId);
 	}
 
-	/**
-	 * Break time for a block with the held tool, recomputed only when the block
-	 * or the tool changes. update() runs every frame while mining, and the
-	 * answer is constant for the whole swing.
-	 */
 	#breakTimeFor(blockId: number, toolLookupId: number | undefined): number {
 		if (this.#player.stats.gamemode === Gamemodes.Creative) return 0.1;
 
@@ -499,19 +457,6 @@ export class BlockBreakingHandler {
 		playMineHit(blockId);
 	}
 
-	/**
-	 * Spend one point of durability from the held item after a successful break.
-	 *
-	 * Gated on three things so wear tracks work actually done:
-	 *   - survival only (creative never wears, and unlike the existing
-	 *     `!== Creative` checks elsewhere this excludes spectator/adventure too);
-	 *   - the item must have a durability budget;
-	 *   - a block with a `preferredTool` only wears that tool kind, so mining
-	 *     stone with a sword costs nothing.
-	 *
-	 * Runs after the block has already broken, so a spent tool is never the
-	 * reason a break silently fails.
-	 */
 	#wearToolForHarvest(blockId: number): void {
 		if (this.#player.stats.gamemode !== Gamemodes.Survival) return;
 
@@ -530,26 +475,12 @@ export class BlockBreakingHandler {
 		item.wearDurability(HARVEST_DURABILITY_COST);
 	}
 
-	/**
-	 * Award survival harvest XP for a broken block.
-	 *
-	 * Only registered blocks count (unregistered ids break like coral but give
-	 * nothing), and only survival earns XP - the same rule as
-	 * #wearToolForHarvest.
-	 */
 	#awardHarvestXp(blockId: number): void {
 		if (this.#player.stats.gamemode !== Gamemodes.Survival) return;
 		if (!getBlockInfo(blockId)) return;
 		this.#player.stats.addXp(XP_PER_BLOCK_HARVEST);
 	}
 
-	/**
-	 * Drop a broken station's contents into the world.
-	 *
-	 * Deliberately does *not* return the result slot: a half-finished smelt
-	 * going back into the player's inventory would let them bank progress for
-	 * free by breaking and replacing the block.
-	 */
 	#spillStation(x: number, y: number, z: number, kind: StationKind): void {
 		const state = getStationState(x, y, z, kind);
 
@@ -557,11 +488,6 @@ export class BlockBreakingHandler {
 		this.#dropStack(x, y, z, state.fuel);
 	}
 
-	/**
-	 * Drop a broken machine's contents and forget its record: carried belt
-	 * stacks, output, inputs and fuel. Machines hold item ids, not Item
-	 * instances, so each stack is recreated before it is dropped.
-	 */
 	#spillMachine(x: number, y: number, z: number, blockId: number): void {
 		const kind = machineKindForBlock(blockId);
 		if (kind === undefined) {
@@ -582,11 +508,6 @@ export class BlockBreakingHandler {
 		forgetMachine(x, y, z);
 	}
 
-	/**
-	 * Drop one stack at a block centre (no-op for null/empty). Shared by the
-	 * station, machine and crate paths. When `packedLight` is given the dropped
-	 * item is tinted with it, like the main drop.
-	 */
 	#dropStack(
 		x: number,
 		y: number,
@@ -616,7 +537,6 @@ export class BlockBreakingHandler {
 			);
 			if (packedLight !== undefined) dropped?.setInitialLight(packedLight);
 		} catch {
-			// Item id no longer registered; drop nothing rather than throw.
 		}
 	}
 
@@ -630,9 +550,6 @@ export class BlockBreakingHandler {
 	): void {
 		const isCreative = this.#player.stats.gamemode === Gamemodes.Creative;
 
-		// Blocks without a blocks.json definition (coral, experimental ids...)
-		// have no hardness/drop data, so survival can't mine them — but
-		// CREATIVE CAN ALWAYS MINE EVERY BLOCK.
 		if (!getBlockInfo(blockId) && !isCreative) return;
 
 		this.#wearToolForHarvest(blockId);
@@ -646,9 +563,6 @@ export class BlockBreakingHandler {
 			? getDroppedBlockId(blockId, 0)
 			: getDroppedBlockId(blockId, heldItem?.getToolLookupId() ?? 0);
 
-		// The drop may not exist as an item (unregistered block id, or a block
-		// gated above the tool's mining level) — still break the block, just
-		// without a drop.
 		let worldItem: Item | null = null;
 		if (dropId !== 0) {
 			try {
@@ -678,9 +592,6 @@ export class BlockBreakingHandler {
 				)
 			: null;
 
-		// The item spawns inside the still-solid block, whose voxel stores no
-		// light until the deferred light propagation lands. Tint it from the
-		// lit air voxel beside the mined face instead.
 		di?.setInitialLight(packedLight);
 
 		const particlePos = _scratchParticlePos;
@@ -698,7 +609,6 @@ export class BlockBreakingHandler {
 
 		this.reset();
 
-		// Notify multiplayer of block break.
 		this.#onBlockBroken?.(x, y, z, blockId);
 
 		if (boatContext) {
@@ -713,18 +623,12 @@ export class BlockBreakingHandler {
 			deleteBlock(x, y, z);
 		}
 
-		// A station spills its contents on break and drops its record, so a player
-		// cannot mine a furnace and leave a half-smelted job in storage for ever.
 		const stationKind = stationKindForBlock(blockId);
 		if (stationKind !== undefined) {
 			notifyStationBlockBroken(x, y, z);
 			this.#spillStation(x, y, z, stationKind);
 		}
 
-		// A splitter is two cells but one machine: breaking either cell
-		// removes the pair (one drop, handled above) and spills the
-		// anchor's carried stack whichever cell was mined. The broken
-		// cell itself is already deleted above; clear+spill the other.
 		if (isSplitterBlock(blockId) && boatContext === null) {
 			const facing = splitterFacingForBlock(blockId) ?? 0;
 			const [rdx, rdz] = FACING_DELTAS[(facing + 1) & 3];
@@ -756,10 +660,6 @@ export class BlockBreakingHandler {
 		}
 
 		if (blockId === BlockType.WoodCrate) {
-			// Multiplayer: crate contents are server-owned — the server
-			// scatters them as world items and force-closes viewers on the
-			// authoritative break path. Scattering locally would duplicate
-			// items and desync every other viewer.
 			if (this.#player.networkManager?.isConnected === true) {
 				if (di && this.#player.stats.gamemode === Gamemodes.Creative) {
 					di.use(this.#player);

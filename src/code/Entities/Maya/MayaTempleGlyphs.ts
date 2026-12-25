@@ -14,26 +14,7 @@ import {
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { BlockType } from "@/code/World/Texture/BlockType";
 
-// ---------------------------------------------------------------------------
-// Maya temple glyph puzzle.
-//
-// Three sanctum glyphs, one per middle dungeon level. Right-clicking a glyph
-// toggles the four crystal blocks around it:
-//
-//   uncharged  all four = CrystalBlock (80)
-//   charged    all four = ExposedCrystalBlock (79)
-//
-// A fifth glyph is the boss gate: a solid wall across the corridor into the
-// arena. It dissolves only once all three sanctum glyphs read as charged.
-//
-// The puzzle is deliberately STATELESS. "Charged" is not a saved flag — it is
-// the block ids in the ring, which are ordinary voxel data that already persists
-// through the normal chunk save path. Nothing new is stored, so nothing can
-// desync: two players looking at the same glyph see the same state, and a
-// reload restores it for free.
-// --------------------------------------------------------------------------
 
-/** Rings are only 2 blocks from the glyph, so a small probe window suffices. */
 const RING_SEARCH_RADIUS = 3;
 
 export type GlyphInteraction =
@@ -42,11 +23,6 @@ export type GlyphInteraction =
 	| { kind: "gate-locked"; chargedCount: number; requiredCount: number }
 	| { kind: "none" };
 
-/**
- * Resolve the glyph at a world position, or null when the position is not a
- * temple glyph. Same derivation path as worldgen, so it always agrees with what
- * MayaTempleFeature actually wrote.
- */
 export function findGlyphAt(
 	worldX: number,
 	worldY: number,
@@ -85,7 +61,6 @@ export function findGlyphAt(
 	return null;
 }
 
-/** True when every block in the glyph's ring reads as charged. */
 export function isGlyphCharged(glyph: MayaGlyph, seedAsInt: number): boolean {
 	if (glyph.ring.length === 0) return false;
 	for (const [x, y, z] of glyph.ring) {
@@ -97,7 +72,6 @@ export function isGlyphCharged(glyph: MayaGlyph, seedAsInt: number): boolean {
 	return true;
 }
 
-/** How many of the layout's sanctum glyphs are currently charged. */
 export function countChargedSanctums(
 	layout: MayaTempleLayout,
 	seedAsInt: number,
@@ -110,7 +84,6 @@ export function countChargedSanctums(
 	return charged;
 }
 
-/** Total number of sanctum glyphs, i.e. how many seals must be solved. */
 export function sanctumCount(layout: MayaTempleLayout): number {
 	let total = 0;
 	for (const glyph of layout.glyphs) {
@@ -119,13 +92,6 @@ export function sanctumCount(layout: MayaTempleLayout): number {
 	return total;
 }
 
-/**
- * Apply a single block write locally and, in multiplayer, tell the server.
- *
- * Mirrors what the normal place/break path does: `setBlock` mutates the chunk
- * and schedules water updates, and `NetworkManager.onBlockPlaced` broadcasts it
- * so every client and the server agree.
- */
 type BlockWriteSink = (
 	x: number,
 	y: number,
@@ -150,12 +116,6 @@ function makeBlockWriter(
 	};
 }
 
-/**
- * Handle a right-click on a TempleGlyph block.
- *
- * `onNetworkPlace` should be the player's `NetworkManager.onBlockPlaced` in
- * multiplayer and undefined offline.
- */
 export function interactWithGlyph(
 	worldX: number,
 	worldY: number,
@@ -193,7 +153,6 @@ export function interactWithGlyph(
 		return { kind: "gate-open" };
 	}
 
-	// Toggle the ring.
 	const charged = !isGlyphCharged(glyph, seedAsInt);
 	const ringBlock = charged
 		? BlockType.ExposedCrystalBlock
@@ -202,8 +161,6 @@ export function interactWithGlyph(
 		write(x, y, z, ringBlock);
 	}
 
-	// Solving the last seal opens the gate immediately, so the player is never
-	// left wondering what to do next.
 	if (
 		charged &&
 		countChargedSanctums(layout, seedAsInt) === sanctumCount(layout)
@@ -219,7 +176,6 @@ export function interactWithGlyph(
 	return { kind: "toggled", charged };
 }
 
-/** Is a glyph ring still intact enough to probe? Used for hover feedback. */
 export function hasGlyphRing(glyph: MayaGlyph): boolean {
 	if (glyph.ring.length === 0) return false;
 	const [rx, , rz] = glyph.ring[0];

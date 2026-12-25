@@ -14,29 +14,12 @@ import type { Player } from "../Player";
 
 const PREFIX = "[PlayerLoadingGate]";
 
-/**
- * Holds player movement until a valid spawn has been selected and nearby
- * collision chunks are available.
- *
- * Streaming is requested only when the target chunk changes. Repeated frames at
- * the same locked position perform only the inexpensive readiness check.
- */
 export class PlayerLoadingGate {
 	private static readonly SPAWN_CHUNK_RADIUS = 1;
 	private static readonly SPAWN_READY_FRAME_THRESHOLD = 10;
 
-	/**
-	 * Maximum time to protect the player after reaching the spawn position.
-	 *
-	 * This starts after the player is teleported or a saved position is
-	 * restored, not when the gate object is constructed.
-	 */
 	private static readonly SPAWN_PROTECTION_TIMEOUT_MS = 5_000;
 
-	/**
-	 * Maximum time to wait for authoritative spawn preparation before creating
-	 * the single-player terrain fallback.
-	 */
 	private static readonly GATE_FALLBACK_TIMEOUT_MS = 30_000;
 
 	private isActive = true;
@@ -48,11 +31,6 @@ export class PlayerLoadingGate {
 	private teleported = false;
 	private fallbackForced = false;
 
-	/**
-	 * A streaming update may be asynchronous. While one is outstanding, retain
-	 * only the latest requested coordinate rather than starting overlapping
-	 * updates for intermediate positions.
-	 */
 	private streamUpdatePending = false;
 	private queuedStreamUpdate = false;
 
@@ -62,7 +40,6 @@ export class PlayerLoadingGate {
 	private queuedWorldX = 0;
 	private queuedWorldZ = 0;
 
-	/** Last coordinates submitted to updateChunksAround. */
 	private hasStreamedCoordinates = false;
 	private lastStreamedCx = 0;
 	private lastStreamedCy = 0;
@@ -107,10 +84,6 @@ export class PlayerLoadingGate {
 
 		const nowMs = performance.now();
 
-		/*
-		 * Wait for the authoritative spawn. In single-player or after a failed
-		 * spawn preparation, install a deterministic terrain-surface fallback.
-		 */
 		if (!isSpawnPrepared()) {
 			if (
 				!this.fallbackForced &&
@@ -141,11 +114,6 @@ export class PlayerLoadingGate {
 				vehicle.teleportTo(spawn.x, spawn.y, spawn.z);
 			}
 
-			/*
-			 * A restored position is just as valid as an explicit spawn
-			 * teleport. Mark initialization complete in either case so this
-			 * branch is never reconsidered on later frames.
-			 */
 			this.teleported = true;
 			this.spawnProtectionStartedMs = nowMs;
 		}
@@ -202,13 +170,6 @@ export class PlayerLoadingGate {
 		this.dispose();
 	}
 
-	/**
-	 * Queue the latest streaming coordinate.
-	 *
-	 * At most one updateChunksAround call is active for this gate. If the target
-	 * changes while it is running, intermediate coordinates are collapsed into
-	 * one follow-up request for the newest position.
-	 */
 	private requestStreamingUpdate(
 		chunkX: number,
 		chunkY: number,
@@ -243,8 +204,6 @@ export class PlayerLoadingGate {
 	): void {
 		this.streamUpdatePending = true;
 
-		// updateChunksAround is synchronous; the catch swallows the error, so
-		// the post-call cleanup runs unconditionally after it.
 		try {
 			updateChunksAround(
 				chunkX,

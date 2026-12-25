@@ -13,12 +13,8 @@ let loadedUrl: string | null = null;
 
 const definitions = new Map<number, ItemDefinition>();
 
-// Reverse index:
-// blockId -> blockState -> item definition
-// Numeric nested maps avoid string-key allocation during registration and lookup.
 const blockIndex = new Map<number, Map<number, ItemDefinition>>();
 
-// Cached sorted snapshot, invalidated whenever `definitions` changes.
 let sortedCache: ItemDefinition[] | null = null;
 
 function getBlockState(definition: ItemDefinition): number {
@@ -41,14 +37,6 @@ function setBlockIndex(
 	stateMap.set(blockState, definition);
 }
 
-/**
- * Removes an index entry only when it is still owned by the supplied
- * definition.
- *
- * Multiple item IDs may temporarily claim the same block/state pair. Because
- * the most recently registered definition owns that reverse-index entry,
- * re-registering an older definition must not delete the newer owner's entry.
- */
 function deleteBlockIndex(
 	blockId: number,
 	blockState: number,
@@ -80,12 +68,6 @@ export function registerItemToDisplayName(rawName: string): string {
 	);
 }
 
-/**
- * Registers block-backed default items from the texture definitions.
- *
- * initialized is set before registration to make this function re-entry-safe
- * if registration code performs a registry lookup.
- */
 function initDefaults(): void {
 	if (initialized) {
 		return;
@@ -133,12 +115,6 @@ function initDefaults(): void {
 	}
 }
 
-/**
- * Loads the registry once.
- *
- * Concurrent calls share one promise. The URL supplied by the first caller
- * owns the registry load for the lifetime of this module.
- */
 export function ensureItemRegistryLoaded(
 	url = DEFAULT_ITEMS_URL,
 ): Promise<void> {
@@ -203,13 +179,6 @@ async function loadRegisteredItemsFromUrl(url: string): Promise<void> {
 	}
 }
 
-/**
- * Registers or updates an item definition.
- *
- * Existing definitions are shallowly merged so partial programmatic
- * registrations continue to preserve fields omitted by the incoming
- * definition.
- */
 export function registerItem(definition: ItemDefinition): void {
 	const existing = definitions.get(definition.id);
 
@@ -257,27 +226,14 @@ export function getRegisteredItemById(id: number): ItemDefinition | undefined {
 	return definitions.get(id);
 }
 
-/**
- * Stack ceiling for an item id, matching what `Item` would use.
- *
- * An omitted limit means the 64 default; an explicit 1 (tools, chains) must be
- * honoured rather than treated as "unset", or a station would merge a
- * max-stack-1 item past its limit.
- */
 export function getItemMaxStack(id: number): number {
 	const definition = getRegisteredItemById(id);
 	if (definition === undefined) return 1;
 	const maxStack = definition.maxStack;
-	// No explicit limit: same 64 default the Item class uses for this item.
 	if (maxStack === undefined) return 64;
 	return maxStack > 1 ? Math.floor(maxStack) : 1;
 }
 
-/**
- * Finds the item that places the supplied block/state pair.
- *
- * Lookup complexity is O(1) through the nested numeric reverse index.
- */
 export function getItemByBlock(
 	blockId: number,
 	blockState = 0,
@@ -287,12 +243,6 @@ export function getItemByBlock(
 	return blockIndex.get(blockId)?.get(blockState);
 }
 
-/**
- * Returns the cached ID-sorted registry snapshot.
- *
- * Callers must treat the returned array as read-only. The ItemDefinition[]
- * return type is retained for compatibility with existing call sites.
- */
 export function getAllRegisteredItems(): ItemDefinition[] {
 	initDefaults();
 

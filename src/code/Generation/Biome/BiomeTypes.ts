@@ -82,7 +82,6 @@ export interface Biome {
 	getTreeForBlock(blockId?: number, noiseValue?: number): TreeDefinition | null;
 }
 export const enum BIOME_ID {
-	// Existing
 	FOREST,
 	TUNDRA,
 	TUNDRA_MOUNTAINS,
@@ -100,14 +99,12 @@ export const enum BIOME_ID {
 	BASALT_DELTAS,
 	SAVANNAH,
 
-	// Cold / Arctic
 	FROZEN_OCEAN,
 	ICE_SPIKES,
 	SNOWY_PLAINS,
 	PERMAFROST_BOG,
 	GLACIER,
 
-	// Temperate
 	TEMPERATE_RAINFOREST,
 	MAPLE_FOREST,
 	BIRCH_FOREST,
@@ -116,7 +113,6 @@ export const enum BIOME_ID {
 	PEAT_BOG,
 	WETLANDS,
 
-	// Hot / Arid
 	BADLANDS,
 	RED_ROCK_CANYON,
 	OASIS,
@@ -124,53 +120,43 @@ export const enum BIOME_ID {
 	DUNE_SEA,
 	SCORCHED_SAVANNAH,
 
-	// Tropical
 	MANGROVE,
 	BAMBOO_FOREST,
 	TROPICAL_ISLAND,
 	CLOUD_FOREST,
 
-	// Underground / Geological
 	MUSHROOM_FIELDS,
 	CRYSTAL_CAVES,
 	OBSIDIAN_FLATS,
 	GEOTHERMAL_FIELD,
 
-	// Coastal / Aquatic
 	CORAL_REEF,
 	KELP_FOREST,
 	TIDAL_FLATS,
 	ARCHIPELAGO,
 
-	// Rare / Exotic
 	ANCIENT_RUINS_BIOME,
 	PETRIFIED_FOREST,
 
-	// Mountain / Highland
 	ALPINE_MEADOW,
 	ROCKY_HIGHLANDS,
 	MESA_PLATEAU,
 	CLOUD_PEAKS,
 	VOLCANIC_CALDERA,
 
-	// Cold / Arctic (new)
 	FROZEN_TUNDRA_PLAINS,
 	AURORA_TUNDRA,
 
-	// Temperate (new)
 	CHERRY_BLOSSOM_FOREST,
 	AUTUMN_FOREST,
 	PINE_FOREST,
 	FERN_GULLY,
 
-	// Hot / Arid (new)
 	CRACKED_EARTH,
 	DUST_BOWL,
 
-	// Aquatic / Coastal (new)
 	DEEP_OCEAN_TRENCH,
 	BIOLUMINESCENT_BAY,
 
-	// Exotic / Rare (new)
 	ASHEN_WASTELAND,
 }

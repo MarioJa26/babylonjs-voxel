@@ -1,20 +1,3 @@
-// ---------------------------------------------------------------------------
-// BlockIcon: renders a block's baked atlas tile as an HTML icon.
-//
-// The 3D world renders every block from the baked diffuse_atlas.png (25x25
-// tiles in a 16x16 grid). Block icons for HUD/crafting used to reference the
-// raw per-block source PNGs (blocks.json `path` -> /texture/<srcdir>/...),
-// but those files are dev-only build inputs and are pruned from dist, so the
-// icons 404'd in production. This module draws the icon straight from the
-// atlas instead, so it works identically in dev and prod with no extra fetch.
-//
-// The atlas PNG is loaded once (module scope, fire-and-forget) and cached.
-// applyBlockIcon() paints a tile onto the element when the atlas is ready;
-// if it isn't loaded yet, the element shows nothing and is filled in on load.
-//
-// Items with no atlas tile (tools, gear) fall back to the item registry's
-// own icon path via applyIconValue().
-// ---------------------------------------------------------------------------
 
 import { TILE_SIZE } from "@/code/World/Texture/AtlasPacker";
 import { getAtlasTile } from "@/code/World/Texture/BlockTextures";
@@ -38,11 +21,6 @@ function loadAtlas(): Promise<ImageBitmap | null> {
 	return atlasPromise;
 }
 
-/**
- * Copies one atlas tile (col,row) into a detached canvas and returns it as a
- * PNG data URL. The tile is a 25x25 square, so the result is a 25x25 image
- * that CSS can scale to the icon size.
- */
 function tileToDataUrl(
 	bitmap: ImageBitmap,
 	col: number,
@@ -58,13 +36,6 @@ function tileToDataUrl(
 	return canvas.toDataURL("image/png");
 }
 
-/**
- * Apply a block's atlas tile to an element.
- *
- * For `<img>` it sets `src` to a data URL once the atlas is ready. For other
- * elements it sets a CSS background so the tile is positioned without a fetch.
- * Resolves immediately if the atlas is already loaded, otherwise when it is.
- */
 export function applyBlockIcon(
 	element: Element,
 	blockId: number,
@@ -81,11 +52,6 @@ export function applyBlockIcon(
 	});
 }
 
-/**
- * Apply an icon that may already be a resolved value: a string (data URL or
- * an item-registry icon path) or a Promise of one. Used by the crafting icon
- * fallback for items without an atlas tile.
- */
 export function applyIconValue(
 	element: Element,
 	source: string | null | Promise<string | null>,

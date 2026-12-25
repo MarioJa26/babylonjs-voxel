@@ -1,9 +1,3 @@
-/**
- * RemotePlayerRenderer: visual representation of other players.
- *
- * Creates Minecraft-style player rigs for remote players with server-synced
- * skin PNGs and camera-facing Minecraft-style name tags.
- */
 import type {
 	EngineContext,
 	FreeCamera,
@@ -67,12 +61,6 @@ import {
 	type RemotePlayerRenderSnapshot,
 } from "./RemotePlayerInterpolation";
 
-// Flush billboard deferred builders that `addBillboardSystemToScene` registers.
-// Lite only drains `_deferredBuilders` in `buildScene` (at `registerScene`);
-// any system added after that (remote players) must be flushed manually —
-// `rebuildSceneRenderables` does NOT handle them, which is why a new player
-// stayed invisible until another system (e.g. a mob's `ensureInstancedGroupBuild`)
-// forced a shader-group rebuild that also drained the queue.
 async function flushDeferredBillboards(scene: SceneContext): Promise<void> {
 	const ctx = scene as unknown as {
 		_deferredBuilders?: Array<() => Promise<void>>;
@@ -82,7 +70,6 @@ async function flushDeferredBillboards(scene: SceneContext): Promise<void> {
 		_frameGraph?: { build(): void };
 		_built?: boolean;
 	};
-	// Only needed after the scene is built; before that `registerScene` will drain.
 	if (
 		!ctx._built ||
 		!ctx._deferredBuilders ||
@@ -120,18 +107,7 @@ const WALK_SPEED_ZERO_EPS = 0.01;
 const WALK_AMP_SNAP_EPS = 0.002;
 const HEAD_PITCH_SNAP_EPS = 0.001;
 
-/*
- * Culling distance now comes from the shared VisibilityTier ladder rather than
- * from these two constants. The old pair (96 in, 88 out) is subsumed by the
- * Medium/Far boundaries in Lib/VisibilityTiers, which use the same 96-block
- * midpoint and add hysteresis for every tier rather than only at the cull edge.
- */
 
-// Remote landing-dust tuning (velocities in blocks/sec, from interpolated
-// vertical motion): arm peak tracking while descending faster than
-// LANDING_FALL_ARM_SPEED, fire when the descent settles above
-// LANDING_REST_SPEED. Single-frame jumps beyond the teleport guards reset
-// tracking (join / teleport / respawn) instead of puffing.
 const LANDING_FALL_ARM_SPEED = -3;
 const LANDING_REST_SPEED = -1.5;
 const LANDING_TELEPORT_DY = 8;
@@ -180,12 +156,6 @@ function getMeasureCtx(): OffscreenCanvasRenderingContext2D {
 	return ctx;
 }
 
-/**
- * Blob accepts ArrayBuffer-backed views directly.
- *
- * SharedArrayBuffer-backed views are copied because Blob implementations and
- * TypeScript's BlobPart declarations do not consistently accept them.
- */
 function pngToBlobPart(png: Uint8Array): BlobPart {
 	if (png.buffer instanceof ArrayBuffer) {
 		return png as Uint8Array<ArrayBuffer>;
@@ -256,10 +226,6 @@ function isLowSurrogate(codeUnit: number): boolean {
 	return codeUnit >= 0xdc00 && codeUnit <= 0xdfff;
 }
 
-/**
- * Adjust a UTF-16 index so substring(0, index) cannot end between the two
- * code units of a surrogate pair.
- */
 function adjustCodePointBoundary(text: string, index: number): number {
 	if (
 		index > 0 &&
@@ -273,13 +239,6 @@ function adjustCodePointBoundary(text: string, index: number): number {
 	return index;
 }
 
-/**
- * Finds the longest prefix fitting the available width.
- *
- * Unlike Array.from(text), this does not allocate an array containing every
- * code point. Each binary-search iteration allocates only the candidate string
- * required by CanvasRenderingContext2D.measureText.
- */
 function fitTextWithEllipsis(
 	ctx: OffscreenCanvasRenderingContext2D,
 	text: string,
@@ -388,7 +347,6 @@ export class RemotePlayerVisual {
 	private visibilityTier = VisibilityTier.Near;
 	private billboardActive = false;
 
-	/** Whether this visual is currently culled by distance. */
 	get isCulled(): boolean {
 		return this.culled;
 	}
@@ -398,13 +356,6 @@ export class RemotePlayerVisual {
 	private lastZ = Number.NaN;
 	private lastYaw = Number.NaN;
 
-	/**
-	 * Timestamped sample buffer, and the snapshot it resolves into each frame.
-	 *
-	 * Owned by the renderer, not the network client: presentation smoothing is a
-	 * rendering concern, and keeping it here lets the visual be culled and
-	 * resumed without the transport layer tracking anything about drawing.
-	 */
 	private readonly interpolation = new RemotePlayerInterpolationBuffer();
 	private readonly snapshot: RemotePlayerRenderSnapshot = {
 		x: 0,
@@ -433,9 +384,6 @@ export class RemotePlayerVisual {
 	private headPitchTarget = 0;
 	private lastPitchByte = -1;
 
-	// Punch replay: the animation byte is a wrapping counter, so any change
-	// starts a swing. Progress is advanced with the frame delta, exactly like
-	// the local third-person rig (PUNCH_DURATION_S).
 	private lastAnimation = 0;
 	private punchT = Number.POSITIVE_INFINITY;
 	private lastUpdateMs = Number.NaN;
@@ -448,10 +396,6 @@ export class RemotePlayerVisual {
 	private sprintPrevZ = Number.NaN;
 	private sprintPrevMs = Number.NaN;
 
-	// Landing-dust fall tracking from interpolated motion (local-only
-	// emission, mirroring the sprint-dust pattern — never transmitted).
-	// `landingFallPeakY` is the highest Y seen while descending fast; NaN
-	// when not tracking a fall.
 	private landingPrevY = Number.NaN;
 	private landingPrevX = Number.NaN;
 	private landingPrevZ = Number.NaN;
@@ -460,8 +404,6 @@ export class RemotePlayerVisual {
 
 	private lastFlushMs = -Infinity;
 
-	// Notification-driven refresh: skin / join events force a visual sync
-	// without waiting for movement polling.
 	private needsForcedRefresh = true;
 	private needsBillboardSync = true;
 
@@ -494,11 +436,6 @@ export class RemotePlayerVisual {
 		setMeshVisible(this.mesh, false);
 
 		addToScene(scene, this.mesh);
-		// Shader meshes added after `registerScene` are normally built via
-		// `processMaterialSwaps` next frame, but if a `rebuildSceneRenderables`
-		// is already in flight (`_runtimeBuilds.w`) that queue stalls. Force a
-		// direct shader-group build like `MobInstancePool.ensureInstancedGroupBuild`
-		// so the rig appears without needing a mob spawn to kick the group.
 		{
 			const bg = (
 				this.mat as unknown as {
@@ -542,10 +479,6 @@ export class RemotePlayerVisual {
 		});
 
 		addBillboardSystemToScene(scene, this.billboard);
-		// Billboard systems are deferred builders, not shader groups.
-		// `rebuildSceneRenderables` does not drain them — flush explicitly
-		// like `BlockBreakParticles` does, otherwise the name tag stays
-		// invisible until an unrelated `buildScene` (e.g. mob spawn) drains it.
 		void flushDeferredBillboards(scene);
 
 		this.billboardOptions = {
@@ -558,8 +491,6 @@ export class RemotePlayerVisual {
 	private readonly handleInitialSkinBound = (): void => {
 		if (!this.alive) return;
 		this.skinBound = true;
-		// Notification: skin is ready — make mesh visible and force a billboard/
-		// transform flush without waiting for position polling.
 		if (!this.culled) {
 			setMeshVisible(this.mesh, true);
 		}
@@ -571,8 +502,6 @@ export class RemotePlayerVisual {
 
 	private syncBillboardIfNeeded(x: number, y: number, z: number): void {
 		if (!this.alive || this.culled || this.billboardActive) return;
-		// If billboard not yet active (first join), create it immediately
-		// so late joiners see the name tag without movement.
 		const position = this.billboardPosition;
 		position[0] = x;
 		position[1] = y + NAME_TAG_Y_OFFSET;
@@ -639,7 +568,6 @@ export class RemotePlayerVisual {
 				if (!this.alive) return;
 				setShaderTexture(this.mat, "diffuseTexture", texture);
 				this.skinBound = true;
-				// Notification: skin updated — force visibility/billboard sync
 				if (!this.culled) {
 					setMeshVisible(this.mesh, true);
 				}
@@ -649,30 +577,13 @@ export class RemotePlayerVisual {
 				this.syncBillboardIfNeeded(this.player.x, this.player.y, this.player.z);
 			},
 			() => {
-				// Keep the currently bound texture when an update fails.
 			},
 		);
 	}
 
-	/** Notification hook — called when a player state batch changes position/yaw. */
 	notifyStateChanged(): void {
 		if (!this.alive) return;
 
-		/*
-		 * Record a timestamped sample for the render-side interpolator.
-		 *
-		 * PERF: `RemotePlayer.targetX/Y/Z` holds only the LATEST packet, so it
-		 * discards the velocity between two packets. Feeding both samples into
-		 * the buffer lets the renderer interpolate along that velocity at an
-		 * arbitrary time, instead of chasing the newest target with a
-		 * frame-rate-dependent exponential — which is what produced the visible
-		 * rubber-banding on moving remote players.
-		 *
-		 * The arrival time comes from the network client, because the message
-		 * handler runs outside the frame loop and this notification is raised
-		 * from within it. `now` here would be the current FRAME's time, not
-		 * when the packet actually landed.
-		 */
 		const player = this.player;
 
 		this.interpolation.push(
@@ -758,12 +669,6 @@ export class RemotePlayerVisual {
 			return;
 		}
 
-		/*
-		 * Refresh the speed estimate on a 40 ms window (per-frame position
-		 * deltas are too noisy), but advance the stride EVERY frame: the rig
-		 * pose is a shader uniform, and updating it only at the sample
-		 * cadence made the limbs step at 25 Hz.
-		 */
 		const sampleElapsedMs = now - this.walkSampleMs;
 
 		if (sampleElapsedMs >= WALK_SAMPLE_MS) {
@@ -833,13 +738,6 @@ export class RemotePlayerVisual {
 		setRigHeadPitch(this.mat, this.headPitch);
 	}
 
-	/**
-	 * Landing dust for a remote player, derived from interpolated vertical
-	 * motion (local-only emission, like sprint dust — never transmitted).
-	 * Arms peak tracking while descending fast and fires when the descent
-	 * settles; `playLandingDust` itself no-ops when there is no solid ground
-	 * underfoot, and teleports / joins / respawns reset instead of puffing.
-	 */
 	private updateLandingDust(
 		x: number,
 		y: number,
@@ -866,7 +764,6 @@ export class RemotePlayerVisual {
 
 		if (dt <= 0) return;
 
-		// Teleport / join / respawn: discard, don't puff.
 		if (
 			Math.abs(dy) > LANDING_TELEPORT_DY ||
 			dx * dx + dz * dz > LANDING_TELEPORT_HORIZ_DIST_SQ
@@ -891,7 +788,6 @@ export class RemotePlayerVisual {
 			return;
 		}
 
-		// Descent settled: landed.
 		const fallDistance = this.landingFallPeakY - y;
 		this.landingFallPeakY = Number.NaN;
 		if (fallDistance > 0.5) {
@@ -907,20 +803,8 @@ export class RemotePlayerVisual {
 	update(camX: number, camY: number, camZ: number, now: number): void {
 		if (!this.alive) return;
 
-		/*
-		 * Resolve the render position from the timestamped sample buffer rather
-		 * than from whatever NetClient's exponential chase last wrote into
-		 * `player.x/y/z`. The buffer's clock is the shared frame clock, so
-		 * smoothing is frame-rate independent.
-		 */
 		this.interpolation.sample(now, this.snapshot);
 
-		/*
-		 * Publish the interpolated pose on the shared player record.
-		 * Lighting, walk phase and the name tag still read player.x/y/z,
-		 * and since the interpolation migration nothing else writes them -
-		 * they would stay at the spawn values forever.
-		 */
 		if (this.interpolation.lastSampleMs >= 0) {
 			this.player.x = this.snapshot.x;
 			this.player.y = this.snapshot.y;
@@ -972,16 +856,6 @@ export class RemotePlayerVisual {
 
 		let forceVisualRefresh = false;
 
-		/*
-		 * One shared distance classification per player per frame, replacing the
-		 * binary culled/not-culled decision.
-		 *
-		 * PERF/RATIONALE: the old code had exactly two states, so a player at 90
-		 * blocks got the same per-frame light resample, walk-phase sample and
-		 * transform flush as one standing next to the camera. The shared tier
-		 * also means the renderer and the particle system now agree about what
-		 * "far away" means instead of each picking its own threshold.
-		 */
 		const visibility = classifyVisibility(distanceSquared, this.visibilityTier);
 		const tier = visibility.tier;
 		const tierChanged = tier !== this.visibilityTier;
@@ -1020,15 +894,6 @@ export class RemotePlayerVisual {
 			return;
 		}
 
-		/*
-		 * Distance-tiered cadence for the per-frame bookkeeping that survives
-		 * culling. Full rate up close, half at Medium, quarter at Far. The work
-		 * is not large individually, but it is per-player and scales with player
-		 * count, which is exactly the axis that makes a busy server expensive.
-		 *
-		 * Forced refreshes (join, skin bind, tier change) always bypass this, so
-		 * a state change is never delayed by a distance tier.
-		 */
 		if (
 			!forceVisualRefresh &&
 			!this.needsForcedRefresh &&
@@ -1036,8 +901,6 @@ export class RemotePlayerVisual {
 			visibility.updateDivisor > 1 &&
 			tierChanged
 		) {
-			// A tier change is itself worth one immediate refresh so the reduced
-			// cadence starts from a correct pose rather than easing in.
 			forceVisualRefresh = true;
 		}
 
@@ -1077,11 +940,6 @@ export class RemotePlayerVisual {
 		this.syncWalk(now);
 		this.syncHeadPitch();
 
-		// Visibility: primary path is notification-driven (handleInitialSkinBound /
-		// onSkinPng) but keep a lightweight per-frame fallback so a missed
-		// notification (e.g. skin bound while culled) still recovers without
-		// requiring camera movement. This is not the "poll every frame for skin"
-		// anti-pattern — it's a single boolean compare.
 		{
 			const desiredVisible = this.skinBound && !this.culled;
 			if (this.mesh.visible !== desiredVisible) {
@@ -1093,7 +951,6 @@ export class RemotePlayerVisual {
 			}
 		}
 
-		// Yaw comes from the interpolator's snapshot, for the same reason x/y/z do.
 		const yaw = this.snapshot.yaw;
 		const positionChanged =
 			x !== this.lastX || y !== this.lastY || z !== this.lastZ;
@@ -1102,7 +959,6 @@ export class RemotePlayerVisual {
 		const needsForced = this.needsForcedRefresh;
 		const needsBillboard = this.needsBillboardSync;
 
-		// If nothing changed and no notification forced a refresh, skip.
 		if (
 			!forceVisualRefresh &&
 			!needsForced &&
@@ -1113,8 +969,6 @@ export class RemotePlayerVisual {
 			return;
 		}
 
-		// Throttle transform flushes, but never throttle a notification-forced
-		// billboard/visibility sync — those must appear immediately on join/skin.
 		if (
 			!forceVisualRefresh &&
 			!needsForced &&
@@ -1126,7 +980,6 @@ export class RemotePlayerVisual {
 
 		this.lastFlushMs = now;
 
-		// Consume the forced flag — it bypasses position/yaw gating once.
 		if (needsForced) {
 			this.needsForcedRefresh = false;
 		}
@@ -1252,7 +1105,6 @@ export class RemotePlayerRenderer {
 		this.requestSceneRenderableFlush();
 	}
 
-	/** Notification hook — called when a PlayerStateBatch updates targets. */
 	notifyPlayerStatesChanged(): void {
 		if (this.disposed) return;
 		for (let i = 0; i < this.list.length; i++) {
@@ -1317,10 +1169,6 @@ export class RemotePlayerRenderer {
 		const camY = position?.y ?? 0;
 		const camZ = position?.z ?? 0;
 
-		// One clock sample for the whole set, from the shared frame clock rather
-		// than an independent performance.now(). This runs inside the frame loop,
-		// so the shared sample is both valid and strictly cheaper, and it makes
-		// the throttle decisions here line up with every other subsystem's.
 		const now = frameClock.nowMs;
 		const list = this.list;
 

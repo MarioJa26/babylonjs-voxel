@@ -14,40 +14,33 @@ export function isFenceBlockId(blockId: number): boolean {
 	return getShapeForBlockId(blockId).name === "fence";
 }
 
-// Neighbor mask bits (world directions)
-const NORTH = 1 << 0; // -Z
-const SOUTH = 1 << 1; // +Z
-const EAST = 1 << 2; // +X
-const WEST = 1 << 3; // -X
+const NORTH = 1 << 0;
+const SOUTH = 1 << 1;
+const EAST = 1 << 2;
+const WEST = 1 << 3;
 
-// Arm boxes: extend from post edge to cell boundary, world-aligned
-// faceMask hides the face at the cell boundary (neighbor's arm renders it instead)
 
 const ARM_NORTH: ShapeBox = {
 	min: [0.375, 0, 0],
 	max: [0.625, 1, 0.375],
-	// hide boundary face -Z and inner face touching post +Z
 	faceMask: FACE_ALL & ~FACE_NZ & ~FACE_PZ,
 };
 
 const ARM_SOUTH: ShapeBox = {
 	min: [0.375, 0, 0.625],
 	max: [0.625, 1, 1],
-	// hide boundary face +Z and inner face touching post -Z
 	faceMask: FACE_ALL & ~FACE_PZ & ~FACE_NZ,
 };
 
 const ARM_EAST: ShapeBox = {
 	min: [0.625, 0, 0.375],
 	max: [1, 1, 0.625],
-	// hide boundary face +X and inner face touching post -X
 	faceMask: FACE_ALL & ~FACE_PX & ~FACE_NX,
 };
 
 const ARM_WEST: ShapeBox = {
 	min: [0, 0, 0.375],
 	max: [0.375, 1, 0.625],
-	// hide boundary face -X and inner face touching post +X
 	faceMask: FACE_ALL & ~FACE_NX & ~FACE_PX,
 };
 

@@ -44,12 +44,6 @@ import {
 } from "@/code/World/Shape/FenceConnect";
 import { isCollidableBlock } from "@/code/World/Texture/BlockType";
 
-/**
- * XP orb, a souls-like violet/teal wisp dropped by hostile mobs.
- *
- * Deliberately local-only, like a particle with physics. Each client spawns
- * and collects its own orbs, so no network protocol is required.
- */
 export const XP_ORB_ICON_URL = "/texture/items/xp_orb.png";
 
 const GRAVITY = -18;
@@ -106,8 +100,6 @@ function getOrbTexture(): Promise<Texture2D | null> {
 }
 
 export class XpOrb {
-	// Definite assignment permits the capacity check to happen before any
-	// GPU, material, collider, or promise allocation.
 	#mesh!: Mesh;
 	#material!: ShaderMaterial;
 	#collider!: VoxelAabbCollider;
@@ -118,7 +110,6 @@ export class XpOrb {
 	#materialEpoch = 0;
 	#disposed = false;
 	#value: number;
-	/** When set, the orb grants this mod instead of XP on pickup. */
 	#mod: ModInstance | null = null;
 	#age = 0;
 	#bobPhase = Math.random() * Math.PI * 2;
@@ -158,9 +149,6 @@ export class XpOrb {
 
 			const orbs = XpOrb.#allOrbs;
 
-			// Iterate backward because #tick can call #dispose, which removes
-			// the current orb with splice(). Forward iteration would then skip
-			// the orb shifted into the removed index.
 			for (let i = orbs.length - 1; i >= 0; i--) {
 				orbs[i].#tick(dt, hasCamera, cameraX, cameraZ);
 			}
@@ -178,12 +166,9 @@ export class XpOrb {
 		this.#mod = mod;
 		this.#position = vec3(x, y, z);
 
-		// Enforce the cap before allocating GPU resources, a collider, a
-		// material reference, metadata, or a texture-promise callback.
 		if (XpOrb.#allOrbs.length >= MAX_ORBS) {
 			const oldest = XpOrb.#allOrbs[0];
 
-			// Only XP merges into the oldest orb; a mod orb is simply dropped.
 			if (this.#mod === null && oldest !== undefined && !oldest.#disposed) {
 				oldest.#value += this.#value;
 			}
@@ -224,7 +209,6 @@ export class XpOrb {
 
 		setShaderUniform(this.#material, "uScale", 1);
 		setShaderUniform(this.#material, "uOffset", [0, 0]);
-		// Mod orbs read gold, XP orbs violet.
 		setShaderUniform(
 			this.#material,
 			"tintColor",
@@ -254,7 +238,6 @@ export class XpOrb {
 			setMeshVisible(this.#mesh, true);
 		});
 
-		// Random initial impulse so stacked orbs scatter like item drops.
 		this.#velocity.x = (Math.random() - 0.5) * 3;
 		this.#velocity.y = 3 + Math.random() * 2;
 		this.#velocity.z = (Math.random() - 0.5) * 3;
@@ -305,8 +288,6 @@ export class XpOrb {
 			}
 
 			if (distSq <= MAGNET_RADIUS_SQ && distSq > MIN_MAGNET_DISTANCE_SQ) {
-				// One reciprocal square root replaces three divisions by the
-				// same distance.
 				const pullScale = (MAGNET_ACCEL * dt) / Math.sqrt(distSq);
 
 				velocity.x += dx * pullScale;
@@ -387,7 +368,6 @@ export class XpOrb {
 			orbs.splice(index, 1);
 		}
 
-		// Capacity-rejected instances never initialize native resources.
 		if (!this.#initialized) {
 			return;
 		}
@@ -399,8 +379,6 @@ export class XpOrb {
 			removeFromScene(Map1.mainScene, this.#mesh);
 		}
 
-		// Invalidate any pending texture continuation before releasing the
-		// pooled material.
 		this.#materialEpoch++;
 		releaseSpriteMaterial(XP_ORB_ICON_URL, this.#material);
 	}
@@ -408,15 +386,12 @@ export class XpOrb {
 	static disposeAll(): void {
 		const orbs = XpOrb.#allOrbs;
 
-		// Remove from the end so every splice is O(1). The previous copied
-		// array allocated memory and each disposal searched the live array.
 		while (orbs.length > 0) {
 			orbs[orbs.length - 1].#dispose();
 		}
 	}
 }
 
-/** Spawn 1 to 3 orbs splitting `min..max` total XP at a death position. */
 export function spawnXpOrbs(
 	x: number,
 	y: number,
@@ -448,14 +423,11 @@ export function spawnXpOrbs(
 				value,
 			);
 		} catch (error) {
-			// Orb failures must not interrupt the caller's remaining death
-			// handling.
 			console.warn("XpOrb: failed to spawn orb:", error);
 		}
 	}
 }
 
-/** Spawn one mod orb carrying `mod` at a death position. */
 export function spawnModOrb(
 	x: number,
 	y: number,
@@ -475,10 +447,6 @@ export function spawnModOrb(
 	}
 }
 
-/**
- * Roll the mod drop chance and spawn its orb - the mod counterpart of
- * spawnXpOrbs, called on zombie and skeleton death (local and remote).
- */
 export function trySpawnModOrb(x: number, y: number, z: number): void {
 	if (Math.random() >= MOD_DROP_CHANCE) return;
 	const mod = rollModDrop();

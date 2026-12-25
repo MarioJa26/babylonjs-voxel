@@ -103,59 +103,22 @@ export enum BlockType {
 	RubyOre = 101,
 	SapphireOre = 102,
 	EmeraldOre = 103,
-	/**
-	 * Interactable Maya temple glyph. Right-clicking toggles the crystal ring
-	 * around it; see Entities/MayaTempleGlyphs. Reuses the red sandstone
-	 * texture, so it needs no new art.
-	 */
 	TempleGlyph = 104,
-	// ─── Stations (Phase 3a) ───
-	// All three reuse existing textures, following the TempleGlyph precedent, so
-	// they need no new art. Swap these paths when dedicated art lands.
-	/** Brick kiln. Burns fuel into charcoal; the fuel slot is the material. */
 	Kiln = 105,
-	/** Metal furnace. Smelts ore into ingots; needs input *and* fuel. */
 	Furnace = 106,
-	/** Slate grindstone. Repairs the durability of whatever tool is placed on it. */
 	Whetstone = 107,
-	/** Alloying station: melts scrap, mixes metals, and quick-repairs. */
 	Crucible = 108,
-	/** Smithing station: draws wire, weaves chain, plates, tips tools, inscribes runes. */
 	Anvil = 109,
-	/** T6+ alloying station for the reinforced metals. */
 	Smeltery = 110,
-	/**
-	 * Tin ore. Shallow and rare — bronze is the first alloy, so it must not be
-	 * a deep-and-late unlock. Reuses the gold ore texture family.
-	 */
 	TinOre = 111,
 
-	// ─── Placed smithing tools (Phase 3c) ───
-	// One block per (kind, tier) so the tier is visible in the world: a stone
-	// hammer and an iron hammer that look identical would defeat the purpose of
-	// placing them beside a station. Wear lives in blockState bits 0-2, which
-	// costs no persistence at all — see Player/Inventory/SmithTools.ts.
-	//
-	// Ordered by SmithTools.SMITH_TOOL_KINDS x SMITH_TOOL_TIERS:
-	//   hammer, tongs, chisel, graver, burin, rune_engraver, underworldbrand
-	//   each ascending Stone, Bronze, Iron, ReinforcedIron, ReinforcedSilver,
-	//   UnderworldIron.
 	SmithToolHammer = 120,
 	Cauldron = 162,
 
-	// ─── Liquids (see World/Liquid/LiquidRegistry.ts) ───
-	// Flowing liquids: level lives in blockState bits 0-3 (0 = source).
-	// Registered in LiquidRegistry as LAVA_LIQUID / OIL_LIQUID.
-	/** Glowing, damaging liquid. Atlas tile = id - 1 = 162. */
 	Lava = 163,
-	/** Dark, harmless liquid. Atlas tile = id - 1 = 163. */
 	Oil = 164,
-	/** Minecraft-style non-solid flame block. Atlas tile = id - 1 = 164. */
 	Fire = 165,
 
-	// ─── Factory machines (Phase B) ───
-	// Reuse existing textures (TempleGlyph precedent); swap when art lands.
-	// Facing lives in the machine record, not blockState.
 	BurnerDrill = 166,
 	IronDrill = 167,
 	DeepDrill = 168,
@@ -165,9 +128,6 @@ export enum BlockType {
 	Assembler = 172,
 	BurnerGenerator = 173,
 	Cable = 174,
-	// Directional belt variants. Per-face textures do not rotate with block
-	// state, so the arrow is baked into each direction's own block instead.
-	// Order per tier is North, East, South, West (= facing 0-3).
 	WoodenBeltNorth = 175,
 	WoodenBeltEast = 176,
 	WoodenBeltSouth = 177,
@@ -176,9 +136,6 @@ export enum BlockType {
 	IronBeltEast = 180,
 	IronBeltSouth = 181,
 	IronBeltWest = 182,
-	// Splitter: a 2-wide belt block (anchor + partner cell to its right).
-	// Universal form plus directional variants, same pattern as belts.
-	// Order per tier is North, East, South, West (= facing 0-3).
 	Splitter = 183,
 	SplitterNorth = 184,
 	SplitterEast = 185,
@@ -189,7 +146,6 @@ export enum BlockType {
 export const Hardness = {
 	GLASS: 0.1,
 	LEAVES: 0.2,
-	//
 	DIRT: 0.6,
 	WOOD: 1.3,
 	STONE: 1.5,

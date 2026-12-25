@@ -1,16 +1,3 @@
-/**
- * Babylon Lite shader for downsampled chunk meshes (LOD4+, lodStep > 1).
- *
- * Companion to Lod3ShaderLite, consuming the "raw units" face encoding:
- * QuadBuffer.emitQuadRawUnits writes whole-block positions and dimensions
- * verbatim with a zero meta byte, so buildPackedVertexWGSL({ rawUnits: true })
- * removes the fixed-point scaling and boundary-correction paths.
- *
- * Differences from the LOD3 materials:
- * - vertex source uses rawUnits: true
- * - the six-entry tint LUT is baked into the opaque fragment shader
- * - the water fragment omits the unused tint LUT entirely
- */
 import {
 	createShaderMaterial,
 	type EngineContext,
@@ -55,7 +42,6 @@ const LOD4_WATER_VERTEX_OPTIONS = {
 	worldPosition: false,
 	meta: false,
 
-	// Wird vom Water-Fragmentshader nicht gelesen.
 	tint: false,
 
 	fog: true,
@@ -69,12 +55,6 @@ const LOD4_WATER_VERTEX_OPTIONS = {
 	brightness: true,
 } as const;
 
-/**
- * Formats a finite JavaScript number as a WGSL-compatible f32 literal.
- *
- * Integer-valued numbers receive a decimal point so they cannot be inferred
- * as abstract integer literals inside vec4<f32> constructors.
- */
 function wgslFloat(value: number, fallback: number): string {
 	const finiteValue = Number.isFinite(value) ? value : fallback;
 
@@ -91,12 +71,6 @@ function wgslFloat(value: number, fallback: number): string {
 	return `${text}.0`;
 }
 
-/**
- * Bakes the six-entry tint LUT into the opaque fragment shader.
- *
- * WGSL uses var<private> rather than const because the selected bucket is a
- * runtime value.
- */
 function tintLutWgsl(lut: Float32Array): string {
 	let source =
 		"// Baked from ChunkMesher's LOD_TINT_LUT.\n" +
@@ -121,14 +95,8 @@ function tintLutWgsl(lut: Float32Array): string {
 	return source + ");\n";
 }
 
-/**
- * Opaque fragment shader: tinted diffuse plus fog.
- *
- * There is intentionally no discard. Opaque downsampled faces use opaque
- * atlas entries, allowing early depth testing for the complete pass.
- */
 function makeOpaqueFragmentSource(lut: Float32Array): string {
-	return /* wgsl */ `${tintLutWgsl(lut)}
+	return `${tintLutWgsl(lut)}
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -170,14 +138,8 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 `;
 }
 
-/**
- * Water fragment shader.
- *
- * The texture sample remains necessary for atlas alpha testing, but no tint
- * LUT is declared because water color does not use it.
- */
 function makeWaterFragmentSource(): string {
-	return /* wgsl */ `
+	return `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -262,10 +224,6 @@ function normalizedArenaCount(value: number): number {
 function createStorageBufferDeclarations(
 	arenaCount: number,
 ): StorageBufferDeclaration[] {
-	/*
-	 * Allocate the final array once rather than building a temporary face
-	 * array and spreading it into a second array.
-	 */
 	const declarations = new Array<StorageBufferDeclaration>(arenaCount + 1);
 
 	for (let i = 0; i < arenaCount; i++) {

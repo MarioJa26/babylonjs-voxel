@@ -11,7 +11,6 @@ export class Spline {
 	private static readonly LUT_SIZE = 2048;
 
 	constructor(points: SplinePoint[]) {
-		// Ensure points are sorted by t
 		this.points = points.sort((a, b) => a.t - b.t);
 		const len = this.points.length;
 		this.tMin = len > 0 ? this.points[0].t : 0;

@@ -59,11 +59,6 @@ const FOLLOW_NONE = 0;
 const FOLLOW_REMOTE = 1;
 const FOLLOW_LOCAL = 2;
 
-/**
- * Stationary arrows (stuck in a block) resample at most this often when
- * their voxel has not changed, so torch placement and day/night lighting
- * still update them. Mirrors MobLighting's DAY_NIGHT_FORCE_MS.
- */
 const STUCK_LIGHT_FORCE_MS = 1000;
 
 export class Arrow {
@@ -125,12 +120,6 @@ export class Arrow {
 	#bleedAccumulator = 0;
 	#bleedFlushTimer = 0;
 
-	/*
-	 * Voxel of the last self-sampled light value. Flying arrows cross
-	 * voxels every tick so they resample; stationary arrows skip the query
-	 * until they cross into a new voxel or STUCK_LIGHT_FORCE_MS elapses.
-	 * NaN initials force the first sample.
-	 */
 	#lightLX = Number.NaN;
 	#lightLY = Number.NaN;
 	#lightLZ = Number.NaN;
@@ -221,10 +210,6 @@ export class Arrow {
 				}
 			}
 
-			/*
-			 * Sync even while paused or when the array became empty during this
-			 * frame. A release may have changed the visible instance count.
-			 */
 			getArrowInstancePool().sync();
 		});
 	}
@@ -264,10 +249,6 @@ export class Arrow {
 		Arrow.#ensureObserver();
 	}
 
-	/**
-	 * Normalizes an arbitrary direction once, then delegates to the normalized
-	 * path used by the flight loop.
-	 */
 	#setLookQuat(dx: number, dy: number, dz: number): void {
 		const lengthSq = dx * dx + dy * dy + dz * dz;
 
@@ -280,10 +261,6 @@ export class Arrow {
 		this.#setLookQuatNormalized(dx * invLength, dy * invLength, dz * invLength);
 	}
 
-	/**
-	 * Sets direction and orientation from an already normalized direction.
-	 * This avoids performing a second square root in every flight tick.
-	 */
 	#setLookQuatNormalized(fx: number, fy: number, fz: number): void {
 		this.#dx = fx;
 		this.#dy = fy;
@@ -297,12 +274,10 @@ export class Arrow {
 			fy > VERTICAL_DIRECTION_THRESHOLD ||
 			fy < -VERTICAL_DIRECTION_THRESHOLD
 		) {
-			// cross((0,0,1), forward)
 			rx = -fy;
 			ry = fx;
 			rz = 0;
 		} else {
-			// cross((0,1,0), forward)
 			rx = fz;
 			ry = 0;
 			rz = -fx;
@@ -394,11 +369,6 @@ export class Arrow {
 		);
 	}
 
-	/**
-	 * Sample voxel light at the arrow's own position (sky + block light,
-	 * same mix the mobs use). Skips the query while stationary in a cached
-	 * voxel unless forced.
-	 */
 	#updateLightingSelf(force = false): void {
 		const px = this.#px;
 		const py = this.#py;
@@ -431,11 +401,6 @@ export class Arrow {
 		this.#lastLightSampleMs = now;
 	}
 
-	/**
-	 * Reuse the host mob's already-computed light so an embedded arrow
-	 * matches its carrier with no second voxel query. Falls back to a
-	 * self-sample when the host has no live lighting entry.
-	 */
 	#updateLightingFromHost(): void {
 		let cached: readonly [number, number, number] | null = null;
 
@@ -490,11 +455,6 @@ export class Arrow {
 		const speedSq = vx * vx + vy * vy + vz * vz;
 
 		if (speedSq < MIN_DIRECTION_LENGTH_SQ) {
-			/*
-			 * Position and orientation did not change, so there is no reason
-			 * to dirty and upload the instance matrix again. Lighting still
-			 * gets a (cache-throttled) refresh for day/night changes.
-			 */
 			this.#updateLightingSelf();
 			return;
 		}
@@ -533,8 +493,6 @@ export class Arrow {
 		if (blockT >= 0) {
 			const blastRadius = this.#arrowDef.blastRadius;
 			if (blastRadius !== undefined) {
-				// Explosive arrow: detonate at the impact point instead of
-				// embedding. Never sticks, never drops as an item.
 				this.#detonateAt(
 					sx + stepX * blockT,
 					sy + stepY * blockT,
@@ -571,7 +529,6 @@ export class Arrow {
 
 		if (isCollidableBlock(blockId)) {
 			this.#hitBlockId = blockId;
-			// Best available normal: oppose the dominant motion axis.
 			const ax = dx < 0 ? -dx : dx;
 			const ay = dy < 0 ? -dy : dy;
 			const az = dz < 0 ? -dz : dz;
@@ -671,17 +628,12 @@ export class Arrow {
 		ey: number,
 		ez: number,
 	): boolean {
-		// Clear references before every query so stale targets cannot be retained.
 		this.#tmpIsRemote = false;
 		this.#tmpRemoteId = -1;
 		this.#tmpLocalMob = null;
 
 		const remote = Arrow.#frameRemote;
 
-		/*
-		 * Preserve the existing authority model: when a remote manager is active,
-		 * it owns collision selection and the local registry is not queried.
-		 */
 		if (remote !== null) {
 			const hit = remote.findSegmentHit(sx, sy, sz, ex, ey, ez);
 
@@ -744,7 +696,6 @@ export class Arrow {
 			const hy = halfExtents.y;
 			const hz = halfExtents.z;
 
-			// Cheap broad-phase rejection before the oriented hit test.
 			if (
 				mx + hx < minX ||
 				mx - hx > maxX ||
@@ -790,10 +741,6 @@ export class Arrow {
 		return true;
 	}
 
-	/**
-	 * Returns false if the selected local target ceased to be valid between
-	 * the sweep and hit application.
-	 */
 	#stickToMobHit(): boolean {
 		const hx = this.#tmpHX;
 		const hy = this.#tmpHY;
@@ -813,11 +760,9 @@ export class Arrow {
 				remoteId,
 				this.#arrowDef.damage,
 			);
-			// Optimistic kill-link: the server echo skips the sender.
 			Arrow.#frameRemote?.noteOutgoingDamage(remoteId);
 
 			if (blastRadius !== undefined) {
-				// Explosive arrow: direct hit plus detonation, no sticking.
 				this.#detonateAt(hx, hy, hz, blastRadius);
 				return true;
 			}
@@ -841,7 +786,6 @@ export class Arrow {
 			shooter?.playerHud.crossHair.showHitMarker();
 
 			if (blastRadius !== undefined) {
-				// Explosive arrow: direct hit plus detonation, no sticking.
 				this.#detonateAt(hx, hy, hz, blastRadius);
 				return true;
 			}
@@ -869,11 +813,6 @@ export class Arrow {
 		return true;
 	}
 
-	/**
-	 * Detonate an explosive arrow at the impact point and dispose it.
-	 * Only the shooter's own client syncs the crater to the server;
-	 * relayed arrows explode FX-locally (same pattern as remote PrimedTnt).
-	 */
 	#detonateAt(x: number, y: number, z: number, blastRadius: number): void {
 		explode(x, y, z, {
 			radius: blastRadius,
@@ -964,10 +903,6 @@ export class Arrow {
 
 			const directionZ = -sinYaw * this.#lx + cosYaw * this.#lz;
 
-			/*
-			 * Rotating a unit vector around Y preserves its length, so the
-			 * normalized path avoids another square root.
-			 */
 			this.#setLookQuatNormalized(directionX, this.#ly, directionZ);
 
 			this.#tx = tipX;
@@ -984,11 +919,6 @@ export class Arrow {
 			this.#dripTimer -= dt;
 
 			if (this.#dripTimer <= 0) {
-				/*
-				 * The frame delta is capped below the drip interval in normal
-				 * configurations. The loop also remains correct if that
-				 * relationship changes later.
-				 */
 				do {
 					this.#dripTimer += MOB_DRIP_INTERVAL_S;
 				} while (this.#dripTimer <= 0);
@@ -996,10 +926,6 @@ export class Arrow {
 				playMobDrip(tipX, tipY, tipZ, this.#arrowDef.bleedPerSecond);
 			}
 		} else {
-			/*
-			 * Stuck in a block and stationary: the throttled self-sample
-			 * keeps torch and day/night changes updating the tint.
-			 */
 			this.#updateLightingSelf();
 		}
 
@@ -1013,10 +939,6 @@ export class Arrow {
 
 	#resolveFollowTarget(): boolean {
 		if (this.#followMode === FOLLOW_REMOTE) {
-			/*
-			 * Use the same manager snapshot that collision detection used for
-			 * this frame rather than re-reading mutable global state.
-			 */
 			const manager = Arrow.#frameRemote;
 
 			if (manager === null) {
@@ -1099,10 +1021,6 @@ export class Arrow {
 			this.#bleedFlushTimer += dt;
 
 			if (this.#bleedFlushTimer >= BLEED_FLUSH_INTERVAL_S) {
-				/*
-				 * Preserve residual elapsed time without a potentially growing
-				 * loop if tick clamping or the interval is changed.
-				 */
 				this.#bleedFlushTimer %= BLEED_FLUSH_INTERVAL_S;
 
 				const amount = this.#bleedAccumulator;
@@ -1185,10 +1103,6 @@ export class Arrow {
 
 		this.#disposed = true;
 
-		/*
-		 * Flush while the remote bleed target and shooter reference are still
-		 * intact.
-		 */
 		this.#flushBleed();
 
 		this.#followMode = FOLLOW_NONE;

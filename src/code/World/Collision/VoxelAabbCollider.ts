@@ -21,9 +21,7 @@ export const enum Axis {
 export type BlockShapeInfo = {
 	shape: ShapeDefinition;
 	rotation: number;
-	/** For usesSliceState shapes (slab): 0 = bottom half, 1 = top half. */
 	slice: number;
-	/** For allowFlipY shapes (stairs): true = upside-down. */
 	flipY: boolean;
 };
 
@@ -40,19 +38,6 @@ type VoxelAabbDebugOptions = {
 	renderOrder?: number;
 };
 
-// Per-instance scratch BlockShapeInfo — avoids per-voxel allocations in
-// the isSolidBlockAt callback. Safe because overlaps() consumes the
-// result immediately (no retained references across frames).
-// Module-level scratch for VoxelBlockResolver implementations — resolvers
-// write their { blockId, blockState } pair here instead of allocating a fresh
-// literal per collidable voxel. Safe because createVoxelColliderBlockSampler
-// destructures the resolver result immediately.
-//
-// Carries the full ResolvedBlock shape so it can be handed straight to
-// resolveBlockAtWorldCoordsInto as the `out` argument. That lets a collision
-// sampler do one allocation-free voxel resolve instead of resolving into a
-// throwaway object and copying the two fields across. Readers that only care
-// about blockId/blockState are unaffected by the extra fields.
 export const _voxelResolveScratch: {
 	blockId: number;
 	blockState: number;
@@ -65,33 +50,11 @@ export const _voxelResolveScratch: {
 	unloaded: false,
 };
 
-/**
- * Shared "treat unloaded chunks as solid" sentinel for any voxel collider that
- * samples a streaming world (player, dropped item, mob, …).
- *
- * Samplers that want a held-up-by-streaming-terrain behavior should return
- * this from their `resolveBlock` callback when the underlying chunk is
- * missing, not loaded, or has no voxel data. The sampler will then translate
- * `BlockType.Cobble` through the standard `getShapeForBlockId` path so the
- * collider rests on a full cube until the real terrain loads in.
- *
- * Keep this ID-aligned with the player vehicle motor's historical fallback so
- * all non-player physics share the same held-up seam behavior. The pair is
- * passed by value so resolvers can return it directly (no per-call allocation
- * and no shared-state hazard — the sampler only reads the fields once).
- */
 export const UNLOADED_SOLID_RESOLVE: { blockId: number; blockState: number } = {
 	blockId: BlockType.Cobble,
 	blockState: 0,
 };
 
-/**
- * A block resolver returns the raw block id + state for a world coordinate, or
- * null when the cell should not be treated as collidable.  This indirection
- * lets callers feed the sampler from whichever source they have (world lookup,
- * a boat chunk's local storage, etc.) without duplicating the shape-decoding
- * logic below.
- */
 export type VoxelBlockResolver = (
 	x: number,
 	y: number,
@@ -110,12 +73,6 @@ export type VoxelBlockSamplerDeps = {
 	) => number;
 };
 
-/**
- * Builds the `isSolidBlockAt` callback shared by every voxel collider
- * (player, boat, mob, dropped item).  The only thing that varies between
- * callers is how a (x,y,z) cell is resolved to a block id + state, so that
- * responsibility is delegated to `resolveBlock`.
- */
 export function createVoxelColliderBlockSampler(
 	resolveBlock: VoxelBlockResolver,
 	deps: VoxelBlockSamplerDeps,
@@ -164,23 +121,10 @@ export function createVoxelColliderBlockSampler(
 	};
 }
 
-// Module-level scratch for voxelStepUp — avoids per-call allocation.
 const _stepUpForward: Vec3 = { x: 0, y: 0, z: 0 } as Vec3;
 const _stepUpRise: Vec3 = { x: 0, y: 0, z: 0 } as Vec3;
 const _stepUpGround: Vec3 = { x: 0, y: 0, z: 0 } as Vec3;
 
-/**
- * Attempts to step the collider up over a low ledge while advancing `delta`
- * along `axis` (X or Z).  Returns true (and mutates `pos`) if a steppable path
- * was found, otherwise leaves `pos` untouched and returns false.
- *
- * Shared by PlayerVehicleMotor and NeutralMob, which previously carried
- * byte-near-identical copies of this routine.
- *
- * @param maxStepUp maximum height the collider may climb (in 0.25 steps).
- * @param onStep callback invoked with the new (post-step) position so the
- *   caller can zero its vertical velocity.
- */
 export function voxelStepUp(
 	collider: VoxelAabbCollider,
 	pos: Vec3,
@@ -245,10 +189,6 @@ function testShapeBoxOverlap(
 		return false;
 	}
 
-	/*
-	 * Move epsilon adjustment outside the shape-box loop. These six values
-	 * remain constant for every box belonging to this voxel shape.
-	 */
 	const overlapMinX = aMinX + eps;
 	const overlapMaxX = aMaxX - eps;
 	const overlapMinY = aMinY + eps;
@@ -259,10 +199,6 @@ function testShapeBoxOverlap(
 	const usesSliceState = shape.usesSliceState;
 	const rotationY = shape.rotateY ? rotation & 3 : 0;
 
-	/*
-	 * Slice bounds are identical for all boxes of a sliced shape, so calculate
-	 * them once rather than once per box.
-	 */
 	let slicedMinY = 0;
 	let slicedMaxY = 0;
 
@@ -300,11 +236,6 @@ function testShapeBoxOverlap(
 		const worldMinY = blockY + minY;
 		const worldMaxY = blockY + maxY;
 
-		/*
-		 * Reject on Y first. For player and mob colliders this commonly removes
-		 * stairs, fences and multi-box shapes before calculating rotated X/Z
-		 * coordinates.
-		 */
 		if (overlapMaxY <= worldMinY || overlapMinY >= worldMaxY) {
 			continue;
 		}
@@ -427,12 +358,6 @@ export class VoxelAabbCollider {
 		}
 	}
 
-	/**
-	 * Shared hot voxel scanner used by overlapsBox() and firstSolidVoxel().
-	 * Returns true on the first actual shape overlap.
-	 *
-	 * If hitOut is provided, it is filled with the hit voxel coordinates.
-	 */
 	#scanSolidVoxel(
 		position: Vec3,
 		halfExtents: Vec3,
@@ -508,16 +433,10 @@ export class VoxelAabbCollider {
 		return this.#scanSolidVoxel(p, this.#halfExtents);
 	}
 
-	/**
-	 * Like `overlaps`, but with an explicit half-extent box.
-	 */
 	public overlapsBox(position: Vec3, halfExtents: Vec3): boolean {
 		return this.#scanSolidVoxel(position, halfExtents);
 	}
 
-	/**
-	 * Check if the AABB at the given position would overlap with a specific block.
-	 */
 	public wouldOverlapBlock(
 		position: Vec3,
 		blockX: number,
@@ -556,9 +475,6 @@ export class VoxelAabbCollider {
 		);
 	}
 
-	/**
-	 * Returns the integer coordinates of the first solid voxel the box overlaps.
-	 */
 	public firstSolidVoxel(
 		position: Vec3,
 		halfExtents: Vec3,
@@ -569,7 +485,6 @@ export class VoxelAabbCollider {
 			return null;
 		}
 
-		// Return a fresh object so callers can safely retain it.
 		return {
 			x: hit.x,
 			y: hit.y,
@@ -577,11 +492,6 @@ export class VoxelAabbCollider {
 		};
 	}
 
-	/**
-	 * Zero-allocation variant of firstSolidVoxel for callers that consume the
-	 * result immediately. The returned object is shared scratch and is
-	 * overwritten by the next call on ANY collider instance.
-	 */
 	public firstSolidVoxelScratch(
 		position: Vec3,
 		halfExtents: Vec3,

@@ -1,12 +1,3 @@
-﻿/**
- * Advanced Cave Culling: graph-based BFS occlusion culler.
- *
- * BFS state is stored directly on Chunk objects. Fixed-capacity ring buffers
- * hold Chunk references and are cleared as entries are consumed.
- *
- * Queue overflow is handled fail-open. An incomplete BFS must never classify
- * potentially reachable terrain as occluded.
- */
 
 import type { FreeCamera, Mat4 } from "@/code/Engine";
 import { getCameraPosition, getViewProjectionMatrix } from "@/code/Engine";
@@ -41,17 +32,10 @@ export interface OcclusionStats {
 	timeMs: number;
 }
 
-// ---------------------------------------------------------------------------
-// Tuning and sizing
-// ---------------------------------------------------------------------------
 
 const NEAR_CHUNKS = 1;
 const MAX_BFS_STEPS = 32;
 
-/**
- * Widest configured LOD band, read live: the settings menu can change the LOD
- * offsets while a world is running, so this must not be cached at module load.
- */
 function maxRenderRadius(): number {
 	return (
 		SETTING_PARAMS.RENDER_DISTANCE +
@@ -77,9 +61,6 @@ const BFS_CAP = 32768;
 const BFS_MASK = BFS_CAP - 1;
 const BFS_ORIGIN_BIT = 1 << 7;
 
-// ---------------------------------------------------------------------------
-// Face-pair connectivity tables
-// ---------------------------------------------------------------------------
 
 const FACE_PAIR_MASK_FLAT = new Int32Array(36);
 
@@ -101,9 +82,6 @@ function initFacePairTable(): void {
 	_facePairTableInitialized = true;
 }
 
-// ---------------------------------------------------------------------------
-// BFS ring buffers
-// ---------------------------------------------------------------------------
 
 const _bfsChunks = new Array<Chunk | null>(BFS_CAP).fill(null);
 const _bfsEntry = new Int8Array(BFS_CAP);
@@ -115,9 +93,6 @@ const _incBfsSteps = new Uint16Array(BFS_CAP);
 
 const _nearbyChunksScratch: Chunk[] = [];
 
-// ---------------------------------------------------------------------------
-// Frustum state
-// ---------------------------------------------------------------------------
 
 const _frustumPacked = new Float32Array(24);
 const _lastVP = new Float32Array(16);
@@ -217,9 +192,6 @@ function aabbInFrustum(
 	return true;
 }
 
-// ---------------------------------------------------------------------------
-// BFS helpers
-// ---------------------------------------------------------------------------
 
 function getFStep(chunk: Chunk, face: number): number {
 	const steps = face < 4 ? chunk.bfsSteps0 : chunk.bfsSteps1;
@@ -238,12 +210,6 @@ function setFStep(chunk: Chunk, face: number, value: number): void {
 	}
 }
 
-/**
- * Stamps a chunk as reached by the current BFS query and — O(1) — propagates
- * the stamp to the chunk's merged group. This is what makes per-sweep group
- * reachability a single integer comparison (MergedMeshGroup.bfsQueryId)
- * instead of an O(members) scan of the group's member table.
- */
 function resetChunkBfs(chunk: Chunk, queryId: number): void {
 	chunk.bfsQueryId = queryId;
 	chunk.bfsVisitedFaces = 0;
@@ -256,13 +222,6 @@ function resetChunkBfs(chunk: Chunk, queryId: number): void {
 	}
 }
 
-/**
- * A chunk is live iff it is loaded. Chunk.dispose() nulls the chunk's neighbor
- * refs BEFORE clearing isLoaded, and neighborRefs are maintained eagerly on
- * load (linkNeighbors) — so a stale neighbor reference can never outlive the
- * unload, and the old getChunkFast registry re-lookup per neighbor check was
- * redundant. This drops ~12 hash lookups per BFS step.
- */
 function isLiveChunk(chunk: Chunk): boolean {
 	return chunk.isLoaded;
 }
@@ -354,15 +313,11 @@ function clearChunkRing(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Per-sweep scratch (avoids a per-frame processGroup closure)
-// ---------------------------------------------------------------------------
 
 interface SweepScratch {
 	queryId: number;
 	lastCompletedQueryId: number;
 	fullPass: boolean;
-	// camera / frustum
 	camX: number;
 	camY: number;
 	camZ: number;
@@ -378,7 +333,6 @@ interface SweepScratch {
 	camCX: number;
 	camCY: number;
 	camCZ: number;
-	// counters
 	groupTotal: number;
 	groupHidden: number;
 }
@@ -436,10 +390,6 @@ function hasOceanFloorGroupMember(group: MergedMeshGroup): boolean {
 	return hasOceanFloor;
 }
 
-/**
- * Shared per-sweep octree stats (reused every sweep instead of being allocated
- * in update()).
- */
 const _traverseStats: OctreeTraverseStats = {
 	visitedGroups: 0,
 	culledSubtrees: 0,
@@ -447,18 +397,10 @@ const _traverseStats: OctreeTraverseStats = {
 	skippedCulledGroups: 0,
 };
 
-/**
- * Shared traversal callback (avoids a per-sweep arrow allocation).
- */
 function visitGroup(group: OctreeGroupLike, hint: FrustumHint): void {
 	processGroup(group as MergedMeshGroup, hint);
 }
 
-/**
- * Applies the group's culled state to its three meshes, but only when it has
- * actually changed since the last sweep (group.lastCulled). A stationary
- * camera's visible groups then cost zero mesh calls.
- */
 function applyGroupCulled(group: MergedMeshGroup, culled: boolean): void {
 	if (group.lastCulled === culled) {
 		return;
@@ -471,11 +413,6 @@ function applyGroupCulled(group: MergedMeshGroup, culled: boolean): void {
 	setMeshCulled(group.cutoutMeshRef, culled);
 }
 
-/**
- * Module-level group processor (hoisted out of update() so it is not
- * re-created as a closure on every sweep). Reads its per-sweep inputs from the
- * shared `_sweep` scratch object.
- */
 function processGroup(group: MergedMeshGroup, hint: FrustumHint): void {
 	const s = _sweep;
 
@@ -495,18 +432,6 @@ function processGroup(group: MergedMeshGroup, hint: FrustumHint): void {
 	const dy = centerGY - s.camY;
 	const dz = centerGZ - s.camZ;
 
-	/*
-	 * 3-frame amortization on a STABLE key (groupKey % slotCount), not the
-	 * traversal-order ordinal — the latter shifts frame to frame as subtrees
-	 * get skipped, which let a far group's slot drift and delayed its update.
-	 *
-	 * OUTSIDE groups bypass the amortization: they cost almost nothing (the
-	 * lastCulled cache skips the mesh writes when the cull state is
-	 * unchanged) and must NOT be deferred, because the octree's
-	 * culled-subtree cache stamps the whole subtree once and then skips it —
-	 * a far group amortized out of the emission frame would never get
-	 * culled and would stay visible behind/around the frustum.
-	 */
 	if (!s.fullPass && hint !== FrustumHint.OUTSIDE) {
 		const distanceSquared = dx * dx + dy * dy + dz * dz;
 
@@ -578,13 +503,6 @@ function processGroup(group: MergedMeshGroup, hint: FrustumHint): void {
 	if (bypassBFS) {
 		visible = true;
 	} else {
-		/*
-		 * O(1) reachability from the group stamp instead of scanning the
-		 * member table. A group is currently reachable iff its stamp equals the
-		 * in-flight query; previously reachable iff the stamp matches the last
-		 * completed query (or the query one before the current one — the
-		 * in-between frame where the new query has started but is not complete).
-		 */
 		const gq = group.bfsQueryId;
 
 		const currentlyReachable = gq === s.queryId;
@@ -617,9 +535,6 @@ function processGroup(group: MergedMeshGroup, hint: FrustumHint): void {
 	applyGroupCulled(group, !visible);
 }
 
-// ---------------------------------------------------------------------------
-// Culler
-// ---------------------------------------------------------------------------
 
 export class OcclusionCuller {
 	private _currentQueryId = 0;
@@ -640,15 +555,8 @@ export class OcclusionCuller {
 	private _bfsQHead = 0;
 	private _bfsQTail = 0;
 
-	/**
-	 * True when no usable seed exists, or when BFS overflow prevented a
-	 * complete reachability result. In either case reachability fails open.
-	 */
 	private _bfsOriginMissing = true;
 
-	/**
-	 * Records fixed-ring saturation. It is cleared on every BFS restart.
-	 */
 	private _bfsQueueOverflowed = false;
 
 	private static readonly SWEEP_AMORTIZE_FRAMES = 3;
@@ -670,14 +578,6 @@ export class OcclusionCuller {
 		const chunkSize = Chunk.SIZE;
 		const cameraPosition = getCameraPosition(camera);
 
-		/*
-		 * The merged-mesh flush scheduler keeps dirty groups in distance rings
-		 * ordered nearest-first around this camera. It quantizes to group units
-		 * and no-ops when the camera has not crossed a group block, so the
-		 * per-frame cost is a couple of floors and a comparison. (The culler
-		 * reads the camera for its sweep anyway, which is what keeps
-		 * MergedMeshManager free of any Babylon/camera dependency.)
-		 */
 		notifyMergedFlushCamera(
 			cameraPosition.x,
 			cameraPosition.y,
@@ -746,16 +646,6 @@ export class OcclusionCuller {
 			_lastVP.set(viewProjection);
 		}
 
-		/*
-		 * Topology changes (a group created or destroyed) now force a full pass.
-		 * This replaces the old _groupsMutatedSinceSweep flag, which was set on
-		 * EVERY chunk assign/remove (every streaming frame) and forced a full
-		 * O(all groups) sweep every frame — defeating the 3-frame amortization
-		 * and the octree culled-subtree cache. Topology changes are rare; a
-		 * plain mesh rebuild needs no full pass (the new mesh inherits its
-		 * culled state via carryMeshCulled, and the octree marks its path dirty
-		 * on create/destroy so cached-culled subtrees re-emit).
-		 */
 		const topologyChanged = consumeTopologyChanged();
 
 		const needSweep =
@@ -794,16 +684,9 @@ export class OcclusionCuller {
 		const activeSlot = this._sweepSlot;
 		const nearDistanceSquared = OcclusionCuller.SWEEP_NEAR_DIST_SQ;
 
-		/*
-		 * The octree path is available when its group count matches the live
-		 * group count (they mirror create/destroy), so no getAllGroups() copy is
-		 * needed for the comparison. Fallback (count mismatch / no frustum) uses
-		 * the array.
-		 */
 		const useOctree =
 			_frustumValid && getOctreeGroupCount() === getGroupCount();
 
-		// Populate the shared sweep scratch (module-level processGroup reads it).
 		_sweep.queryId = queryId;
 		_sweep.lastCompletedQueryId = this._lastCompletedQueryId;
 		_sweep.fullPass = fullPass;
@@ -825,15 +708,6 @@ export class OcclusionCuller {
 		_sweep.groupTotal = 0;
 		_sweep.groupHidden = 0;
 
-		/*
-		 * Culled subtrees are only safe to skip when BFS is not actively
-		 * growing: during an in-flight BFS a currently-culled group may become
-		 * reachable later in the same frame and must be re-emitted so it
-		 * un-culls. A full pass (topology / BFS-state change) must also re-emit
-		 * everything. Otherwise OUTSIDE subtrees whose cull cache is still
-		 * valid are skipped (their meshes are already culled), which drops the
-		 * per-sweep cost from O(all groups) to O(visible + boundary groups).
-		 */
 		const skipCulled = useOctree && !bfsInProgress && !fullPass;
 
 		let skippedCulled = 0;
@@ -855,12 +729,6 @@ export class OcclusionCuller {
 				_traverseStats,
 			);
 
-			/*
-			 * Every group inside a skipped culled subtree is culled (the culler
-			 * short-circuits to culled for OUTSIDE before any BFS check), so fold
-			 * the skipped count into both totals to keep the "X/Y culled" HUD
-			 * accurate without re-emitting them.
-			 */
 			skippedCulled = _traverseStats.skippedCulledGroups;
 		} else {
 			const allGroups = getAllGroups();
@@ -1083,13 +951,6 @@ export class OcclusionCuller {
 		}
 
 		if (newChunk.bfsQueryId === queryId && newChunk.mesh) {
-			/*
-			 * Use the culler's culled gate (setMeshCulled) rather than forcing
-			 * the mesh visible directly. The old setMeshVisible(..., true)
-			 * ignored the gate state, so a mesh that should be culled or
-			 * base-hidden got forced visible. setMeshCulled(mesh, false) clears
-			 * the cull bit while preserving the base-visibility gate.
-			 */
 			setMeshCulled(newChunk.mesh, false);
 
 			if (newChunk.waterMesh) {

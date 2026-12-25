@@ -22,7 +22,7 @@ import {
 	buildBoxesGeometry,
 } from "./BoxesGeometry";
 
-const highlightVertexWGSL = /* wgsl */ `
+const highlightVertexWGSL = `
 struct VSOut { @builtin(position) pos : vec4<f32> };
 
 @vertex
@@ -33,7 +33,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const highlightFragmentWGSL = /* wgsl */ `
+const highlightFragmentWGSL = `
 @fragment
 fn mainFragment() -> @location(0) vec4<f32> {
   return shaderUniforms.uColor;
@@ -64,7 +64,6 @@ export class BlockHighlight {
 	#prevHitZ = Number.NaN;
 	#prevDynamicContext: unknown = undefined;
 
-	/** Injected each frame by CrossHair so this class stays decoupled from Player. */
 	#currentHit: BlockRaycastHit | null = null;
 
 	constructor() {
@@ -92,7 +91,6 @@ export class BlockHighlight {
 		this.#currentHit = hit;
 	}
 
-	// ─── Per-frame update ────────────────────────────────────────────────────
 
 	#update(): void {
 		const hit = this.#currentHit;
@@ -123,7 +121,6 @@ export class BlockHighlight {
 		}
 	}
 
-	// ─── Shape management ────────────────────────────────────────────────────
 
 	#ensureShape(blockId: number, blockState: number): void {
 		if (
@@ -177,8 +174,6 @@ export class BlockHighlight {
 		const boatContext = resolveBoatBlockContext(hit.dynamicContext);
 
 		if (boatContext) {
-			// Parent the highlight to the boat's visual root so it inherits the
-			// boat's full transform: rotation + translation.
 			this.#mesh.parent = boatContext.boatChunk.visualRoot as never;
 			this.#mesh.position.set(
 				boatContext.localX + 0.5 - boatContext.boatChunk.center.x,
@@ -192,7 +187,6 @@ export class BlockHighlight {
 		this.#mesh.position.set(hit.x, hit.y, hit.z);
 	}
 
-	// ─── Helpers ─────────────────────────────────────────────────────────────
 
 	#createMesh(name: string, geo: BoxesGeometry): Mesh {
 		const mesh = createMeshFromData(

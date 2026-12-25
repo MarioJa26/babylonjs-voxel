@@ -26,11 +26,6 @@ const TEMPERATE_BIOMES = new Set([
 
 const DOORS: DoorSide[] = ["x+", "x-", "z+", "z-"];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const ABANDONED_CABIN_REGION: RegionConfig = {
 	regionSize: 14,
 	magicA: 7090123456,
@@ -106,7 +101,6 @@ export class AbandonedCabinFeature implements IWorldFeature {
 			doorSide: door,
 			windows: true,
 			extra: (bb, by) => {
-				// chimney
 				bb.column(cx + hx - 1, by + 1, cz - hz + 1, 5, BlockType.Cobblestone03);
 			},
 		});

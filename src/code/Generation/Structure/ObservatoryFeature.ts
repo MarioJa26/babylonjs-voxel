@@ -19,11 +19,6 @@ const MOUNTAIN_BIOMES = new Set([
 	BIOME_ID.TUNDRA_MOUNTAINS,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const OBSERVATORY_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 565656001,
@@ -83,18 +78,14 @@ export class ObservatoryFeature implements IWorldFeature {
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 		const baseY = b.footprintGround(cx, cz, radius, radius).min;
 
-		// stone base ring
 		b.disc(cx, baseY, cz, radius, BlockType.Cobblestone03);
-		// cylindrical wall
 		for (let dy = 1; dy <= 4; dy++) {
 			b.ring(cx, baseY + dy, cz, radius, BlockType.StoneTileWall);
 		}
 		b.disc(cx, baseY + 1, cz, radius - 1, BlockType.SlateFloor);
-		// domed roof
 		b.ring(cx, baseY + 5, cz, radius, BlockType.RoofSlates02);
 		b.ring(cx, baseY + 6, cz, radius - 1, BlockType.RoofSlates02);
 		b.disc(cx, baseY + 7, cz, 1, BlockType.RoofSlates02);
-		// telescope
 		b.column(cx, baseY + 1, cz, 3, BlockType.RoughWood);
 		b.box(cx - 1, baseY + 4, cz, cx + 1, baseY + 4, cz, BlockType.Glass01);
 	}

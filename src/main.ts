@@ -4,9 +4,6 @@ import {
 	getServerNameFromUrl,
 	getWorldNameFromUrl,
 } from "./code/World/Core/WorldContext";
-// PERF: only theme.css is needed for the main menu. HUD stylesheets ship
-// with the game chunk via dynamic import below so `/` doesn't pay for
-// hud/crosshair/item/multiplayer CSS + full TestScene graph upfront.
 import "@/style/theme.css";
 
 function showErrorOverlay(error: unknown): void {
@@ -33,15 +30,7 @@ function showErrorOverlay(error: unknown): void {
 	document.body.appendChild(pre);
 }
 
-/**
- * URL routing:
- *   /             → main menu (no engine created)
- *   /world/<name> → boot the game in that world
- */
 async function main(): Promise<void> {
-	// The game allocates every chunk buffer in SharedArrayBuffers, which
-	// require an isolated context. Fail fast with a clear message instead of
-	// erroring later in the middle of chunk loading.
 	if (typeof self !== "undefined" && self.crossOriginIsolated !== true) {
 		throw new Error(
 			"b102 requires crossOriginIsolated. The host must send " +
@@ -54,23 +43,14 @@ async function main(): Promise<void> {
 	const worldName = getWorldNameFromUrl();
 	const bootName = serverName ?? worldName;
 
-	// /server/<nick> (networked multiplayer) or /world/<name> (solo, the
-	// authoritative room runs in this tab) boot the game; everything else
-	// shows the main menu. TestScene re-parses the URL and picks the mode.
 	if (!bootName) {
 		const menu = new MainMenu();
 		menu.mount(document.body);
 		return;
 	}
 
-	// Install the SIMD wasm noise backend (chunk generation itself runs in
-	// the terrain workers, which load it independently). Fire-and-forget:
-	// chunk generation never waits on this; failure keeps the JS backend.
 	void enableWasmNoise();
 
-	// PERF: route-split the game bundle — `/` (menu) never downloads
-	// TestScene → Player → NetworkManager → @colyseus/sdk + @babylonjs/lite.
-	// HUD styles ride along with the game chunk.
 	await Promise.all([
 		import("@/style/hud.css"),
 		import("@/style/crosshair-options.css"),

@@ -25,11 +25,6 @@ const TEMPERATE_BIOMES = new Set([
 	BIOME_ID.PINE_FOREST,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const WELL_REGION: RegionConfig = {
 	regionSize: 12,
 	magicA: 1323456789,
@@ -82,7 +77,6 @@ export class WellFeature implements IWorldFeature {
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 		const ground = b.ground(wx, wz);
 
-		// sunken water pool 3x3
 		b.box(
 			wx - 1,
 			ground - 2,
@@ -92,7 +86,6 @@ export class WellFeature implements IWorldFeature {
 			wz + 1,
 			BlockType.Water,
 		);
-		// stone rim
 		for (let dx = -2; dx <= 2; dx++) {
 			for (let dz = -2; dz <= 2; dz++) {
 				if (Math.abs(dx) === 2 || Math.abs(dz) === 2) {
@@ -101,7 +94,6 @@ export class WellFeature implements IWorldFeature {
 				}
 			}
 		}
-		// corner posts
 		for (const [dx, dz] of [
 			[-2, -2],
 			[2, -2],
@@ -110,10 +102,8 @@ export class WellFeature implements IWorldFeature {
 		]) {
 			b.column(wx + dx, ground + 2, wz + dz, 3, BlockType.RoughWood);
 		}
-		// cross beams
 		b.box(wx - 2, ground + 4, wz, wx + 2, ground + 4, wz, BlockType.RoughWood);
 		b.box(wx, ground + 4, wz - 2, wx, ground + 4, wz + 2, BlockType.RoughWood);
-		// little roof
 		b.box(
 			wx - 2,
 			ground + 5,

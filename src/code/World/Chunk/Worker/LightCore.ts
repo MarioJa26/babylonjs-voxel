@@ -1,19 +1,3 @@
-// ---------------------------------------------------------------------------
-// LightCore
-//
-// Pure, framework-free BFS implementations of runtime chunk-light
-// propagation.  Replaces the inline BFS code that previously ran on the
-// main thread inside Chunk.setBlock / addLight / removeLight /
-// updateLightFromNeighbors / cutSkyLightBelow / batchPropagateSkyLight /
-// reconcileSkyLightAcrossLoadedNeighbors / propagateDeferredLight.
-//
-// Designed to run inside a Web Worker but with no BabylonJS or other
-// browser-only deps so it can also be unit-tested on Node.
-//
-// Light tasks are routed to a single designated worker (worker index 0),
-// so there is never cross-worker contention on light_array writes.
-// Direct array reads/writes are used instead of Atomics.
-// ---------------------------------------------------------------------------
 
 import {
 	CHUNK_SIZE,
@@ -42,14 +26,6 @@ import {
 	WATER_BLOCK_ID,
 } from "./ChunkMesherConstants";
 
-// ---------------------------------------------------------------------------
-// DirtySlotSet — stamp-epoch bitmap backed by a touched list.  Replaces the
-// Set<number> scratch accumulators: Set.add() is relatively expensive and
-// per-call allocations show up in profiles.  clear() is O(touched), add()
-// is two array writes, iteration walks the touched list directly.
-// Safe because the light worker is single-threaded and each function
-// consumes the collection synchronously before the next clear().
-// ---------------------------------------------------------------------------
 
 export class DirtySlotSet {
 	private readonly stamps = new Uint8Array(MAX_HEADER_SLOTS);
@@ -89,7 +65,6 @@ export class DirtySlotSet {
 		};
 	}
 
-	// NEW: Zero-allocation direct iteration for engine-level hot paths
 	forEach(fn: (slot: number) => void): void {
 		const n = this.count;
 		const touched = this.touched;
@@ -99,18 +74,13 @@ export class DirtySlotSet {
 	}
 }
 
-// Reusable scratch for dirtySlots — avoids per-call allocation.
 const _dirtySlotsScratch = new DirtySlotSet();
 
-// ---------------------------------------------------------------------------
-// Layout constants
-// ---------------------------------------------------------------------------
 
 export const LIGHT_CHUNK_SIZE = CHUNK_SIZE;
 export const LIGHT_CHUNK_SIZE2 = CHUNK_SIZE2;
 export const LIGHT_CHUNK_SIZE3 = CHUNK_SIZE3;
 
-// Reusable face descriptors for lightBlockReconcile (size = 32, last = 31).
 const RECONCILE_FACES = [
 	{ dx: -1, dy: 0, dz: 0, axis: 0, selfEdge: 0, neighborEdge: 31, dir: -1 },
 	{ dx: 1, dy: 0, dz: 0, axis: 0, selfEdge: 31, neighborEdge: 0, dir: 1 },
@@ -123,10 +93,6 @@ const RECONCILE_FACES = [
 export const LIGHT_SKY_SHIFT = SKY_LIGHT_SHIFT;
 export const LIGHT_BLOCK_MASK = LIGHT_NIBBLE_MASK;
 
-// ---------------------------------------------------------------------------
-// Direction table — flattened for cache-friendly iteration.  Stride 6:
-//   dx, dy, dz, axis, dir, isDown
-// ---------------------------------------------------------------------------
 
 const LIGHT_DIRS_FLAT = new Int8Array([
 	1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 1, 0, 1, 1, 0, 0, -1, 0, 1, -1, 1, 0,
@@ -135,29 +101,16 @@ const LIGHT_DIRS_FLAT = new Int8Array([
 const LIGHT_DIR_STRIDE = 6;
 const LIGHT_DIR_COUNT = 6;
 
-// ---------------------------------------------------------------------------
-// LightQueue — flat, interleaved typed arrays; no per-node heap allocation.
-// ---------------------------------------------------------------------------
 
-// PERF: 64k nodes ≈ 768 KiB per queue pair — cheap insurance. The previous
-// 32k ring had no fullness check at all: wide removal cascades (ceiling placed
-// over a large cave) could wrap and silently overwrite unprocessed nodes,
-// leaving light stuck too high/low until some later reconcile happened to
-// revisit the area.
 const BFS_CAPACITY = 65536;
 
 class LightQueue {
-	// Queue nodes store the dense header slot, not the chunkId — the BFS
-	// only needs the slot to index the registry's flat bySlot array, which
-	// skips the bigint-hash Map lookup that used to run per node.
 	readonly slots = new Int32Array(BFS_CAPACITY);
 	readonly coords = new Int32Array(BFS_CAPACITY);
 	readonly levels = new Int32Array(BFS_CAPACITY);
 
 	head = 0;
 	tail = 0;
-	// Nodes dropped because the ring was full — surfaced (once per phase) by
-	// clear() so overflow degrades observably instead of silently.
 	dropped = 0;
 
 	get length(): number {
@@ -184,9 +137,6 @@ class LightQueue {
 		level: number,
 	): void {
 		if (this.length >= BFS_CAPACITY - 1) {
-			// Full: drop the NEW node rather than overwrite an unread one.
-			// Losing a fresh propagation delays an update; overwriting a queued
-			// removal corrupts already-computed state.
 			this.dropped++;
 			return;
 		}
@@ -201,14 +151,6 @@ class LightQueue {
 const Q_A = new LightQueue();
 const Q_B = new LightQueue();
 
-// Reusable seed buffers for lightSkyReconcile — hoisted to module level to
-// avoid per-call allocation (safe: single worker thread).
-//
-// PERF/CORRECTNESS: these used to be fixed at 6144 entries with silent
-// truncation — the border scans even returned early WITHOUT propagating the
-// seeds already collected, so open-sky chunks adjacent to fresh terrain lost
-// reconciliation work and relied on a later full-volume pass to heal. They now
-// grow geometrically on demand.
 const SEED_CAPACITY_INITIAL = 6144;
 let seedCapacity = SEED_CAPACITY_INITIAL;
 let seedSlots = new Int32Array(seedCapacity);
@@ -234,9 +176,6 @@ function ensureSeedCapacity(min: number): void {
 	seedCapacity = next;
 }
 
-// ---------------------------------------------------------------------------
-// Face / transparency tables
-// ---------------------------------------------------------------------------
 
 import {
 	FACE_ALL,
@@ -250,7 +189,6 @@ import {
 
 const GLASS_01_BLOCK_ID = 60;
 const GLASS_02_BLOCK_ID = 61;
-// Shared empty collection for early-return paths in the public entry points.
 const _emptyDirtySlots = new DirtySlotSet();
 
 const _lightEmissionLUT = (() => {
@@ -268,7 +206,6 @@ function getLightEmission(blockId: number): number {
 	return blockId >= 0 && blockId < 256 ? _lightEmissionLUT[blockId] : 0;
 }
 
-// LUT: index = axis * 2 + (dir >= 0 ? 0 : 1)
 const FACE_BIT_LUT = new Uint8Array([
 	FACE_PX,
 	FACE_NX,
@@ -282,55 +219,31 @@ function getFaceBit(axis: number, dir: number): number {
 	return FACE_BIT_LUT[axis * 2 + (dir >= 0 ? 0 : 1)];
 }
 
-// Closed-face mask cache — the lookup table is dense per (blockId << 8 |
-// state) and only a tiny fraction of entries are ever hit, so the cache
-// itself fits in a 1 MB typed array.
 const CLOSED_FACE_MASK_CACHE = (() => {
 	const cache = new Int16Array(1 << 16);
 	cache.fill(-1);
 	return cache;
 })();
 
-// Dense lookup indexed by blockId for O(1) cold-path resolution.
-// Default FACE_ALL (cube) — only transparent/air blocks differ.
 const QUICK_CLOSED_MASK = new Uint8Array(256).fill(FACE_ALL);
-QUICK_CLOSED_MASK[0] = 0; // Air
+QUICK_CLOSED_MASK[0] = 0;
 QUICK_CLOSED_MASK[WATER_BLOCK_ID] = 0;
 QUICK_CLOSED_MASK[LAVA_BLOCK_ID] = 0;
 QUICK_CLOSED_MASK[OIL_BLOCK_ID] = 0;
 QUICK_CLOSED_MASK[GLASS_01_BLOCK_ID] = 0;
 QUICK_CLOSED_MASK[GLASS_02_BLOCK_ID] = 0;
-QUICK_CLOSED_MASK[64] = 0; // GrassCross
-QUICK_CLOSED_MASK[66] = 0; // SavannahGrassCross
-QUICK_CLOSED_MASK[91] = 0; // Grass006Cross
-QUICK_CLOSED_MASK[94] = 0; // Torch
-QUICK_CLOSED_MASK[FIRE_BLOCK_ID] = 0; // Fire
+QUICK_CLOSED_MASK[64] = 0;
+QUICK_CLOSED_MASK[66] = 0;
+QUICK_CLOSED_MASK[91] = 0;
+QUICK_CLOSED_MASK[94] = 0;
+QUICK_CLOSED_MASK[FIRE_BLOCK_ID] = 0;
 
-/**
- * Conservative approximation of the original Chunk.getClosedFaceMaskForPacked
- * shape-based geometry.  A block is "closed" on a face if it has a solid
- * surface on that face.  The original implementation walks the block's
- * shape's boxes, transforms them by rotation/flip/slice, and tests
- * rectangle cover.  This port assumes default (cube) shapes for every
- * block and only varies for a small whitelist of air/water/glass.
- *
- * The BFS result is functionally equivalent for default-shaped blocks; for
- * custom-shaped blocks (slabs, stairs, fences, etc.) the path it took was
- * to defer to shape geometry which we're collapsing to "all faces closed".
- * For lighting this only over-eclipses — solid blocks cast slightly
- * stronger shadows than they did before, never less.  Players notice the
- * opposite less.
- *
- * If you need exact shape-based occlusion, replace this stub with the
- * shape-walking logic from Chunk.ts:1391 in a follow-up patch.
- */
 function getClosedFaceMaskForPacked(packed: number): number {
 	const cacheIndex = packed & 0xffff;
 	const cached = CLOSED_FACE_MASK_CACHE[cacheIndex];
 	if (cached !== -1) return cached;
 
 	const blockId = unpackBlockId(packed);
-	// Virtual glass/water/liquid variants inherit full transparency like the cube.
 	if (blockId >= 500) {
 		const source = Math.floor((blockId - 500) / 5) + 1;
 		if (
@@ -353,12 +266,6 @@ function getClosedFaceMaskForPacked(packed: number): number {
 	return quick;
 }
 
-/**
- * Populate the closed-face mask cache from a precomputed lookup table
- * (generated on the main thread using the full shape geometry).  Called
- * once after block shapes finish loading so that non-full blocks
- * (slabs, stairs, fences, etc.) get correct per-face transparency.
- */
 export function applyClosedFaceMaskLUT(lut: Uint8Array): void {
 	for (let i = 0; i < lut.length && i < CLOSED_FACE_MASK_CACHE.length; i++) {
 		CLOSED_FACE_MASK_CACHE[i] = lut[i];
@@ -370,9 +277,6 @@ function isTransparent(packed: number, axis: number, dir: number): boolean {
 	return (closedMask & getFaceBit(axis, dir)) === 0;
 }
 
-// ---------------------------------------------------------------------------
-// ChunkView / Registry
-// ---------------------------------------------------------------------------
 
 export type ChunkView = {
 	chunkId: bigint;
@@ -388,20 +292,12 @@ export type ChunkView = {
 	storageIsUint16: boolean;
 	hasPalette: boolean;
 	isLoaded: boolean;
-	/** Cached face-adjacent neighbor views. Index: 0=+X,1=-X,2=+Y,3=-Y,4=+Z,5=-Z */
 	neighborViews: (ChunkView | null)[];
 };
 
 export type ChunkViewRegistry = {
 	header: LightHeaderView;
-	/**
-	 * Views indexed by dense header slot (the pool's slot allocation is
-	 * sent to the worker in every Light* message). The BFS hot paths look
-	 * up views here with a single array index instead of a bigint-keyed
-	 * Map.get(). Size = MAX_HEADER_SLOTS; a slot is null when unassigned.
-	 */
 	bySlot: (ChunkView | null)[];
-	/** chunkId → view, for the rare chunkId-keyed entry points (unregister, neighbor linking). */
 	byChunkId: Map<bigint, ChunkView>;
 };
 
@@ -413,10 +309,6 @@ export function createRegistry(header: LightHeaderView): ChunkViewRegistry {
 	};
 }
 
-/**
- * Direction index constants matching neighborViews layout:
- *   0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z
- */
 const DIR_PX = 0;
 const DIR_NX = 1;
 const DIR_PY = 2;
@@ -424,10 +316,6 @@ const DIR_NY = 3;
 const DIR_PZ = 4;
 const DIR_NZ = 5;
 
-/**
- * Populate a ChunkView's neighborViews from the registry.
- * Also back-links this view into each found neighbor's neighborViews.
- */
 function linkNeighborViews(registry: ChunkViewRegistry, view: ChunkView): void {
 	const n = view.neighborViews;
 	const cx = view.chunkX;
@@ -440,7 +328,6 @@ function linkNeighborViews(registry: ChunkViewRegistry, view: ChunkView): void {
 	n[DIR_PZ] = registry.byChunkId.get(packCoords(cx, cy, cz + 1)) ?? null;
 	n[DIR_NZ] = registry.byChunkId.get(packCoords(cx, cy, cz - 1)) ?? null;
 
-	// Back-link: each neighbor points to this view in the opposite direction.
 	if (n[DIR_PX]) n[DIR_PX].neighborViews[DIR_NX] = view;
 	if (n[DIR_NX]) n[DIR_NX].neighborViews[DIR_PX] = view;
 	if (n[DIR_PY]) n[DIR_PY].neighborViews[DIR_NY] = view;
@@ -507,7 +394,6 @@ export function updateChunkBuffers(
 		light_array?: Uint8Array;
 	},
 ): void {
-	// Out-of-range slots read back undefined; the caller's falsy check covers them.
 	const view = registry.bySlot[headerSlot];
 	if (!view) return;
 	if (updates.block_array !== undefined) view.block_array = updates.block_array;
@@ -522,7 +408,6 @@ export function unregisterChunk(
 ): void {
 	const view = registry.byChunkId.get(chunkId);
 	if (view) {
-		// Null the slot entry so a stale slot can never alias a reused slot.
 		if (
 			view.headerSlot >= 0 &&
 			view.headerSlot < MAX_HEADER_SLOTS &&
@@ -530,12 +415,10 @@ export function unregisterChunk(
 		) {
 			registry.bySlot[view.headerSlot] = null;
 		}
-		// Null back-links from neighbors so they don't hold stale refs.
 		const n = view.neighborViews;
 		for (let d = 0; d < 6; d++) {
 			const nbr = n[d];
 			if (nbr) {
-				// Opposite direction: d ^ 1 swaps 0↔1, 2↔3, 4↔5
 				nbr.neighborViews[d ^ 1] = null;
 			}
 		}
@@ -543,12 +426,6 @@ export function unregisterChunk(
 	registry.byChunkId.delete(chunkId);
 }
 
-/**
- * If the cell at (x, y, z) in `view` touches a chunk border, look up the
- * adjacent chunk across that border and add its header slot to dirtySlots.
- * This ensures the neighbour's mesh is rebuilt with the updated lighting
- * at the shared face.
- */
 function addAdjacentBorderSlots(
 	dirtySlots: DirtySlotSet,
 	view: ChunkView,
@@ -581,17 +458,7 @@ function _tryAddNeighbour(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Per-view helpers — re-read the header row at the start of every BFS so
-// layout changes that happened mid-task (e.g. Uint8 → Uint16 promotion)
-// are always picked up.
-// ---------------------------------------------------------------------------
 
-/**
- * Read a packed block value at a flattened index.  The BFS hot loops always
- * have the flattened index in hand, so the x,y,z-computing variant was
- * removed — callers that once recomputed it now pass it directly.
- */
 function getViewBlockPackedAt(view: ChunkView, idx: number): number {
 	if (view.isUniform) return view.uniformBlockId;
 	if (!view.block_array) return 0;
@@ -613,12 +480,6 @@ function getSkyLight(view: ChunkView, idx: number): number {
 	return (view.light_array[idx] >> LIGHT_SKY_SHIFT) & LIGHT_BLOCK_MASK;
 }
 
-/**
- * Update a light byte if `next` strictly improves it.
- * `mask` is the bits of the other channel to preserve.
- * `shift` is the bit position of the channel we're writing.
- * Returns true when the byte was written.
- */
 function tryRaiseLightByte(
 	view: ChunkView,
 	idx: number,
@@ -651,12 +512,6 @@ function clearLightByte(view: ChunkView, idx: number, isSky: boolean): boolean {
 	return true;
 }
 
-// ---------------------------------------------------------------------------
-// BFS — processLightPropagationQueue
-//
-// Split by light channel (sky / block) so the invariant `isSkyLight` flag
-// never branches inside the hot loop; the shift/mask constants are baked in.
-// ---------------------------------------------------------------------------
 
 function processSkyQueue(
 	registry: ChunkViewRegistry,
@@ -684,12 +539,6 @@ function processSkyQueue(
 		const nodeIndex = queueIndex & queueMask;
 		const headerSlot = queueSlots[nodeIndex];
 
-		/*
-		 * Queue entries originate from registered ChunkViews, but a chunk can
-		 * be unregistered before a deferred queue is fully consumed. An
-		 * out-of-range slot reads back undefined, so one falsy check covers
-		 * both that and the null hole.
-		 */
 		const view = bySlot[headerSlot];
 
 		if (!view) {
@@ -727,8 +576,6 @@ function processSkyQueue(
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const sourceFiltersFullSun = filtersFullSunlight(sourceBlockId);
 		const sourceNeighbors = view.neighborViews;
-		// Same source voxel for all six directions: resolve its closed-face
-		// mask once instead of once per direction inside isTransparent.
 		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
@@ -804,10 +651,6 @@ function processSkyQueue(
 				targetZ = 0;
 			}
 
-			/*
-			 * Refresh before reading isLoaded. The cached layout may have
-			 * changed since this view was last visited.
-			 */
 			if (targetView !== view) {
 				if (targetView !== lastTargetView) {
 					lastTargetView = targetView;
@@ -823,10 +666,6 @@ function processSkyQueue(
 
 			const targetPacked = getViewBlockPackedAt(targetView, targetIndex);
 
-			/*
-			 * Filtered full sunlight can only travel downward or laterally
-			 * into another block that applies the same full-sun filter.
-			 */
 			let targetBlockId: number;
 
 			if (!isDown && sourceFiltersFullSun) {
@@ -840,10 +679,6 @@ function processSkyQueue(
 					continue;
 				}
 
-				/*
-				 * Needed later by the full-sun preservation rule. Decode here
-				 * once rather than decoding targetPacked twice.
-				 */
 				targetBlockId = unpackBlockId(targetPacked);
 			}
 
@@ -904,7 +739,6 @@ function processBlockQueue(
 		const y = (coord >> 5) & 0x1f;
 		const z = (coord >> 10) & 0x1f;
 
-		// Out-of-range slots read back undefined; the check below covers them.
 		const view = registry.bySlot[headerSlot];
 		if (!view) continue;
 		if (view !== lastRefreshedView) {
@@ -924,7 +758,6 @@ function processBlockQueue(
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const sourceEmits =
 			sourceBlockId < 256 && _lightEmissionLUT[sourceBlockId] > 0;
-		// Same source voxel for all six directions: resolve once.
 		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
@@ -1000,9 +833,6 @@ function processBlockQueue(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// BFS — removeLight
-// ---------------------------------------------------------------------------
 
 function processRemoveSkyQueue(
 	registry: ChunkViewRegistry,
@@ -1025,7 +855,6 @@ function processRemoveSkyQueue(
 		const cy = (coord >> 5) & 0x1f;
 		const cz = (coord >> 10) & 0x1f;
 
-		// Out-of-range slots read back undefined; the check below covers them.
 		const view = registry.bySlot[headerSlot];
 		if (!view) continue;
 		if (view !== lastRefreshedView) {
@@ -1042,7 +871,6 @@ function processRemoveSkyQueue(
 		isFirstDequeue = false;
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const srcFiltersFullSun = filtersFullSunlight(sourceBlockId);
-		// Same source voxel for all six directions: resolve once.
 		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
@@ -1158,7 +986,6 @@ function processRemoveBlockQueue(
 		const cy = (coord >> 5) & 0x1f;
 		const cz = (coord >> 10) & 0x1f;
 
-		// Out-of-range slots read back undefined; the check below covers them.
 		const view = registry.bySlot[headerSlot];
 		if (!view) continue;
 		if (view !== lastRefreshedView) {
@@ -1176,7 +1003,6 @@ function processRemoveBlockQueue(
 		const sourceBlockId = unpackBlockId(sourcePacked);
 		const sourceEmits =
 			sourceBlockId < 256 && _lightEmissionLUT[sourceBlockId] > 0;
-		// Same source voxel for all six directions: resolve once.
 		const sourceClosedMask = getClosedFaceMaskForPacked(sourcePacked);
 
 		for (
@@ -1257,9 +1083,6 @@ function processRemoveBlockQueue(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Public entry points
-// ---------------------------------------------------------------------------
 
 export function lightMutate(
 	registry: ChunkViewRegistry,
@@ -1270,13 +1093,11 @@ export function lightMutate(
 	oldPacked: number,
 	_newPacked: number,
 ): DirtySlotSet {
-	// Out-of-range slots read back undefined; the caller's falsy check covers them.
 	const view = registry.bySlot[headerSlot];
 	if (!view) return _emptyDirtySlots;
 	refreshLayout(registry, view);
 	if (!view.isLoaded) return _emptyDirtySlots;
 
-	// OPTIMIZATION: Bitwise shift instead of multiplication
 	const idx = x + (y << 5) + (z << 10);
 	_dirtySlotsScratch.clear();
 	const dirtySlots = _dirtySlotsScratch;
@@ -1341,7 +1162,6 @@ function removeLightAt(
 	dirtySlots: DirtySlotSet,
 	oldPacked?: number,
 ): void {
-	// OPTIMIZATION: Bitwise shift instead of multiplication
 	const idx = x + (y << 5) + (z << 10);
 	if (startLevel === 0) return;
 
@@ -1388,7 +1208,6 @@ function updateLightFromNeighborsAt(
 		: getBlockLight(view, selfIdx);
 	const targetBlockId2 = unpackBlockId(targetBlockPacked);
 	const targetFiltersFullSun = filtersFullSunlight(targetBlockId2);
-	// The target voxel is fixed for every direction: resolve its mask once.
 	const targetClosedMask = getClosedFaceMaskForPacked(targetBlockPacked);
 
 	let lastRefreshed: ChunkView = view;
@@ -1506,7 +1325,6 @@ export function addLightAt(
 	refreshLayout(registry, view);
 	level &= LIGHT_BLOCK_MASK;
 	if (level <= 0) return;
-	// OPTIMIZATION: Bitwise shift instead of multiplication
 	const idx = x + (y << 5) + (z << 10);
 	if (getBlockLight(view, idx) >= level) return;
 
@@ -1548,7 +1366,6 @@ function cutSkyLightBelowAt(
 	if (!targetView.isLoaded) return;
 
 	while (true) {
-		// OPTIMIZATION: Bitwise shift instead of multiplication
 		const tidx = tx + (ty << 5) + (tz << 10);
 		const belowBlockPacked = getViewBlockPackedAt(targetView, tidx);
 		if (!isTransparent(belowBlockPacked, 1, 1)) break;
@@ -1590,11 +1407,6 @@ function cutSkyLightBelowAt(
 	}
 }
 
-// Engine perf: border-reconcile path only (per chunk load/edit, never in the
-// BFS inner loop). Single shared body for the 3 axis cases: identical seed
-// logic, only the index formula and edge-coord slot differ. Count in/out as
-// a primitive (no allocation); module seed arrays used directly. Axis is
-// face-constant so the ternaries predict perfectly.
 function seedSkyEdgePair(
 	view: ChunkView,
 	neighbor: ChunkView,
@@ -1690,10 +1502,6 @@ export function lightSkyReconcile(
 
 	let seedCount = 0;
 
-	/*
-	 * Scan the chunk in flattened storage order. This avoids recomputing
-	 * x + y * size + z * size² from scratch for every voxel.
-	 */
 	for (let z = 0; z < size; z++) {
 		const zOffset = z << 10;
 		const zIsBorder = z === 0 || z === last;
@@ -1716,25 +1524,11 @@ export function lightSkyReconcile(
 					continue;
 				}
 
-				/*
-				 * Border voxels are always propagation seeds because a loaded
-				 * neighboring chunk may need reconciliation.
-				 */
 				let isSeed = yzIsBorder || x === 0 || x === last;
 
 				if (!isSeed) {
 					const threshold = sky - 1;
 
-					/*
-					 * Direct flattened-index checks avoid:
-					 * - six direction-table reads per neighbor
-					 * - coordinate additions
-					 * - six coordinate bounds checks
-					 * - repeated flattened-index reconstruction
-					 *
-					 * Preserve the original behavior by checking transparency
-					 * on the neighboring voxel with the +Y face convention.
-					 */
 					let neighborIdx = idx + 1;
 
 					if (
@@ -1825,13 +1619,6 @@ export function lightSkyReconcile(
 		}
 	}
 
-	/*
-	 * Reconcile each shared face. neighborViews uses:
-	 * 0=+X, 1=-X, 2=+Y, 3=-Y, 4=+Z, 5=-Z.
-	 *
-	 * RECONCILE_FACES is ordered -X,+X,-Y,+Y,-Z,+Z, so `faceIndex ^ 1`
-	 * produces the correct neighborViews index.
-	 */
 	for (let faceIndex = 0; faceIndex < 6; faceIndex++) {
 		const neighbor = view.neighborViews[faceIndex ^ 1];
 
@@ -1872,11 +1659,6 @@ export function lightSkyReconcile(
 	return propagateSkySeeds(registry, seedCount, dirtySlots);
 }
 
-// Engine perf: border-reconcile path only (per chunk load/edit, never in the
-// BFS inner loop). Shared body for one directed half of a block-light edge
-// pair (self->neighbor and neighbor->self differ only in direction sign).
-// Levels are read once per pair by the caller and passed in; Q_A push
-// coordinates place the edge value in the axis slot. No allocation.
 function tryReconcileOneDir(
 	srcView: ChunkView,
 	srcIdx: number,
@@ -1917,7 +1699,6 @@ export function lightBlockReconcile(
 ): DirtySlotSet {
 	_dirtySlotsScratch.clear();
 	const dirtySlots = _dirtySlotsScratch;
-	// Out-of-range slots read back undefined; the caller's falsy check covers them.
 	const view = registry.bySlot[headerSlot];
 	if (!view) return dirtySlots;
 	refreshLayout(registry, view);
@@ -2002,7 +1783,6 @@ export function propagateDeferred(
 ): DirtySlotSet {
 	_dirtySlotsScratch.clear();
 	const dirtySlots = _dirtySlotsScratch;
-	// Out-of-range slots read back undefined; the caller's falsy check covers them.
 	const view = registry.bySlot[headerSlot];
 	if (!view) return dirtySlots;
 	refreshLayout(registry, view);
@@ -2017,7 +1797,6 @@ export function propagateDeferred(
 		const x = (val >> 10) & 0x1f;
 		const y = (val >> 5) & 0x1f;
 		const z = val & 0x1f;
-		// OPTIMIZATION: Bitwise shift instead of multiplication
 		const idx = x + (y << 5) + (z << 10);
 		const level = (view.light_array[idx] >> skyShift) & 0xf;
 		if (

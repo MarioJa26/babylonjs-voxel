@@ -8,20 +8,11 @@ import {
 	type MachineRecord,
 } from "./MachineTypes";
 
-/**
- * Per-position machine state and its persistence.
- *
- * Mirrors `StationManager` (localStorage, version-tagged records, tolerant
- * validation). Singleplayer-first: the server has no machine simulation yet,
- * so the client owns the state. Breaking a machine should call
- * `forgetMachine` so no stale record lingers.
- */
 
 const STORAGE_KEY = "b102.machines.v1";
 
 export type DrillSpec = { level: number; ticksPerOre: number };
 
-/** Machine kind per block id, for the interaction switch and the runtime. */
 export const MACHINE_KIND_BY_BLOCK: Readonly<
 	Partial<Record<BlockType, MachineKind>>
 > = {
@@ -49,17 +40,15 @@ export const MACHINE_KIND_BY_BLOCK: Readonly<
 	[BlockType.Cable]: MachineKind.Cable,
 };
 
-/** Mining level and cycle time per drill block. */
 export const DRILL_SPECS: Readonly<Partial<Record<BlockType, DrillSpec>>> = {
 	[BlockType.BurnerDrill]: { level: 2, ticksPerOre: 40 },
 	[BlockType.IronDrill]: { level: 4, ticksPerOre: 20 },
 	[BlockType.DeepDrill]: { level: 8, ticksPerOre: 10 },
 };
 
-/** Ticks per belt hop per belt block (20 ticks = 1 s). */
 export const BELT_HOP_TICKS: Readonly<Partial<Record<BlockType, number>>> = {
-	[BlockType.WoodenBelt]: 10, // 2 items/s
-	[BlockType.IronBelt]: 5, // 4 items/s
+	[BlockType.WoodenBelt]: 10,
+	[BlockType.IronBelt]: 5,
 	[BlockType.WoodenBeltNorth]: 10,
 	[BlockType.WoodenBeltEast]: 10,
 	[BlockType.WoodenBeltSouth]: 10,
@@ -68,7 +57,6 @@ export const BELT_HOP_TICKS: Readonly<Partial<Record<BlockType, number>>> = {
 	[BlockType.IronBeltEast]: 5,
 	[BlockType.IronBeltSouth]: 5,
 	[BlockType.IronBeltWest]: 5,
-	// Splitters run at the wooden tier speed in v1.
 	[BlockType.Splitter]: 10,
 	[BlockType.SplitterNorth]: 10,
 	[BlockType.SplitterEast]: 10,
@@ -76,7 +64,6 @@ export const BELT_HOP_TICKS: Readonly<Partial<Record<BlockType, number>>> = {
 	[BlockType.SplitterWest]: 10,
 };
 
-/** Whether a belt block belongs to the iron tier (legacy or directional). */
 export function isIronBelt(blockId: number): boolean {
 	return (
 		blockId === BlockType.IronBelt ||
@@ -84,7 +71,6 @@ export function isIronBelt(blockId: number): boolean {
 	);
 }
 
-/** Facing encoded in a belt block. Universal belts are always facing 0. */
 export function beltFacingForBlock(blockId: number): Facing | null {
 	if (
 		blockId >= BlockType.WoodenBeltNorth &&
@@ -95,21 +81,17 @@ export function beltFacingForBlock(blockId: number): Facing | null {
 	if (blockId >= BlockType.IronBeltNorth && blockId <= BlockType.IronBeltWest) {
 		return (blockId - BlockType.IronBeltNorth) as Facing;
 	}
-	// The universal belt has no baked direction: its top arrow is the facing-0
-	// one, and the first rotate turns it into a directional variant.
 	if (blockId === BlockType.WoodenBelt || blockId === BlockType.IronBelt) {
 		return 0;
 	}
 	return null;
 }
 
-/** Block id for a belt tier at a facing (arrow baked into that direction). */
 export function beltBlockFor(iron: boolean, facing: Facing): number {
 	const first = iron ? BlockType.IronBeltNorth : BlockType.WoodenBeltNorth;
 	return first + facing;
 }
 
-/** Whether a block is any splitter form (universal or directional). */
 export function isSplitterBlock(blockId: number): boolean {
 	return (
 		blockId === BlockType.Splitter ||
@@ -117,7 +99,6 @@ export function isSplitterBlock(blockId: number): boolean {
 	);
 }
 
-/** Facing encoded in a splitter block. The universal splitter always faces 0. */
 export function splitterFacingForBlock(blockId: number): Facing | null {
 	if (blockId >= BlockType.SplitterNorth && blockId <= BlockType.SplitterWest) {
 		return (blockId - BlockType.SplitterNorth) as Facing;
@@ -126,18 +107,10 @@ export function splitterFacingForBlock(blockId: number): Facing | null {
 	return null;
 }
 
-/** Block id for a splitter at a facing. */
 export function splitterBlockFor(facing: Facing): number {
 	return BlockType.SplitterNorth + facing;
 }
 
-/**
- * Anchor cell of the splitter pair containing (x, y, z): a cell is the
- * partner when the cell to its left (relative to facing) is a same-facing
- * splitter, and the anchor otherwise. `blockIdAt` abstracts the lookup
- * (tracked map in the runtime/transfer paths, world blocks in UI paths).
- * Returns the position itself for non-splitter blocks.
- */
 export function splitterAnchorPos(
 	x: number,
 	y: number,
@@ -155,22 +128,11 @@ export function splitterAnchorPos(
 	return { x, y, z };
 }
 
-/**
- * Machine facing for a player looking along `yaw`.
- *
- * Camera forward is (sin yaw, cos yaw); facing 0 = -Z, 1 = +X, 2 = +Z,
- * 3 = -X. So yaw 0 is facing 2 and each quarter turn steps clockwise.
- */
 export function facingFromYaw(yaw: number): Facing {
 	const quarter = Math.round(yaw / (Math.PI / 2)) & 3;
 	return ((2 - quarter + 4) & 3) as Facing;
 }
 
-/**
- * Block id -> machine kind as a flat typed array (-1 = not a machine).
- * Scanning reads this once per cell; an indexed load beats a keyed object
- * lookup there.
- */
 const KIND_TABLE = (() => {
 	let maxId = 0;
 	for (const id of Object.keys(MACHINE_KIND_BY_BLOCK)) {
@@ -193,14 +155,9 @@ export function isMachineBlock(blockId: number): boolean {
 	return machineKindForBlock(blockId) !== undefined;
 }
 
-// ─── Store ───
 
 let allMachines: Map<string, MachineRecord> | null = null;
 
-/**
- * Serialized `"key":{...}` fragment per record. A flush re-stringifies only
- * records that changed since the last one; everything else is reused as-is.
- */
 const recordJson = new Map<string, string>();
 
 function cloneStack(stack: ItemStack | null): ItemStack | null {
@@ -209,7 +166,6 @@ function cloneStack(stack: ItemStack | null): ItemStack | null {
 		: { itemId: stack.itemId, stackSize: stack.stackSize };
 }
 
-/** Plain-field clone; much cheaper than structuredClone for this shape. */
 function cloneRecord(record: MachineRecord): MachineRecord {
 	const inputs: (ItemStack | null)[] = new Array(record.inputs.length);
 	for (let i = 0; i < inputs.length; i++)
@@ -289,7 +245,6 @@ function loadAll(): Map<string, MachineRecord> {
 	return allMachines;
 }
 
-/** True when in-memory records have not been written to localStorage yet. */
 let storageDirty = false;
 
 function serializeStore(): string {
@@ -317,14 +272,12 @@ function saveAll(): void {
 	}
 }
 
-/** Discard cached state. Test-only. */
 export function resetMachineStoreForTests(): void {
 	allMachines = null;
 	recordJson.clear();
 	storageDirty = false;
 }
 
-/** Read-through, creating an empty record if none exists. */
 export function getMachineRecord(
 	x: number,
 	y: number,
@@ -333,16 +286,9 @@ export function getMachineRecord(
 ): MachineRecord {
 	const saved = loadAll().get(posKey(x, y, z));
 	if (saved === undefined) return createMachineRecord(kind);
-	// Copy so callers never mutate the store in place.
 	return cloneRecord(saved);
 }
 
-/**
- * Update one record IN MEMORY only; call flushMachineStore to persist.
- *
- * Separated because saving each record individually serializes the whole
- * store per record - O(N^2) work for N records on every save cadence.
- */
 export function updateMachineRecord(
 	x: number,
 	y: number,
@@ -355,14 +301,12 @@ export function updateMachineRecord(
 	storageDirty = true;
 }
 
-/** Write every pending record update to localStorage in one pass. */
 export function flushMachineStore(): void {
 	if (!storageDirty) return;
 	storageDirty = false;
 	saveAll();
 }
 
-/** Update and persist immediately (interaction paths). */
 export function saveMachineRecord(
 	x: number,
 	y: number,
@@ -373,7 +317,6 @@ export function saveMachineRecord(
 	flushMachineStore();
 }
 
-/** Rotate a machine's facing and persist it. */
 export function rotateMachine(
 	x: number,
 	y: number,
@@ -386,22 +329,14 @@ export function rotateMachine(
 	return record.facing;
 }
 
-/** Called when a machine block is broken, so its record does not linger. */
 export function forgetMachine(x: number, y: number, z: number): void {
 	const k = posKey(x, y, z);
 	if (loadAll().delete(k)) {
 		recordJson.delete(k);
-		// Persisted with the next flush (runtime cadence / pagehide) instead of
-		// re-serializing the whole store per broken block.
 		storageDirty = true;
 	}
 }
 
-// ─── Machine index ───
-//
-// A flat list of every known machine position. Restored at startup so a
-// factory comes back without a chunk scan; the belt graph and power networks
-// are derived from it. Kept separate from the records so it stays tiny.
 
 const INDEX_KEY = "b102.machineIndex.v1";
 
@@ -412,7 +347,6 @@ export type SavedMachineIndexEntry = {
 	blockId: number;
 };
 
-/** Read a record without knowing its kind (used by the index restore). */
 export function peekMachineRecord(
 	x: number,
 	y: number,

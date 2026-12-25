@@ -51,16 +51,12 @@ export type BlockRaycastHit = {
 
 type FaceHit = { t: number; nx: number; ny: number; nz: number };
 
-/** Minimal ray shape (Lite has no core `Ray`). */
 type RayLike = { origin: Vec3; direction: Vec3; length: number };
 const FULL_BLOCK_UNKNOWN = 0;
 const FULL_BLOCK_NO = 1;
 const FULL_BLOCK_YES = 2;
 const _fullBlockBaseCache: number[] = [];
 
-// Capture-free module-level fence neighbor lookup — a fresh closure used to
-// be allocated for every fence voxel the DDA visited. The scratch keeps this
-// allocation-free per fence voxel, of which the DDA visits four neighbors.
 const _fenceNeighborScratch: BlockAndStateOut = { blockId: 0, blockState: 0 };
 
 function fenceNeighborIdLookup(wx: number, wy: number, wz: number): number {
@@ -69,7 +65,6 @@ function fenceNeighborIdLookup(wx: number, wy: number, wz: number): number {
 }
 
 const CUBE_SHAPE_INDEX = getCubeShapeIndex();
-/** All results are written into these shared objects — callers must not retain references across frames. */
 const _sharedHit: BlockRaycastHit = {
 	x: 0,
 	y: 0,
@@ -240,7 +235,6 @@ function isTargetableBlock(blockId: number): boolean {
 }
 
 function isFullBlockShape(blockId: number, blockState: number): boolean {
-	// Slice variants are never treated as full blocks in the original logic.
 	if (((blockState >> 3) & 7) !== 0) return false;
 
 	const cached = _fullBlockBaseCache[blockId] || FULL_BLOCK_UNKNOWN;
@@ -270,10 +264,6 @@ function isFullBlockShape(blockId: number, blockState: number): boolean {
 	return isFull;
 }
 
-/**
- * Ray–AABB slab intersection over a [tMin, tMax] segment.
- * Writes into _sharedFaceHit and returns it, or null on miss.
- */
 function intersectRayAabb(
 	ox: number,
 	oy: number,
@@ -300,7 +290,6 @@ function intersectRayAabb(
 		hitNy = 0,
 		hitNz = 0;
 
-	// X axis
 	{
 		const o = ox,
 			d = dx,
@@ -334,7 +323,6 @@ function intersectRayAabb(
 		}
 	}
 
-	// Y axis
 	{
 		const o = oy,
 			d = dy,
@@ -368,7 +356,6 @@ function intersectRayAabb(
 		}
 	}
 
-	// Z axis
 	{
 		const o = oz,
 			d = dz,
@@ -402,8 +389,6 @@ function intersectRayAabb(
 		}
 	}
 
-	// t0 starts at tMin and only rises, t1 starts at tMax and only falls, and
-	// each axis returns on t0 > t1, so t0 is already within [tMin, tMax] here.
 	_sharedFaceHit.t = t0;
 	_sharedFaceHit.nx =
 		hitNx !== 0 || hitNy !== 0 || hitNz !== 0 ? hitNx : fallbackNx;
@@ -439,8 +424,6 @@ function raycastShapeInVoxel(
 
 	let boxes: ShapeBounds[];
 	if (isFenceBlockId(blockId)) {
-		// Module-level lookup (no captures) — a fresh closure used to be
-		// allocated per fence voxel the DDA visited.
 		const mask = computeFenceNeighborMask(vx, vy, vz, fenceNeighborIdLookup);
 		boxes = getFenceDynamicShape(mask).boxes;
 	} else {
@@ -483,9 +466,6 @@ function raycastShapeInVoxel(
 	return _sharedFaceHit;
 }
 
-/**
- * DDA voxel traversal. Returns a shared hit object (valid until next call) or null.
- */
 function raycastFirstBlock(
 	player: Player,
 	shouldHit: (x: number, y: number, z: number, blockId: number) => boolean,
@@ -653,10 +633,6 @@ function raycastFirstTerrainBlock(
 	let nz = 0;
 
 	while (true) {
-		// Preserve the original tie-breaking behavior from traceRayDda:
-		// X only wins with strict X < Y and X < Z.
-		// Y only wins with strict Y < Z in the else branch.
-		// Z wins ties.
 		if (tMaxX < tMaxY) {
 			if (tMaxX < tMaxZ) {
 				x += stepX;
@@ -771,18 +747,8 @@ function raycastFirstBoatBlock(
 	return hasHit ? _sharedBestBoatHit : null;
 }
 
-// Half-diagonal of the 32³ local chunk box (sqrt(3) * 16) — used to bound
-// the chunk in world space without per-corner transforms.
 const BOAT_CHUNK_HALF_DIAG = Math.sqrt(3) * (Chunk.SIZE / 2);
 
-/**
- * Cheap world-space bounding-sphere reject that runs before the per-chunk
- * matrix inverse + local DDA in raycastSingleBoatChunk: transforms the
- * chunk's local box center by the (already-computed, free to read) world
- * matrix and tests the squared distance against (ray length + scaled
- * half-diagonal)². Rejects far-away boats with ~30 flops instead of a
- * matrix inverse.
- */
 function isBoatChunkInReach(ray: RayLike, boatChunk: BoatChunk): boolean {
 	const wm = boatChunk.visualRoot.worldMatrix;
 	const cx = boatChunk.center.x;
@@ -826,10 +792,6 @@ function isBoatChunkInReach(ray: RayLike, boatChunk: BoatChunk): boolean {
 	return dx * dx + dy * dy + dz * dz <= radius * radius;
 }
 
-// PERF: persistent per-raycast state for the boat-chunk DDA visitor. The
-// ~90-line visit callback used to be a fresh closure allocated on every boat
-// raycast (every frame while any boat is targetable) — same no-capture
-// pattern as the fence neighbor lookup in raycastShapeInVoxel.
 type BoatShouldHitFn = (
 	x: number,
 	y: number,
@@ -976,12 +938,6 @@ function raycastSingleBoatChunk(
 	);
 	addVec3InPlace(_sharedLocalOrigin, center);
 
-	/*
-	 * Keep the inverse-transformed direction unnormalized.
-	 * This preserves t in world-ray units, so ray.length remains valid.
-	 * Normalizing here changes the t scale and can make boat hits compare
-	 * incorrectly against terrain hits.
-	 */
 	transformNormalVec3ToRef(ray.direction, _sharedInvMatrix, _sharedLocalDir);
 
 	if (lengthSqVec3(_sharedLocalDir) <= 1e-8) return false;
@@ -1053,22 +1009,11 @@ function raycastSingleBoatChunk(
 	return _boatVisitState.hit;
 }
 
-// ─── Public API ──────────────────────────────────────────────────────────────
 
 export function pickTarget(player: Player): BlockRaycastHit | null {
 	return raycastFirstBlock(player, (_x, _y, _z, id) => isTargetableBlock(id));
 }
 
-/**
- * Returns the dropped item the player is currently looking at (crosshair ray),
- * or null. Picks the closest item whose AABB is hit by the look ray within
- * `REACH_DISTANCE`. Used by `Player.use()` (the E key) so the targeted item —
- * not merely the nearest one — is picked up.
- *
- * Server-authoritative (remote) items are limited to `ITEM_PICKUP_MAX_REACH`
- * because anything beyond that distance is guaranteed to be rejected by the
- * server's pickup-radius validation.
- */
 export function pickDroppedItem(player: Player): DroppedItem | null {
 	const ray = getForwardRay(player, REACH_DISTANCE);
 	const ox = ray.origin.x,
@@ -1083,9 +1028,6 @@ export function pickDroppedItem(player: Player): DroppedItem | null {
 
 	for (const item of DroppedItem.activeItems) {
 		if (item.isRemote) {
-			// Cheap reject before the AABB test: remote items can never be
-			// picked beyond ITEM_PICKUP_MAX_REACH (ray direction is
-			// normalized, so the dot product is world-space distance).
 			const c = item.position;
 			const toX = c.x - ox;
 			const toY = c.y - oy;
@@ -1132,12 +1074,6 @@ export function pickWaterTarget(player: Player): BlockRaycastHit | null {
 	return raycastFirstBlock(player, (_x, _y, _z, id) => id === BlockType.Water);
 }
 
-/**
- * First liquid block (any liquid, any level) along the look ray, or null.
- * Like `pickWaterTarget`, this ignores non-liquid blocks in front — callers
- * that must respect intervening terrain should compare `t` against
- * `pickTarget`'s result (as the bucket actions do).
- */
 export function pickLiquidTarget(player: Player): BlockRaycastHit | null {
 	return raycastFirstBlock(player, (_x, _y, _z, id) => isLiquidBlockId(id));
 }
@@ -1147,7 +1083,6 @@ export function pickBlock(player: Player): number | null {
 	return hit ? hit.blockId : null;
 }
 
-/** Returns placement grid position (face-adjacent block), or null. */
 export function getPlacementPosition(player: Player): Vec3 | null {
 	const hit = raycastFirstBlock(player, (_x, _y, _z, id) =>
 		isTargetableBlock(id),

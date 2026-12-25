@@ -28,22 +28,14 @@ import { FALL_DAMAGE_PER_BLOCK, FALL_DAMAGE_THRESHOLD } from "./MobConfig";
 
 const GRAVITY = -18;
 
-/** Radians of walk-swing phase accumulated per meter of travel. */
 const WALK_STRIDE_FACTOR = 2.0;
-/** Phase decay rate (per second) when idle. */
 const WALK_PHASE_DECAY = 6.0;
 
-/** Blocks: chase starts inside this radius of the player. */
 const DEFAULT_AGGRO_RADIUS = 16;
-/** Blocks: chase breaks beyond this radius (hysteresis vs aggro). */
 const DEFAULT_DEAGGRO_RADIUS = 32;
-/** Seconds between melee swings. */
 const DEFAULT_ATTACK_INTERVAL = 1.0;
-/** Sun-up threshold: daylight burn runs while the sun is above this. */
 const DAYLIGHT_SUN_UP = -0.12;
-/** Baked skylight at the head cell that counts as "open sky" for burning. */
 const DAYLIGHT_OPEN_SKY = 12;
-/** Daylight burn damage per second (silent death — no drops). */
 const DAYLIGHT_BURN_DPS = 2;
 
 const MAX_SAFE_LEDGE_DROP = 3;
@@ -58,9 +50,6 @@ const WATER_HORIZONTAL_DAMPING = 2.0;
 const WATER_VERTICAL_DAMPING = 3.3;
 const SWIM_BUOYANCY = 6.0;
 
-// PERF: shared scratch for the cliff-guard column scan. Each scan probes up to
-// LEDGE_WATER_SCAN_DEPTH voxels; the result is consumed within the iteration,
-// so one object keeps the scan allocation-free.
 const _ledgeScratch: ResolvedBlock = {
 	blockId: 0,
 	blockState: 0,
@@ -74,18 +63,6 @@ const enum HostileMobState {
 	Chase,
 }
 
-/**
- * Hostile mob base — the player-hunting counterpart to NeutralMob.
- *
- * Singleplayer simulation: wanders at night, chases the player inside its
- * aggro radius, and melees with its WEAPON's reach/damage (see WeaponStats —
- * never hardcoded per mob). Burns silently in daylight under open sky.
- * Undead don't breathe, so there is no drowning; water only slows them.
- *
- * Multiplayer rendering/positioning is server-authoritative (RemoteMobManager
- * + MobSimulation); this class is the singleplayer body plus the shared
- * movement tuning the server mirrors.
- */
 export abstract class HostileMob extends BaseMob {
 	abstract readonly mobType: string;
 	abstract readonly CHUNK_ENTITY_TYPE: string;
@@ -94,13 +71,8 @@ export abstract class HostileMob extends BaseMob {
 	#stateTimer = 0;
 	#attackCooldown = 0;
 	#chasePathTimer = 0;
-	// True while pursuing a target (arms-up attack pose). Drives the pose
-	// through onAttackPoseChanged; transitions only.
 	#attackHolding = false;
 
-	// PERF: cliff-guard result cache (see #hasLethalDropAhead). A moving mob
-	// re-probes the same column for ~30 frames while a full scan costs up to
-	// 13 mutation-layer resolves per call.
 	#ledgePx = 0x7fffffff;
 	#ledgeFeetY = 0x7fffffff;
 	#ledgePz = 0x7fffffff;
@@ -117,10 +89,8 @@ export abstract class HostileMob extends BaseMob {
 	abstract configureChunkLoader(scene: SceneContext): void;
 	abstract getWanderSpeed(): number;
 	abstract onDeath(): void;
-	/** Push the mob's current transform into its instance pool slots. */
 	protected abstract syncToInstances(): void;
 
-	/** Equipped weapon item id (virtual ids allowed) — drives reach+damage. */
 	protected getWeaponId(): number | undefined {
 		return undefined;
 	}
@@ -133,16 +103,10 @@ export abstract class HostileMob extends BaseMob {
 	protected getAttackIntervalSec(): number {
 		return DEFAULT_ATTACK_INTERVAL;
 	}
-	/** False opts out of daylight burning (for future nether-style mobs). */
 	protected getBurnsInDaylight(): boolean {
 		return true;
 	}
 
-	/**
-	 * Fires when the mob starts/stops pursuing a target. Subclasses override
-	 * to swap visuals (e.g. raised-arm attack pose). Only fires on
-	 * transitions, never every tick.
-	 */
 	protected onAttackPoseChanged(_attacking: boolean): void {}
 
 	#setAttackHolding(holding: boolean): void {
@@ -231,11 +195,6 @@ export abstract class HostileMob extends BaseMob {
 		return this.#inWaterCached;
 	}
 
-	/**
-	 * Daylight burn check: sun above the horizon and open sky over the
-	 * mob's head. Uses the same sun vector the sky renderer writes, so
-	 * burning always agrees with the visible sky.
-	 */
 	#isExposedToDaylight(pos: Vec3): boolean {
 		if (GLOBAL_VALUES.skyLightDirection.y > DAYLIGHT_SUN_UP) return false;
 		const light = getLightByWorldCoords(
@@ -246,7 +205,6 @@ export abstract class HostileMob extends BaseMob {
 		return ((light >> 4) & 0xf) >= DAYLIGHT_OPEN_SKY;
 	}
 
-	/** Valid combat target: a set, non-creative player position. */
 	#acquireTarget(): Vec3 | null {
 		const playerPosition = this.playerPosition;
 		if (playerPosition === null) return null;
@@ -264,8 +222,6 @@ export abstract class HostileMob extends BaseMob {
 		const pos = this.bodyPosition;
 		const velocity = this.bodyVelocity;
 
-		// Daylight burn ticks before anything else: dawn clears the night's
-		// leftovers even mid-chase. Burn deaths are silent (no drops).
 		if (this.getBurnsInDaylight() && this.#isExposedToDaylight(pos)) {
 			if (this.applySilentDamage(DAYLIGHT_BURN_DPS * dt)) {
 				playMobDeath(pos.x, pos.y, pos.z);
@@ -293,7 +249,6 @@ export abstract class HostileMob extends BaseMob {
 			if (chasing) {
 				this.#state = HostileMobState.Chase;
 				this.facingAngle = Math.atan2(dx, dz);
-				// Arms up for the whole pursuit, not just the final swing.
 				this.#setAttackHolding(true);
 
 				const weaponId = this.getWeaponId();
@@ -301,7 +256,6 @@ export abstract class HostileMob extends BaseMob {
 				const horizontalSq = dx * dx + dz * dz;
 
 				if (horizontalSq <= range * range && Math.abs(dy) <= 2.5) {
-					// In reach: hold and swing on cooldown.
 					velocity.x = 0;
 					velocity.z = 0;
 					if (this.#path.length !== 0) {
@@ -328,8 +282,6 @@ export abstract class HostileMob extends BaseMob {
 			this.#pathIndex = 0;
 		}
 
-		// Losing the target for any reason (deaggro, lost position,
-		// creative toggle) drops the attack pose.
 		if (!chasing) this.#setAttackHolding(false);
 
 		if (!chasing && !inWater) {
@@ -363,7 +315,6 @@ export abstract class HostileMob extends BaseMob {
 			}
 		}
 
-		// Vertical: undead wade — float toward the surface, never drown.
 		if (inWater) {
 			velocity.y += WATER_GRAVITY * dt;
 			const targetCenterY =
@@ -397,8 +348,6 @@ export abstract class HostileMob extends BaseMob {
 		const moveY = velocity.y * dt;
 		let moveZ = velocity.z * dt;
 
-		// Cliff guard: never walk into drops deeper than MAX_SAFE_LEDGE_DROP,
-		// chasing or wandering alike — the mob stops and turns instead.
 		if (
 			!inWater &&
 			wasGrounded &&
@@ -490,30 +439,20 @@ export abstract class HostileMob extends BaseMob {
 		if (this.commitTick(dt)) return;
 	}
 
-	/** One melee swing against the tracked player. */
 	#strikePlayer(weaponId: number | undefined): void {
 		const player = Map1.mainPlayer;
 		if (!player || player.stats.gamemode === Gamemodes.Creative) return;
 		const pp = player.position;
 		const dx = pp.x - this.bodyPosition.x;
 		const dz = pp.z - this.bodyPosition.z;
-		// Re-verify against the live player body (the tracked position may
-		// lag by a tick) with a small tolerance over the weapon's reach.
 		const range = getMeleeRange(weaponId) + 0.3;
 		if (dx * dx + dz * dz > range * range) return;
 		if (Math.abs(pp.y - this.bodyPosition.y) > 3) return;
 		const damage = getMeleeDamage(weaponId);
-		// Blood blows back toward the mob (opposite the hit facing) so the
-		// spray stays in front of the camera instead of past it.
 		playMobDamageDirected(pp.x, pp.y, pp.z, damage, -dx, -dz);
 		player.stats.takeDamage(damage);
 	}
 
-	/**
-	 * Chase steering: direct pursuit nearby, short rebuilt paths at range
-	 * so walls don't pin the mob. Falls back to direct steering when no
-	 * path slot is free.
-	 */
 	#chaseMove(
 		dt: number,
 		pos: Vec3,
@@ -551,19 +490,6 @@ export abstract class HostileMob extends BaseMob {
 		this.bodyVelocity.z = dz * invDist * speed;
 	}
 
-	/**
-	 * Cliff guard: true when the ground at the mob's next horizontal step
-	 * falls away more than MAX_SAFE_LEDGE_DROP below its feet.
-	 *
-	 * PERF: result cache keyed by probe column + the blockRevisions of the
-	 * chunks covering the scan column (feetY down to feetY -
-	 * LEDGE_WATER_SCAN_DEPTH spans at most two 32-tall chunks). Any terrain
-	 * edit bumps blockRevision, and unload/load transitions flip
-	 * isLoaded/hasVoxelData (reads degrade to revision -1), so cache hits
-	 * reproduce the uncached scan exactly. The only uncovered input is
-	 * boat-deck motion, which can only yield water columns (scanned safe)
-	 * and self-corrects on the next column change.
-	 */
 	#hasLethalDropAhead(pos: Vec3, moveX: number, moveZ: number): boolean {
 		const stepLenSq = moveX * moveX + moveZ * moveZ;
 		if (stepLenSq <= 0) return false;
@@ -607,7 +533,6 @@ export abstract class HostileMob extends BaseMob {
 		return result;
 	}
 
-	/** Uncached cliff-guard column scan; see #hasLethalDropAhead. */
 	#scanLedgeDropAhead(px: number, feetY: number, pz: number): boolean {
 		const solidScanDepth = MAX_SAFE_LEDGE_DROP + LEDGE_SCAN_SLACK;
 		for (let dy = 0; dy <= solidScanDepth; dy++) {

@@ -47,9 +47,6 @@ export type CustomBoatOptions = {
 	blockCount?: number;
 	boatChunk?: BoatChunk;
 
-	/**
-	 * BoatChunk-local coordinates of the wheel/BoatCreator block.
-	 */
 	helmLocal?: Vec3;
 };
 
@@ -60,7 +57,6 @@ type SerializedBoatChunk = {
 		y: number;
 		z: number;
 	};
-	/** Factory machines built on the boat (they move and save with it). */
 	machines?: BoatMachineSnapshot[];
 };
 
@@ -106,20 +102,10 @@ export class CustomBoat implements IUsable {
 	static readonly #boatCullDistSq =
 		(SETTING_PARAMS.RENDER_DISTANCE * Chunk.SIZE * 2) ** 2;
 
-	/**
-	 * Packed xyz neighbor offsets. This avoids allocating an array and six
-	 * tuples every time a boat block is changed.
-	 */
 	static readonly #neighborOffsets = new Int8Array([
 		1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1,
 	]);
 
-	/**
-	 * Shared synchronous provider result.
-	 *
-	 * Dynamic block consumers must read this object immediately and must not
-	 * retain the reference.
-	 */
 	static readonly #sampleScratch: DynamicBlockSample = {
 		blockId: 0,
 		blockState: 0,
@@ -168,25 +154,13 @@ export class CustomBoat implements IUsable {
 
 	#ignoredDynamicBlockProviders = new Set<symbol>();
 
-	/**
-	 * BoatChunk-local coordinates of the helm block.
-	 */
 	#helmLocal: Vec3 | null = null;
 
-	/**
-	 * BoatChunk-local Y coordinate of the top of the occupied deck.
-	 */
 	#deckTopLocalY = Number.NEGATIVE_INFINITY;
 
-	/**
-	 * Mount owns these object references, so they are updated in place.
-	 */
 	#helmMountOffset = vec3Zero();
 	#helmMountRot = Quaternion.Identity();
 
-	/**
-	 * Reused by every world voxel query made by this boat.
-	 */
 	#worldQueryOptions: DynamicBlockQueryOptions = {
 		ignoredDynamicBlockProviders: this.#ignoredDynamicBlockProviders,
 	};
@@ -666,8 +640,6 @@ export class CustomBoat implements IUsable {
 
 		material.diffuseColor = [0.8, 0.6, 0.2];
 
-		// It must remain rendered for the GPU picking buffer, but it should
-		// not be visible to the player.
 		material.alpha = 0;
 
 		hull.material = material;
@@ -742,10 +714,6 @@ export class CustomBoat implements IUsable {
 		setVec3(points[8], centerX + innerX, localY, centerZ + innerZ);
 	}
 
-	/**
-	 * Refreshes the cached total yaw and trigonometric values without
-	 * allocating a temporary result object.
-	 */
 	#ensureTotalYawCache(): void {
 		const totalYaw = this.#currentYaw + this.#customVisualLocalYaw;
 
@@ -901,9 +869,6 @@ export class CustomBoat implements IUsable {
 		this.#voxelCollider.syncDebugMesh(boatPosition);
 	}
 
-	/**
-	 * Applies vertical buoyancy without constructing temporary force vectors.
-	 */
 	#applyVerticalBuoyancyForce(
 		forceY: number,
 		worldX: number,
@@ -973,7 +938,6 @@ export class CustomBoat implements IUsable {
 
 		this.#angularVelocity.y *= 0.985;
 
-		// Pitch and roll are not currently integrated into the boat transform.
 		this.#angularVelocity.x = 0;
 		this.#angularVelocity.z = 0;
 

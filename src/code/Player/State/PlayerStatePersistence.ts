@@ -10,11 +10,6 @@ import type { Player } from "../Player";
 import type { SavedPlayerStats } from "./PlayerStats";
 
 export interface PlayerPersistenceOptions {
-	/**
-	 * Save/restore the player position from localStorage. Enabled unless
-	 * explicitly disabled - multiplayer passes false, where the server is
-	 * position-authoritative (the inventory is still persisted client-side).
-	 */
 	readonly persistPosition?: boolean;
 }
 
@@ -33,8 +28,6 @@ export class PlayerStatePersistence {
 	private static readonly CHUNK_SAVE_NOW_BATCH_SIZE = 64;
 
 	private lastPositionSaveMs = 0;
-	// PERF: update() runs every frame but only saves every 15 s — gate the
-	// Date.now() check to ~4 Hz instead of per-frame.
 	private lastCheckMs = 0;
 	private inventoryObserver: any = null;
 	private sceneDisposeObserver: any = null;
@@ -59,7 +52,6 @@ export class PlayerStatePersistence {
 		this.setupPersistence();
 	}
 
-	/** Per-world storage key, e.g. `b102.world.My World.playerPosition.v1`. */
 	private storageKey(baseKey: string): string {
 		return worldLocalStorageKey(this.worldName, baseKey);
 	}
@@ -160,7 +152,6 @@ export class PlayerStatePersistence {
 	}
 
 	private savePosition(): void {
-		// Undefined means enabled; only an explicit false disables it.
 		if (this.options.persistPosition === false) return;
 		if (this.isDisposed || typeof window === "undefined") return;
 		if (this.player.playerVehicle.isMovementLocked) return;
@@ -187,20 +178,16 @@ export class PlayerStatePersistence {
 				JSON.stringify(inventoryState),
 			);
 
-			// Equipment lives outside the grid, so it needs its own record. Written
-			// alongside the inventory to keep it on the same undebounced path.
 			window.localStorage.setItem(
 				this.storageKey(PlayerStatePersistence.PLAYER_EQUIPMENT_STORAGE_KEY),
 				JSON.stringify(this.player.playerHud.equipment.getSavedState()),
 			);
 
-			// Mod loadout is player state too: same record style, same path.
 			window.localStorage.setItem(
 				this.storageKey(PlayerStatePersistence.PLAYER_MODS_STORAGE_KEY),
 				JSON.stringify(this.player.mods.getSavedState()),
 			);
 
-			// Secure container: the items that survive death.
 			window.localStorage.setItem(
 				this.storageKey(PlayerStatePersistence.PLAYER_SECURE_STORAGE_KEY),
 				JSON.stringify(this.player.playerHud.secureContainer.getSavedState()),
@@ -292,7 +279,6 @@ export class PlayerStatePersistence {
 			const raw = window.localStorage.getItem(
 				this.storageKey(PlayerStatePersistence.PLAYER_EQUIPMENT_STORAGE_KEY),
 			);
-			// Absent is the normal case for a pre-armour save, not an error.
 			if (!raw) return;
 
 			this.player.playerHud.equipment.restoreSavedState(JSON.parse(raw));
@@ -309,7 +295,6 @@ export class PlayerStatePersistence {
 			const raw = window.localStorage.getItem(
 				this.storageKey(PlayerStatePersistence.PLAYER_MODS_STORAGE_KEY),
 			);
-			// Absent is the normal case for a first run (starter mods remain).
 			if (!raw) return;
 
 			if (!this.player.mods.restoreSavedState(JSON.parse(raw))) {

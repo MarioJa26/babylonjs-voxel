@@ -26,9 +26,6 @@ const CHICKEN_STATS = getMobStats(MobTypeId.Chicken);
 const CHICKEN_DEFAULT_HP = CHICKEN_STATS.hp;
 const CHICKEN_WANDER_SPEED = CHICKEN_STATS.speed;
 
-// Chicken anatomy: body + head + beak + two wings + two legs. Every chicken
-// renders through this ONE shared thin-instanced mesh (1 draw call total).
-// UVs reference the editable skin layout in MobSkin.ts.
 const CHICKEN_PARTS: readonly MobPartSpec[] = [
 	{
 		width: 0.5,
@@ -97,7 +94,6 @@ const CHICKEN_PARTS: readonly MobPartSpec[] = [
 	},
 ];
 
-// Collider spans the whole animal so feet rest exactly on the ground.
 export const CHICKEN_HIT_HALF = { x: 0.31, y: 0.45, z: 0.3 };
 const CHICKEN_BODY_HALF_SIZE = vec3(
 	CHICKEN_HIT_HALF.x,
@@ -105,8 +101,6 @@ const CHICKEN_BODY_HALF_SIZE = vec3(
 	CHICKEN_HIT_HALF.z,
 );
 
-// Hip pivot Y: legs span y ∈ [-0.45, -0.2]; the body underside is at y = -0.2,
-// so the leg-body joint (rotation pivot) sits at y = -0.2.
 const CHICKEN_HIP_PIVOT_Y = -0.2;
 const CHICKEN_WALK_AMP = 0.7;
 
@@ -117,7 +111,6 @@ function getBodyPool(): MobInstancePool {
 		name: "chickenInstances",
 		parts: CHICKEN_PARTS,
 		skinPath: MOB_CHICKEN_SKIN_PATH,
-		// Instance colors required: walk phase is packed into the alpha channel.
 		instanceColors: true,
 		tint: Color3.White(),
 		hipPivotY: CHICKEN_HIP_PIVOT_Y,
@@ -126,8 +119,6 @@ function getBodyPool(): MobInstancePool {
 	return bodyPool;
 }
 
-/** Shared instance pool — remote (server-authoritative) chickens render
- * through the same textured instanced mesh as local ones. */
 export function getChickenInstancePool(): MobInstancePool {
 	return getBodyPool();
 }
@@ -144,9 +135,6 @@ export class Chicken extends NeutralMob {
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
 
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 
 	constructor(
@@ -165,9 +153,6 @@ export class Chicken extends NeutralMob {
 
 		this.setPosition(x, y, z);
 
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -232,7 +217,6 @@ export class Chicken extends NeutralMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

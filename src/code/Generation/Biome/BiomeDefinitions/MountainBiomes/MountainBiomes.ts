@@ -1,26 +1,24 @@
-// MountainBiomes.ts
 import { BlockType } from "@/code/World/Texture/BlockType";
 import { GenerationParams } from "../../../NoiseAndParameters/GenerationParams";
 import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
 import { CONIFER_TREE } from "./MountainTrees";
 
-// ── Mountain / Highland Biomes ────────────────────────────────────────────────
 
 export const ALPINE_MEADOW: Biome = {
 	id: BIOME_ID.ALPINE_MEADOW,
 	name: "Alpine_Meadow",
-	topBlock: BlockType.Grass001, // alpine grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: BlockType.Grass001,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.08, // sparse conifers at treeline
-	grassDensity: 0.3, // lush alpine grass
-	beachBlock: 46, // rocky shore
-	seafloorBlock: 46, // rocky seafloor
+	treeDensity: 0.08,
+	grassDensity: 0.3,
+	beachBlock: 46,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.5,
 	persistence: 0.25,
-	heightExponent: 1.9, // sharper alpine peaks
+	heightExponent: 1.9,
 	terrainHeightBase: GenerationParams.SEA_LEVEL + 55,
 	terrainHeightAmplitude: 67,
 	pvNoiseScale: 0.6,
@@ -35,21 +33,21 @@ export const ALPINE_MEADOW: Biome = {
 export const ROCKY_HIGHLANDS: Biome = {
 	id: BIOME_ID.ROCKY_HIGHLANDS,
 	name: "Rocky_Highlands",
-	topBlock: BlockType.RockyTerrain02, // rocky ground cover
-	undergroundBlock: 1, // stone
-	stoneBlock: 1, // stone
+	topBlock: BlockType.RockyTerrain02,
+	undergroundBlock: 1,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.01,
-	grassDensity: 0.05, // almost no vegetation
-	beachBlock: BlockType.GrayRocks, // gray rock shoreline
-	seafloorBlock: BlockType.GrayRocks, // gray rock floor
+	grassDensity: 0.05,
+	beachBlock: BlockType.GrayRocks,
+	seafloorBlock: BlockType.GrayRocks,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.4,
 	persistence: 0.4,
-	heightExponent: 3.4, // jagged rocky terrain
+	heightExponent: 3.4,
 	terrainHeightBase: GenerationParams.SEA_LEVEL + 60,
 	terrainHeightAmplitude: 90,
-	pvNoiseScale: 1.9, // high detail for rocky texture
+	pvNoiseScale: 1.9,
 	erosionNoiseScale: 0.8,
 
 	getTreeForBlock(): TreeDefinition | null {
@@ -60,22 +58,22 @@ export const ROCKY_HIGHLANDS: Biome = {
 export const MESA_PLATEAU: Biome = {
 	id: BIOME_ID.MESA_PLATEAU,
 	name: "Mesa_Plateau",
-	topBlock: BlockType.TerracottaBlock, // terracotta surface
-	undergroundBlock: BlockType.TerracottaBlock, // layered terracotta
-	stoneBlock: 1, // stone
+	topBlock: BlockType.TerracottaBlock,
+	undergroundBlock: BlockType.TerracottaBlock,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.03, // very sparse dry grass
-	beachBlock: BlockType.GravellySand, // sandy/gravelly shore
-	seafloorBlock: BlockType.TerracottaBlock, // terracotta floor
+	grassDensity: 0.03,
+	beachBlock: BlockType.GravellySand,
+	seafloorBlock: BlockType.TerracottaBlock,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.45,
 	persistence: 0.28,
-	heightExponent: 2.3, // flat-topped mesa with steep walls
+	heightExponent: 2.3,
 	terrainHeightBase: GenerationParams.SEA_LEVEL + 50,
 	terrainHeightAmplitude: 70,
-	pvNoiseScale: 0.3, // smoother plateau tops
-	erosionNoiseScale: 1.2, // eroded cliff faces
+	pvNoiseScale: 0.3,
+	erosionNoiseScale: 1.2,
 
 	getTreeForBlock(): TreeDefinition | null {
 		return null;
@@ -85,21 +83,21 @@ export const MESA_PLATEAU: Biome = {
 export const CLOUD_PEAKS: Biome = {
 	id: BIOME_ID.CLOUD_PEAKS,
 	name: "Cloud_Peaks",
-	topBlock: BlockType.MossyCobble, // mossy cobblestone (snow-dusted rock)
-	undergroundBlock: 1, // stone
-	stoneBlock: 1, // stone
+	topBlock: BlockType.MossyCobble,
+	undergroundBlock: 1,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.0, // nothing grows at this altitude
-	beachBlock: BlockType.MossyCobble, // mossy rock
-	seafloorBlock: BlockType.StoneTiles02, // stone floor
+	grassDensity: 0.0,
+	beachBlock: BlockType.MossyCobble,
+	seafloorBlock: BlockType.StoneTiles02,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.3,
 	persistence: 0.4,
-	heightExponent: 3.2, // dramatic mountain peaks
+	heightExponent: 3.2,
 	terrainHeightBase: GenerationParams.SEA_LEVEL + 80,
 	terrainHeightAmplitude: 120,
-	pvNoiseScale: 1.8, // extreme detail for craggy peaks
+	pvNoiseScale: 1.8,
 	erosionNoiseScale: 1.0,
 
 	getTreeForBlock(): TreeDefinition | null {
@@ -110,21 +108,21 @@ export const CLOUD_PEAKS: Biome = {
 export const VOLCANIC_CALDERA: Biome = {
 	id: BIOME_ID.VOLCANIC_CALDERA,
 	name: "Volcanic_Caldera",
-	topBlock: BlockType.BasaltBlock, // basalt surface
-	undergroundBlock: BlockType.BasaltBlock, // basalt
-	stoneBlock: 1, // stone
+	topBlock: BlockType.BasaltBlock,
+	undergroundBlock: BlockType.BasaltBlock,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.0, // nothing grows in volcanic zone
-	beachBlock: BlockType.Obsidian, // obsidian shoreline
-	seafloorBlock: BlockType.BasaltBlock, // basalt floor
+	grassDensity: 0.0,
+	beachBlock: BlockType.Obsidian,
+	seafloorBlock: BlockType.BasaltBlock,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.35,
 	persistence: 0.38,
-	heightExponent: 2.9, // steep volcanic cone
+	heightExponent: 2.9,
 	terrainHeightBase: GenerationParams.SEA_LEVEL + 70,
 	terrainHeightAmplitude: 110,
-	pvNoiseScale: 1.3, // rough volcanic texture
+	pvNoiseScale: 1.3,
 	erosionNoiseScale: 0.9,
 
 	getTreeForBlock(): TreeDefinition | null {

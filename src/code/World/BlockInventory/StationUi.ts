@@ -38,22 +38,6 @@ import {
 	stationProgress,
 } from "./StationTypes";
 
-/**
- * The station panel: a Minecraft-style furnace window.
- *
- * Ingredients sit on the left (input, flame, fuel), a progress arrow points at
- * the result on the right, and the player's live inventory is borrowed into the
- * bottom of the panel so ore and fuel can be dragged in without opening a second
- * screen.
- *
- * Extracted from `PlayerHud` rather than added to it — PlayerHud is already ~2000
- * lines of hand-rolled DOM, and this panel needs a non-trivial teardown (Escape
- * handling, borrowed-slot DOM restoration, pointer-lock juggling, a per-frame
- * reach check) so it earns its own file.
- *
- * `StationManager` is the singleplayer source of truth; multiplayer routes the
- * same operations through the network instead.
- */
 
 const STATION_TITLES: Readonly<Record<StationKind, string>> = {
 	kiln: "Kiln",
@@ -66,24 +50,12 @@ const STATION_TITLES: Readonly<Record<StationKind, string>> = {
 
 const CELL_LABELS = ["Input", "Fuel", "Result"] as const;
 
-/** Distance at which the panel closes. Block reach elsewhere is 64. */
 const CLOSE_RANGE = 64;
 const CLOSE_RANGE_SQ = CLOSE_RANGE * CLOSE_RANGE;
 
-/**
- * Burn ticks drawn as a full flame.
- *
- * The state only carries the remaining ticks, not the size of the burn that
- * started them, so the icon treats one cheap fuel unit as a full-height flame.
- * Longer fuels (coal) simply stay full for longer before the flame starts to
- * shrink, which is the same read as Minecraft's fuel gauge.
- */
 const FLAME_FULL_TICKS = 240;
 
-/** A repair station holds a tool and produces nothing. */
 export function isRepairStation(kind: StationKind): boolean {
-	// A mixed station (the crucible smelts ingots and also repairs) is not a
-	// repair station: checking only the input-0 catch-all would misclassify it.
 	let found = false;
 	for (const recipe of STATION_RECIPES) {
 		if (recipe.kind !== kind) continue;
@@ -93,7 +65,6 @@ export function isRepairStation(kind: StationKind): boolean {
 	return found;
 }
 
-/** Build an Item from a persisted stack, or null if the id no longer exists. */
 export function makeStationItem(stack: ItemStack | null): Item | null {
 	if (stack === null) return null;
 	try {
@@ -105,12 +76,9 @@ export function makeStationItem(stack: ItemStack | null): Item | null {
 	}
 }
 
-/** One-line status for the panel. */
 export function describeStation(state: StationState): string {
 	const recipe = findStationRecipe(state.kind, state.input?.itemId ?? 0);
 
-	// A result only blocks the station once it can no longer take the next
-	// craft: a furnace keeps working while its ingot stack has room left.
 	if (
 		state.output !== null &&
 		(recipe === undefined ||
@@ -142,7 +110,6 @@ export function describeStation(state: StationState): string {
 	return isRepairStation(state.kind) ? "Repairing…" : "Smelting…";
 }
 
-/** Wire stack -> internal stack, mapping "empty" onto null. */
 function stackOrNull(stack: {
 	itemId: number;
 	stackSize: number;
@@ -151,41 +118,22 @@ function stackOrNull(stack: {
 	return { itemId: stack.itemId, stackSize: stack.stackSize };
 }
 
-/** Numeric StationKind back to its name. */
 function stationKindFromId(id: number): StationKind | undefined {
 	return STATION_KINDS[id];
 }
 
-/**
- * Progress fraction for a raw tick count received from the server.
- *
- * Deliberately not `stationProgress`, which resolves the recipe from local
- * state — in multiplayer the local state is not authoritative, so the recipe is
- * looked up by kind and the input the client last saw.
- */
 function progressFraction(
 	smeltProgress: number,
 	kind: StationKind | undefined,
 	inputId: number,
 ): number {
 	if (kind === undefined) return 0;
-	// A furnace has one recipe per ore, so the input the client last saw is what
-	// resolves the correct smelt length. Passing 0 would only find the kiln's
-	// catch-all recipe.
 	const recipe = findStationRecipe(kind, inputId);
 	if (recipe === undefined || recipe.smeltTicks <= 0) return 0;
 	const frac = smeltProgress / recipe.smeltTicks;
 	return frac > 1 ? 1 : frac < 0 ? 0 : frac;
 }
 
-/**
- * Which station a slot references, in whichever mode is active.
- *
- * In multiplayer the server is authoritative: the client never ticks the smelt
- * and never invents progress, it only pushes slot writes and renders whatever
- * snapshot arrives. In singleplayer `StationRuntime` and `StationManager` own
- * it locally.
- */
 function isRemote(): boolean {
 	return Map1.mainPlayer?.networkManager?.isConnected === true;
 }
@@ -206,7 +154,6 @@ export class StationUi {
 	#outputItem: Item | null = null;
 
 	#slots: ItemSlot[] = [];
-	/** Set while `#syncSlots` assigns, to stop `onChanged` echoing a write back. */
 	#syncing = false;
 	#keyHandler: ((e: KeyboardEvent) => void) | null = null;
 	#statusLabel: HTMLSpanElement | null = null;
@@ -256,9 +203,6 @@ export class StationUi {
 		this.#kind = kind;
 
 		if (isRemote()) {
-			// Multiplayer: the server owns the state. Subscribe first so the
-			// snapshot that resolves the open is not dropped on the floor, then
-			// render from that snapshot rather than local state.
 			this.#subscribeRemote(x, y, z);
 			this.#inputItem = null;
 			this.#fuelItem = null;
@@ -278,15 +222,10 @@ export class StationUi {
 		this.#applySlotConstraints(kind);
 		this.#syncSlots();
 
-		// A station is a modal surface: free the mouse, keep the world running,
-		// and borrow the inventory controls so Q-drop and drag/drop keep working.
 		openUi(UiFocus.station);
 		this.#activateInventoryControls();
 		document.exitPointerLock();
 
-		// Capture phase: stop Tab/Escape reaching the InventoryControls instance
-		// that is live while this panel is open, which would otherwise swap the
-		// control scheme out from under it and leave the player stuck.
 		this.#keyHandler = (e: KeyboardEvent): void => {
 			if (!this.#open) return;
 			if (e.key !== "Escape" && e.key !== "Tab") return;
@@ -306,7 +245,6 @@ export class StationUi {
 		if (this.#open) this.#refresh();
 	};
 
-	// â”€â”€â”€ Multiplayer plumbing â”€â”€â”€
 
 	#remoteManager(): RemoteStationManager | null {
 		return Map1.mainPlayer?.networkManager?.stations ?? null;
@@ -340,8 +278,6 @@ export class StationUi {
 				this.#applyRemoteUpdate(update);
 			},
 			onRejected: () => {
-				// The server refused the open or a write: close rather than show a
-				// panel the player cannot use.
 				this.hide();
 			},
 			onResultClaimed: (claimed) => {
@@ -353,9 +289,6 @@ export class StationUi {
 				) {
 					return;
 				}
-				// The server already cleared its copy and confirmed this client won
-				// the stack, so it is ours to bank. The result slot itself is left
-				// to the following state broadcast.
 				const item = makeStationItem({
 					itemId: claimed.itemId,
 					stackSize: claimed.stackSize,
@@ -389,8 +322,6 @@ export class StationUi {
 	}
 
 	#applyRemoteUpdate(update: RemoteStationSlotUpdate): void {
-		// slot -1 means only the counters moved, which is the common case while
-		// smelting, so do not rebuild items for it.
 		if (update.slot === 0) {
 			this.#inputItem = makeStationItem(
 				update.itemId === 0
@@ -424,13 +355,6 @@ export class StationUi {
 		return Math.max(0, STATION_KINDS.indexOf(this.#kind));
 	}
 
-	/**
-	 * Redraw the indicators and status from a server snapshot.
-	 *
-	 * Takes the raw numeric kind off the wire and resolves it through
-	 * `STATION_KINDS`, so an unknown id from a newer server degrades to "no
-	 * progress" instead of throwing.
-	 */
 	#refreshBar(
 		progress: number,
 		lit: boolean,
@@ -498,8 +422,6 @@ export class StationUi {
 		setStationChangeHandler(null);
 		setWhetstoneRepairHandler(null);
 
-		// Detach the network callbacks so a stale snapshot cannot write into a
-		// panel the player has already closed.
 		this.#remoteManager()?.setCallbacks({});
 
 		if (this.#div !== null) this.#div.style.display = "none";
@@ -520,10 +442,8 @@ export class StationUi {
 		}
 	}
 
-	/** Free the mouse and borrow the inventory key scheme for Q-drop. */
 	#activateInventoryControls(): void {
 		const walking = this.#player.defaultKeyboardControls;
-		// Cancel any in-progress block breaking from a held mouse button.
 		walking.stopBlockBreaking();
 		const inventory = this.#player.playerInventory.inventoryControls;
 		inventory.underlyingControls = walking;
@@ -538,19 +458,7 @@ export class StationUi {
 		document.querySelector("canvas")?.requestPointerLock();
 	}
 
-	/**
-	 * Show only the parts of the crafting layout this station actually uses.
-	 *
-	 * A kiln has no input slot (the fuel *is* the material), an anvil has no
-	 * fuel, and a whetstone repairs in place so it has no result slot. Keeping
-	 * the grid stable and hiding cells leaves the panel the same size as the
-	 * player moves between stations.
-	 */
 	#applyLayout(kind: StationKind): void {
-		// A station can have several recipes (a crucible both smelts and
-		// repairs), so traits come from the whole recipe set rather than the
-		// input-0 catch-all. `findStationRecipe(kind, 0)` is undefined for a
-		// furnace, which would otherwise hide its fuel and result slots.
 		let fuelIsMaterial = false;
 		let usesFuel = false;
 		let hasResult = false;
@@ -569,14 +477,6 @@ export class StationUi {
 		this.#repairProgress?.classList.toggle("is-hidden", hasResult);
 	}
 
-	/**
-	 * Move the player's live inventory slots into the panel.
-	 *
-	 * The slots are the same DOM nodes the HUD uses, so drag/drop and tooltips
-	 * keep working without a second inventory model. Every move records the
-	 * original parent and child index; `#restoreInventory` puts them back
-	 * exactly where they came from.
-	 */
 	#borrowInventory(): void {
 		if (this.#inventoryBorrowed) return;
 
@@ -610,8 +510,6 @@ export class StationUi {
 		}
 		hotbar.replaceChildren(hotbarFragment);
 
-		// The real hotbar is now empty (its slots live in the panel), so hide the
-		// empty frame. Restore whatever display value it had on close.
 		const wrapper = document.getElementById("hotbar-wrapper");
 		if (wrapper !== null) {
 			this.#hotbarWrapper = wrapper;
@@ -634,7 +532,6 @@ export class StationUi {
 		target.appendChild(div);
 	}
 
-	/** Put every borrowed slot back in its original row, in order. */
 	#restoreInventory(): void {
 		if (!this.#inventoryBorrowed) return;
 
@@ -655,11 +552,6 @@ export class StationUi {
 		}
 	}
 
-	/**
-	 * Close when the player walks out of range. Singleplayer has no server-side
-	 * reach check — multiplayer rejects per message instead — so without this the
-	 * panel would follow the player around the world.
-	 */
 	public update(): void {
 		if (!this.#open || this.#pos === null) return;
 
@@ -672,15 +564,8 @@ export class StationUi {
 		this.hide();
 	}
 
-	/**
-	 * Apply the whetstone's durability write. Called when the runtime reports a
-	 * completed repair, because that is the one craft whose effect is a mutation
-	 * on an Item rather than a new item appearing in a slot.
-	 */
 	public applyPendingRepair(): void {
 		if (this.#kind !== "whetstone") return;
-		// The server owns durability in multiplayer; a client-side write would be
-		// overwritten by the next snapshot.
 		if (isRemote()) return;
 
 		const item = this.#inputItem;
@@ -691,13 +576,10 @@ export class StationUi {
 		if (amount <= 0) return;
 
 		item.repairDurability(amount);
-		// Repair in place; the player picks the tool back up themselves. Auto-
-		// returning it would be a surprise and would fight the durability preview.
 		this.#commit();
 		this.#refresh();
 	}
 
-	// â”€â”€â”€ State bridge â”€â”€â”€
 
 	#reload(): void {
 		const pos = this.#pos;
@@ -713,8 +595,6 @@ export class StationUi {
 		const pos = this.#pos;
 		if (pos === null) return;
 
-		// In multiplayer the server owns the state; writing locally would fight
-		// the next snapshot and could resurrect a rejected item.
 		if (isRemote()) return;
 
 		const state = getStationState(pos.x, pos.y, pos.z, this.#kind);
@@ -729,10 +609,6 @@ export class StationUi {
 		return { itemId: item.itemId, stackSize: item.stackSize };
 	}
 
-	/**
-	 * Pull the runtime's view and redraw. Only rebuilds the live items when an id
-	 * or count actually moved, so an idle station does not churn DOM every frame.
-	 */
 	#refresh(): void {
 		const pos = this.#pos;
 		if (pos === null) return;
@@ -769,13 +645,6 @@ export class StationUi {
 		if (status !== null) status.textContent = describeStation(state);
 	}
 
-	/**
-	 * Drive the arrow and flame from a 0..1 progress and burn timer.
-	 *
-	 * The flame is a kiln special case: a fuel-as-material station sets
-	 * `burnRemaining` to 1 rather than the fuel's burn time, so its flame is
-	 * simply "lit while the slot has material" rather than a shrinking gauge.
-	 */
 	#updateIndicators(
 		progress: number,
 		lit: boolean,
@@ -822,19 +691,7 @@ export class StationUi {
 		}
 	}
 
-	/**
-	 * Adopt whatever a slot now holds after a drag, then push it out.
-	 *
-	 * `ItemSlot` has no reference back to this panel, so a drag into a slot would
-	 * otherwise change the icon and nothing else — the smelt would never see the
-	 * item. `onChanged` fires on every mutation (swap, clear, in-place merge),
-	 * which makes it the one hook that covers all of them.
-	 */
 	#adoptSlot(index: number): void {
-		// `#syncSlots` assigns `slot.item`, which fires `onChanged` in turn. Without
-		// this guard a snapshot arriving from the server would be echoed straight
-		// back as a write — wasteful, and it would churn the station's version
-		// counter every frame.
 		if (this.#syncing) return;
 
 		const slot = this.#slots[index];
@@ -849,7 +706,6 @@ export class StationUi {
 		this.#pushRemoteSlots();
 	}
 
-	/** Push input and fuel to the server. Singleplayer state is already saved. */
 	#pushRemoteSlots(): void {
 		if (!isRemote()) return;
 
@@ -875,23 +731,11 @@ export class StationUi {
 		);
 	}
 
-	/**
-	 * Withdraw a slot's contents into the player's inventory.
-	 *
-	 * Click rather than drag, because the result slot is read-only for writing
-	 * and needs some way out. Refuses when the inventory has no room rather than
-	 * silently deleting the stack — `addItem` returns the leftover count, which is
-	 * exactly the signal needed.
-	 */
 	#withdrawSlot(index: number): boolean {
 		const slot = this.#slots[index];
 		const item = slot?.item ?? null;
 		if (item === null) return false;
 
-		// In multiplayer the result belongs to the server. Ask for it and wait for
-		// StationResultClaimed: adding it here instead would let a modified client
-		// mint ingots by clicking, and would show the stack even when another player
-		// claimed it first. The state broadcast that follows empties the slot.
 		const pos = this.#pos;
 		const remote = this.#remoteManager();
 		if (index === 2 && remote !== null && pos !== null) {
@@ -904,11 +748,9 @@ export class StationUi {
 		const leftover = inventory.addItem(item);
 
 		if (leftover >= wanted) {
-			// Nowhere to put it. Leave the slot exactly as it was.
 			return false;
 		}
 
-		// Partial acceptance: keep the remainder behind in the slot.
 		if (leftover > 0) {
 			item.stackSize = leftover;
 			slot!.item = item;
@@ -925,13 +767,6 @@ export class StationUi {
 		return true;
 	}
 
-	/**
-	 * Restrict what each slot accepts.
-	 *   - input: anything this station can process; a whetstone takes only items
-	 *     that actually have durability left to restore.
-	 *   - fuel: fuel only.
-	 *   - result: read-only, so it always refuses.
-	 */
 	#applySlotConstraints(kind: StationKind): void {
 		const input = this.#slots[0];
 		const fuel = this.#slots[1];
@@ -956,7 +791,6 @@ export class StationUi {
 		output.acceptsItem = (): boolean => false;
 	}
 
-	// â”€â”€â”€ DOM â”€â”€â”€
 
 	#build(): HTMLDivElement {
 		const overlay = document.createElement("div");
@@ -971,8 +805,6 @@ export class StationUi {
 		title.className = "station-title";
 		this.#title = title;
 
-		// Same arrangement as the inventory overlay: the player inventory in
-		// one panel and the station's working surface where crafting sits.
 		const content = document.createElement("div");
 		content.className = "station-content";
 		content.appendChild(this.#createInventorySection());
@@ -1015,12 +847,8 @@ export class StationUi {
 		slot.isEquipmentSlot = true;
 		slot.divItemSlot = host;
 
-		// Fires on every mutation of this slot, which covers drag-in,
-		// drag-out, an in-place stack merge and a programmatic clear.
 		slot.onChanged = () => this.#adoptSlot(index);
 
-		// Click withdraws. Needed because the result slot is read-only for
-		// writing, so a finished smelt would otherwise have no way out.
 		host.addEventListener("click", () => this.#withdrawSlot(index));
 
 		this.#slots.push(slot);
@@ -1070,13 +898,6 @@ export class StationUi {
 		return bar;
 	}
 
-	/**
-	 * The station's action panel: smelting slots, flame, arrow and status.
-	 *
-	 * Mirrors the crafting container in the inventory overlay so both GUIs read
-	 * as one family: inventory on one side, the thing you are doing on the
-	 * other.
-	 */
 	#createSmeltPanel(): HTMLDivElement {
 		const panel = document.createElement("div");
 		panel.className = "station-smelt-panel";

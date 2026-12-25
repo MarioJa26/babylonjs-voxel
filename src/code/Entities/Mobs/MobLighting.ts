@@ -8,10 +8,8 @@ import { SETTING_PARAMS } from "@/code/World/Settings/SETTINGS_PARAMS";
 
 import type { InstanceSlotHandle, MobInstancePool } from "./MobInstancePool";
 
-/** Y offset for light sampling, matching Player chest sampling. */
 const LIGHT_Y_OFFSET = 0.5;
 
-/** Stationary mobs must periodically resample for day/night lighting. */
 const DAY_NIGHT_FORCE_MS = 1000;
 
 type MobPosition =
@@ -64,10 +62,6 @@ let lastTickMs = Number.NEGATIVE_INFINITY;
 let observedScene: SceneContext | null = null;
 
 function ensureObserver(): void {
-	// Scene-tracked, not a boolean flag: Map1.mainScene is reassigned on
-	// every world load, and a stuck flag would leave the new scene with no
-	// lighting observer. The previous scene keeps a harmless observer over
-	// the shared entry list (emptied by mob disposal).
 	if (observedScene === Map1.mainScene) {
 		return;
 	}
@@ -110,10 +104,6 @@ function baseColorEquals(entry: Entry, color: BaseColor): boolean {
 	);
 }
 
-/**
- * Writes the entry's current base color multiplied by its cached light.
- * This performs no voxel query and allocates nothing.
- */
 function writeCachedColor(entry: Entry): void {
 	entry.pool.writeLitColor(
 		entry.slot,
@@ -123,9 +113,6 @@ function writeCachedColor(entry: Entry): void {
 	);
 }
 
-/**
- * Samples voxel lighting at an already-resolved position and writes it.
- */
 function sampleAndWrite(
 	entry: Entry,
 	sampleX: number,
@@ -151,12 +138,6 @@ function sampleAndWrite(
 	entry.lastSampleMs = now;
 }
 
-/**
- * Samples and writes an entry's lighting.
- *
- * Returns true when a light sample was performed and false when the cached
- * voxel remains valid.
- */
 function refreshEntry(entry: Entry, now: number, force: boolean): boolean {
 	const pos = entry.getPos();
 
@@ -205,10 +186,6 @@ function tick(now: number): void {
 	for (let processed = 0; processed < budget; processed++) {
 		const entry: Entry = cursor;
 
-		/*
-		 * Advance before invoking external code. If writeLitColor removes
-		 * the current entry, traversal can continue from the next one.
-		 */
 		cursor = entry.next;
 
 		refreshEntry(entry, now, false);
@@ -338,21 +315,6 @@ export function registerMobLight(registration: {
 	appendEntry(entry);
 }
 
-/**
- * Single enforcement point for render-slot teardown. Lighting entries are
- * keyed by handle identity (stable across pool compaction), but the lookup
- * must still happen before `release` mutates `slot.index` to -1: after
- * release the handle no longer describes a live lane, so unregistering late
- * risks leaving a stale entry that keeps writing lit colors into a lane now
- * owned by a different mob.
- *
- * Recommended full disposal order: mark disposed → leave simulation and
- * registry → `releaseMobRenderSlot` (this: lighting, then slot) → unregister
- * chunk binding → dispose collision resources → clear external references.
- * Null-safe and idempotent: both halves no-op when already torn down, which
- * is what makes partially-constructed (`try { acquire… } catch { dispose }`)
- * rollback safe.
- */
 export function releaseMobRenderSlot(slot: InstanceSlotHandle | null): void {
 	if (slot === null) {
 		return;
@@ -434,10 +396,6 @@ export function updateMobBaseColor(
 
 	assignBaseColor(entry, newBase);
 
-	/*
-	 * Preserve the original behavior by taking a fresh voxel sample instead
-	 * of applying only the cached multiplier.
-	 */
 	refreshEntry(entry, performance.now(), true);
 }
 

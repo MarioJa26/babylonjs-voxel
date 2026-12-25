@@ -8,9 +8,6 @@ import {
 	generateSlinkyTree,
 } from "../../TreeDefinition";
 
-// ---------------------------------------------------------------------------
-// OAK_TREE
-// ---------------------------------------------------------------------------
 
 export const OAK_TREE: TreeDefinition = {
 	woodId: 28,
@@ -30,14 +27,12 @@ export const OAK_TREE: TreeDefinition = {
 		const woodId = this.woodId;
 		const leavesId = this.leavesId;
 
-		// Trunk
 		for (let i = 0; i < height; i++) {
 			placeBlock(worldX, worldY + i, worldZ, woodId, true);
 		}
 
 		const leafYStart = worldY + height - 3;
 
-		// V8: flatten radius logic into the loop condition rather than branching inside
 		for (let y = leafYStart; y < leafYStart + 4; y++) {
 			const radius = y < leafYStart + 2 ? 2 : 1;
 			for (let x = -radius; x <= radius; x++) {
@@ -49,14 +44,10 @@ export const OAK_TREE: TreeDefinition = {
 	},
 };
 
-// ---------------------------------------------------------------------------
-// MAPLE_TREE — Maple Forest
-// Rounded full crown, slightly shorter than BIG_OAK, dense leaves
-// ---------------------------------------------------------------------------
 
 export const MAPLE_TREE: TreeDefinition = {
-	woodId: 28, // oak wood — replace with maple wood block
-	leavesId: 2, // oak leaves — replace with maple leaves (autumn colours)
+	woodId: 28,
+	leavesId: 2,
 	baseHeight: 8,
 	heightVariance: 4,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
@@ -73,14 +64,10 @@ export const MAPLE_TREE: TreeDefinition = {
 		);
 	},
 };
-// ---------------------------------------------------------------------------
-// BIRCH_TREE — Birch Forest
-// Tall slim straight trunk, small tight oval crown
-// ---------------------------------------------------------------------------
 
 export const BIRCH_TREE: TreeDefinition = {
-	woodId: 73, // birch wood — replace with birch-specific block
-	leavesId: 74, // birch leaves
+	woodId: 73,
+	leavesId: 74,
 	baseHeight: 8,
 	heightVariance: 3,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
@@ -90,17 +77,14 @@ export const BIRCH_TREE: TreeDefinition = {
 		const woodId = this.woodId;
 		const leavesId = this.leavesId;
 
-		// Straight slim trunk — no lean, no taper
 		for (let i = 0; i < height; i++) {
 			placeBlock(worldX, worldY + i, worldZ, woodId, true);
 		}
 
-		// Tight oval crown — tall and narrow, birches aren't wide
 		const crownBottom = worldY + height - 4;
 		const crownTop = worldY + height + 1;
 		for (let y = crownBottom; y <= crownTop; y++) {
 			const dy = y - (worldY + height - 1);
-			// Oval: wide in the middle, narrow at top and bottom
 			const radius = dy === 0 || dy === 1 ? 2 : 1;
 			const radiusSq = radius * radius;
 			for (let x = -radius; x <= radius; x++) {
@@ -180,10 +164,6 @@ export const PLAINS_TREE: TreeDefinition = {
 	},
 };
 
-// ---------------------------------------------------------------------------
-// TEMPERATE_RAINFOREST_TREE
-// Tall moss-draped tree with buttress roots, thick trunk, large irregular canopy
-// ---------------------------------------------------------------------------
 export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 	woodId: 28,
 	leavesId: 2,
@@ -200,13 +180,11 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 			placeBlock(x, y, z, woodId, true);
 		}
 
-		// ── Deep tap root ─────────────────────────────────────────────────────
 		const tapDepth = 4 + (Math.abs(h) % 3);
 		for (let d = 1; d <= tapDepth; d++) {
 			placeWood(worldX, worldY - d, worldZ);
 		}
 
-		// ── Buttress roots — droop as they extend outward ─────────────────────
 		const buttressCount = 4 + (Math.abs(h >> 2) % 2);
 		for (let b = 0; b < buttressCount; b++) {
 			const bHash = getPositionPRNG(worldX, worldZ, seedAsInt, b + 1);
@@ -221,7 +199,6 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 
 				if (step > 1) {
 					rootY--;
-					// Connect vertically — face-connected, no gap
 					placeWood(bx, rootY + 1, bz);
 				}
 
@@ -232,7 +209,6 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 			}
 		}
 
-		// ── Trunk ─────────────────────────────────────────────────────────────
 		const bendDir = Math.abs(h >> 6) % 4;
 		const bendDirX = DIR_X[bendDir];
 		const bendDirZ = DIR_Z[bendDir];
@@ -264,7 +240,6 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 			}
 		}
 
-		// ── Main canopy — solid sphere, no shell check ────────────────────────
 		const canopyR = 6 + (Math.abs(h >> 10) % 3);
 		const canopyCY = worldY + height + 1;
 		const canopyRSq = canopyR * canopyR;
@@ -284,7 +259,6 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 			}
 		}
 
-		// ── Secondary canopy lobes — solid spheres ────────────────────────────
 		const lobeCount = 3 + (Math.abs(h >> 12) % 2);
 		for (let l = 0; l < lobeCount; l++) {
 			const lHash = getPositionPRNG(worldX, worldZ, seedAsInt, 32 + l);
@@ -311,7 +285,6 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 			}
 		}
 
-		// ── Hanging moss ──────────────────────────────────────────────────────
 		const mossCount = 8 + (Math.abs(h >> 14) % 8);
 		for (let m = 0; m < mossCount; m++) {
 			const mHash = getPositionPRNG(worldX, worldZ, seedAsInt, 64 + m);
@@ -328,14 +301,9 @@ export const TEMPERATE_RAINFOREST_TREE: TreeDefinition = {
 	},
 };
 
-// ---------------------------------------------------------------------------
-// CHERRY_BLOSSOM_TREE — Cherry Blossom Forest
-// Wide spreading canopy, drooping branches, pink leaves
-// Wood: BarkBrown02 (28), Leaves: TODO cherry blossom pink block (using Grass001 15 as placeholder)
-// ---------------------------------------------------------------------------
 export const CHERRY_BLOSSOM_TREE: TreeDefinition = {
-	woodId: 28, // BarkBrown02
-	leavesId: 15, // TODO: cherry blossom pink block — replace when available
+	woodId: 28,
+	leavesId: 15,
 	baseHeight: 9,
 	heightVariance: 4,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
@@ -386,14 +354,9 @@ export const CHERRY_BLOSSOM_TREE: TreeDefinition = {
 	},
 };
 
-// ---------------------------------------------------------------------------
-// AUTUMN_TREE — Autumn Forest
-// Full round crown, warm-colored leaves
-// Wood: BarkBrown01 (31), Leaves: TODO autumn orange/red block (using ForestLeaves02 43 as placeholder)
-// ---------------------------------------------------------------------------
 export const AUTUMN_TREE: TreeDefinition = {
-	woodId: 31, // BarkBrown01
-	leavesId: 43, // TODO: autumn orange/red leaves — replace when available
+	woodId: 31,
+	leavesId: 43,
 	baseHeight: 8,
 	heightVariance: 4,
 	generate(worldX, worldY, worldZ, placeBlock, seedAsInt): void {
@@ -454,8 +417,8 @@ export const AUTUMN_TREE: TreeDefinition = {
 };
 
 export const PINE_TREE: TreeDefinition = {
-	woodId: 22, // PineBark
-	leavesId: 89, // PineLeaves
+	woodId: 22,
+	leavesId: 89,
 	baseHeight: 12,
 	heightVariance: 6,
 
@@ -467,22 +430,19 @@ export const PINE_TREE: TreeDefinition = {
 		const woodId = this.woodId;
 		const leavesId = this.leavesId;
 
-		// Trunk
 		for (let i = 0; i < height; i++) {
 			placeBlock(worldX, worldY + i, worldZ, woodId, true);
 		}
 
-		// Guaranteed tip: leaf on top and 4 cardinal sides of top wood block
 		const tipY = worldY + height;
-		placeBlock(worldX, tipY, worldZ, leavesId, false); // top
-		placeBlock(worldX + 1, tipY - 1, worldZ, leavesId, false); // sides
+		placeBlock(worldX, tipY, worldZ, leavesId, false);
+		placeBlock(worldX + 1, tipY - 1, worldZ, leavesId, false);
 		placeBlock(worldX - 1, tipY - 1, worldZ, leavesId, false);
 		placeBlock(worldX, tipY - 1, worldZ + 1, leavesId, false);
 		placeBlock(worldX, tipY - 1, worldZ - 1, leavesId, false);
 
-		// Whorl cone — stop at height - 1 so cone never touches tip y
 		const bareBase = (height * 0.3) | 0;
-		const coneTop = height - 1; // cone stops well below tip
+		const coneTop = height - 1;
 		const coneSpan = (coneTop - bareBase) | 0;
 		const TIER_STEP = 2;
 

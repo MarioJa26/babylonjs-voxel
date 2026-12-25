@@ -24,28 +24,16 @@ import {
 	TNT_MAX_DAMAGE,
 } from "@/code/World/Explosion/ExplosionSim";
 
-/** Ignites a live TNT block with a short fuse (chain reactions). */
 export type ChainIgniter = (x: number, y: number, z: number) => void;
 
-/** Screen-flash half range: apparent brightness halves past this distance. */
 const SCREEN_FLASH_HALF_RANGE = 16;
 
 export interface ExplodeOptions {
-	/** Blast radius in blocks (default TNT_BLAST_RADIUS = 4). */
 	radius?: number;
-	/** Damage at the blast center (default TNT_MAX_DAMAGE = 40). */
 	maxDamage?: number;
-	/** Local player: takes damage, knockback and screen shake. Defaults to Map1.mainPlayer; pass explicit null for FX-only. */
 	player?: Player | null;
-	/** Called for live TNT inside the blast so it detonates shortly after. */
 	chainIgniter?: ChainIgniter | null;
-	/** Max destroyed blocks emitting terrain debris (particle pool guard). */
 	maxBurstBlocks?: number;
-	/**
-	 * Send the single Explosion message to the server (default true).
-	 * Remote (relayed) detonations pass false: the lighting client already
-	 * owns the authoritative crater.
-	 */
 	syncExplosion?: boolean;
 }
 
@@ -54,8 +42,6 @@ export interface ExplosionResult {
 	chained: number;
 }
 
-// Full-screen blast flash (same HTML-overlay technique as UnderWaterEffect —
-// Lite WebGPU exposes no post-process pipeline).
 let flashOverlay: HTMLDivElement | null = null;
 let flashTimer: number | null = null;
 
@@ -101,21 +87,9 @@ function flashScreen(strength: number): void {
 
 		flashTimer = window.setTimeout(fadeFlashOverlay, 40);
 	} catch {
-		// Flash must never break gameplay.
 	}
 }
 
-/**
- * Detonate a blast at (cx, cy, cz): vaporize blocks, ignite chained TNT,
- * damage + knock back the player and mobs, and play FX.
- *
- * Block edits go through the standard ChunkLoadingSystem path (remesh +
- * water updates included). In multiplayer the crater is synced with ONE
- * Explosion message (see onExplosion): per-block Break notifies would be
- * rejected as TooFar for blocks past the normal reach and rolled back.
- * A future batch-compression pass could pack the crater into the message —
- * the call site is the single getOnExplosion() call below.
- */
 export function explode(
 	cx: number,
 	cy: number,
@@ -145,11 +119,6 @@ export function explode(
 
 	const chainedCount = destroyChainedTnt ? 0 : chainCount;
 
-	/*
-	 * Keep chain targets separate from ordinary destruction targets. This
-	 * avoids allocating a combined target array and preserves chain-reaction
-	 * behavior.
-	 */
 	Chunk.beginBlockEditBatch();
 
 	try {
@@ -186,19 +155,10 @@ export function explode(
 		}
 	}
 
-	/*
-	 * Read lighting after terrain edits so explosion particles use the
-	 * resulting crater lighting, matching the original behavior.
-	 */
 	const packedLight = getLightByWorldCoords(cx, cy, cz);
 
 	playExplosion(cx, cy, cz, radius, packedLight);
 
-	/*
-	 * Debris work must be integral. A fractional maxBurstBlocks previously
-	 * allowed one extra iteration because the loop compared an integer
-	 * counter against a fractional upper bound.
-	 */
 	const requestedBurstCount = Math.floor(options.maxBurstBlocks ?? 8);
 
 	const debrisCount =
@@ -234,11 +194,6 @@ export function explode(
 
 	playExplosionSound(1);
 
-	/*
-	 * Undefined selects the current local player. Explicit null requests
-	 * effects only, with no player damage, impulse, trauma, or distance-based
-	 * flash attenuation.
-	 */
 	const player =
 		options.player === undefined ? Map1.mainPlayer : options.player;
 
@@ -300,11 +255,6 @@ export function explode(
 	const mobRegistry = Map1.mobRegistry;
 
 	if (mobRegistry !== null && mobRegistry !== undefined) {
-		/*
-		 * Per-explosion arrays are intentional. Reusing module-level buffers
-		 * would be unsafe because takeDamage() may synchronously trigger a
-		 * nested explosion.
-		 */
 		const liveMobs: Mob[] = [];
 		const mobPositions: Mob["position"][] = [];
 
@@ -329,10 +279,6 @@ export function explode(
 				maxDamage,
 			);
 
-			/*
-			 * Use the shorter length defensively in case the simulation
-			 * implementation returns fewer entries than positions.
-			 */
 			const resultCount = Math.min(mobCount, damages.length);
 
 			for (let i = 0; i < resultCount; i++) {
@@ -344,10 +290,6 @@ export function explode(
 
 				const mob = liveMobs[i];
 
-				/*
-				 * Capture the impact position before takeDamage(). The call
-				 * may dispose or relocate the mob synchronously.
-				 */
 				const position = mob.position;
 				const impactX = position.x;
 				const impactY = position.y;

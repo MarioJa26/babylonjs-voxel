@@ -1,13 +1,5 @@
 import type { Item } from "./Item";
 
-/**
- * The stack the player is currently carrying on the mouse pointer.
- *
- * This is the equivalent of Minecraft's "carried item": left-clicking a slot
- * picks a stack up here, right-clicking picks up half, and clicking another
- * slot puts it back down. The stack is rendered in a fixed overlay that follows
- * the pointer, so it is never part of any container's DOM tree.
- */
 class CursorStackState {
 	#item: Item | null = null;
 	#overlay: HTMLDivElement | null = null;
@@ -15,10 +7,6 @@ class CursorStackState {
 	#x = 0;
 	#y = 0;
 
-	/**
-	 * Called whenever the carried stack changes (including in-place stack
-	 * size updates). PlayerInventory uses this to publish its change event.
-	 */
 	public onChange: (() => void) | null = null;
 
 	public get item(): Item | null {
@@ -31,20 +19,15 @@ class CursorStackState {
 			return;
 		}
 
-		// Deliberately no onChange here: a cursor move touches both the source
-		// and the destination slot, and subscribers must never observe the
-		// half-applied state. Sessions publish once through commit().
 		this.#item = value;
 		this.#render();
 	}
 
-	/** Re-render and publish after the carried stack was mutated in place. */
 	public commit(): void {
 		this.#render();
 		this.onChange?.();
 	}
 
-	/** Remember the latest pointer position so a picked-up stack appears there. */
 	public trackPointer(x: number, y: number): void {
 		this.#x = x;
 		this.#y = y;
@@ -82,7 +65,6 @@ class CursorStackState {
 		const overlay = this.#overlay;
 		if (overlay === null) return;
 
-		// The second translate centres the slot-sized overlay on the pointer.
 		overlay.style.transform = `translate3d(${this.#x}px, ${this.#y}px, 0) translate(-50%, -50%)`;
 	}
 

@@ -29,9 +29,6 @@ const SONGBIRD_STATS = getMobStats(MobTypeId.Songbird);
 const SONGBIRD_DEFAULT_HP = SONGBIRD_STATS.hp;
 const SONGBIRD_WANDER_SPEED = SONGBIRD_STATS.speed;
 
-// Songbird anatomy: same small-flier plan as the bird, slightly smaller.
-// Wings (partIds 5/6) flap in flight and fold when perched as the flap
-// phase decays; legs (3/4) stand on the leaf while perched.
 const SONGBIRD_PARTS: readonly MobPartSpec[] = [
 	{
 		width: 0.24,
@@ -122,19 +119,11 @@ const SONGBIRD_SHOULDER_PIVOT_Y = 0.05;
 const SONGBIRD_HIP_PIVOT_Y = -0.09;
 const SONGBIRD_WALK_AMP = 0.9;
 
-/** Leaf-search tuning (all in blocks). */
 const PERCH_SCAN_RADIUS = 20;
 const PERCH_SCAN_ATTEMPTS = 8;
 const PERCH_SCAN_BELOW = 10;
 const PERCH_SCAN_ABOVE = 12;
 
-// PERF: the perch and ground scans each probe three stacked cells per height
-// across up to PERCH_SCAN_ATTEMPTS columns, so a single search is ~200
-// lookups. One scratch per cell keeps that allocation-free.
-//
-// These MUST stay distinct objects. Each scan tests "below is solid while head
-// and head2 are air"; when the three results aliased one object, all three
-// comparisons read the same cell and the head-clearance test vanished.
 const _groundBelow: ResolvedBlock = {
 	blockId: 0,
 	blockState: 0,
@@ -153,20 +142,14 @@ const _groundHead2: ResolvedBlock = {
 	loaded: false,
 	unloaded: false,
 };
-/** Perch rest duration range (seconds). */
 const PERCH_REST_MIN = 4;
 const PERCH_REST_MAX = 10;
-/** Ground-sit rest duration range (seconds) between hops. */
 const SIT_REST_MIN = 2;
 const SIT_REST_MAX = 6;
-/** Hop distance range (blocks) for ground-to-ground movement. */
 const HOP_MIN = 1.5;
 const HOP_MAX = 6;
-/** Chance a grounded songbird takes off instead of hopping. */
 const TAKEOFF_CHANCE = 0.45;
-/** Chance a flying songbird lands on the ground instead of perching. */
 const LANDING_CHANCE = 0.22;
-/** Fallback circle legs when no leaves are nearby. */
 const CIRCLE_MIN = 10;
 const CIRCLE_MAX = 18;
 
@@ -185,8 +168,6 @@ function getBodyPool(): MobInstancePool {
 	return bodyPool;
 }
 
-/** Shared instance pool — remote (server-authoritative) songbirds render
- * through the same textured instanced mesh as local ones. */
 export function getSongbirdInstancePool(): MobInstancePool {
 	return getBodyPool();
 }
@@ -194,14 +175,9 @@ export function getSongbirdInstancePool(): MobInstancePool {
 export class Songbird extends FlyingMob {
 	readonly mobType = SONGBIRD_MOB_TYPE;
 
-	/** What the last picked waypoint was (rest behavior on arrival). */
 	#lastKind: "perch" | "ground" | "air" = "air";
-	/** True while sitting on the ground (hopping between rests). */
 	#grounded = false;
 
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 
 	constructor(
@@ -219,13 +195,8 @@ export class Songbird extends FlyingMob {
 		);
 
 		this.setPosition(x, y, z);
-		// Natural and egg spawns both start on the ground: sit first, then
-		// hop around or take off once the opening rest expires.
 		this.#grounded = true;
 		this.holdStill(1.5 + Math.random() * 2);
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -262,7 +233,6 @@ export class Songbird extends FlyingMob {
 	}
 
 	protected override pickWaypoint(pos: Vec3): Vec3 | null {
-		// Grounded: mostly hop to a nearby ground spot, sometimes take off.
 		if (this.#grounded) {
 			if (Math.random() >= TAKEOFF_CHANCE) {
 				const hop = this.#findGroundSpot(pos, HOP_MIN, HOP_MAX);
@@ -274,7 +244,6 @@ export class Songbird extends FlyingMob {
 			this.#grounded = false;
 		}
 
-		// Airborne: land nearby, perch on a leaf, or circle — in that order.
 		if (Math.random() < LANDING_CHANCE) {
 			const landing = this.#findGroundSpot(pos, HOP_MIN, HOP_MAX + 4);
 			if (landing) {
@@ -289,7 +258,6 @@ export class Songbird extends FlyingMob {
 			return perch;
 		}
 
-		// No leaves nearby: circle at cruise altitude instead of landing.
 		this.#lastKind = "air";
 		const angle = Math.random() * Math.PI * 2;
 		const dist = CIRCLE_MIN + Math.random() * (CIRCLE_MAX - CIRCLE_MIN);
@@ -316,16 +284,10 @@ export class Songbird extends FlyingMob {
 	}
 
 	protected override onDamaged(): void {
-		// Flushed off the ground (or leaf) like everything else is flushed
-		// out of a hold: panic clears the hold timer in the base tick.
 		this.#grounded = false;
 		super.onDamaged();
 	}
 
-	/**
-	 * Scan nearby columns for solid ground with headroom. Returns the rest
-	 * center (ground top + feet) or null when nothing suitable is around.
-	 */
 	#findGroundSpot(pos: Vec3, minDist: number, maxDist: number): Vec3 | null {
 		const baseY = Math.floor(pos.y);
 
@@ -356,10 +318,6 @@ export class Songbird extends FlyingMob {
 		return null;
 	}
 
-	/**
-	 * Scan nearby columns for a leaf top with headroom. Returns the perch
-	 * center (leaf top + feet) or null when nothing suitable is around.
-	 */
 	#findPerch(pos: Vec3): Vec3 | null {
 		const baseY = Math.floor(pos.y);
 
@@ -402,7 +360,6 @@ export class Songbird extends FlyingMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

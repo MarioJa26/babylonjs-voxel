@@ -40,20 +40,10 @@ const OPFS_ROOT = "b102";
 const OPFS_WORLDS = "worlds";
 const MULTIPLAYER_SERVER_KEY = "b102.mpServer";
 
-// ─── World discovery ───
-//
-// Browser chunks live in IndexedDB (`b102:worlds:<name>`, see
-// LevelDbChunkStore), while OPFS directories and per-world localStorage keys
-// are written alongside. A world is listed if ANY source knows it - reading
-// only OPFS hid every world saved in the browser.
 
 const IDB_WORLD_PREFIX = "b102:worlds:";
 const WORLD_LS_PREFIX = "b102.world.";
 
-/**
- * Per-world localStorage suffixes. Matched exactly (not split on the first
- * dot) so a world name containing dots survives the round trip.
- */
 const WORLD_LS_SUFFIXES = [
 	"playerPosition.v1",
 	"playerInventory.v1",
@@ -81,8 +71,6 @@ async function listIndexedDbWorlds(): Promise<string[]> {
 		const factory = indexedDB as IDBFactory & {
 			databases?: () => Promise<{ name?: string }[]>;
 		};
-		// Not implemented everywhere (older Firefox/Safari); other sources
-		// still list the world there.
 		if (typeof factory.databases !== "function") return names;
 		for (const db of await factory.databases()) {
 			if (db.name?.startsWith(IDB_WORLD_PREFIX)) {
@@ -90,7 +78,6 @@ async function listIndexedDbWorlds(): Promise<string[]> {
 			}
 		}
 	} catch {
-		// Blocked or unsupported - ignore.
 	}
 	return names;
 }
@@ -105,7 +92,6 @@ async function listOpfsWorlds(): Promise<string[]> {
 			if (handle.kind === "directory") names.push(name);
 		}
 	} catch {
-		// No OPFS worlds yet - normal in the browser.
 	}
 	return names;
 }
@@ -120,7 +106,6 @@ function listLocalStorageWorlds(): string[] {
 			if (name !== null) names.push(name);
 		}
 	} catch {
-		// Storage disabled.
 	}
 	return names;
 }
@@ -131,8 +116,6 @@ async function listWorlds(): Promise<string[]> {
 		...(await listOpfsWorlds()),
 		...listLocalStorageWorlds(),
 	]);
-	// Multiplayer chunk caches live in the same store namespace as worlds;
-	// the prefix is enough to keep them out of the singleplayer list.
 	return [...names]
 		.filter((name) => !isMpCacheName(name))
 		.sort((a, b) => a.localeCompare(b));
@@ -152,14 +135,12 @@ function deleteIndexedDbWorld(name: string): Promise<void> {
 }
 
 async function deleteWorld(name: string): Promise<void> {
-	// OPFS directory, when one exists.
 	try {
 		const root = await navigator.storage.getDirectory();
 		const b102 = await root.getDirectoryHandle(OPFS_ROOT);
 		const worlds = await b102.getDirectoryHandle(OPFS_WORLDS);
 		await worlds.removeEntry(name, { recursive: true });
 	} catch {
-		// No OPFS copy - the IndexedDB store is the real one in the browser.
 	}
 
 	await deleteIndexedDbWorld(name);
@@ -171,7 +152,6 @@ async function deleteWorld(name: string): Promise<void> {
 			if (key?.startsWith(prefix)) localStorage.removeItem(key);
 		}
 	} catch {
-		// Storage disabled.
 	}
 }
 
@@ -215,26 +195,21 @@ export class MainMenu {
 	private readonly container: HTMLElement;
 	private screen: MenuScreen = "main";
 
-	// Main screen elements
 	private readonly mainScreen!: HTMLElement;
 
-	// Singleplayer elements
 	private readonly spScreen!: HTMLElement;
 	private readonly worldListEl!: HTMLElement;
 	private readonly nameInput!: HTMLInputElement;
 	private readonly seedInput!: HTMLInputElement;
 	private readonly spStatusEl!: HTMLElement;
 
-	// Multiplayer elements
 	private readonly mpScreen!: HTMLElement;
 	private readonly mpNameInput!: HTMLInputElement;
 	private readonly mpServerInput!: HTMLInputElement;
 	private readonly mpStatusEl!: HTMLElement;
 	private readonly mpServerListEl!: HTMLElement;
-	// Player name (shared)
 	private readonly playerNameInput!: HTMLInputElement;
 
-	// Options elements
 	private readonly optionsScreen!: HTMLElement;
 	private optFov!: { row: HTMLElement; getValue: () => number };
 	private optSens!: { row: HTMLElement; getValue: () => number };
@@ -272,7 +247,6 @@ export class MainMenu {
 		tagline.innerText = "Voxel Sandbox";
 		this.container.appendChild(tagline);
 
-		// ─── Player Name (top of main screen) ────────────────────────
 		const nameBar = document.createElement("div");
 		nameBar.className = "player-name-bar";
 
@@ -290,7 +264,6 @@ export class MainMenu {
 
 		this.container.appendChild(nameBar);
 
-		// ─── Main Screen ──────────────────────────────────────────────
 		this.mainScreen = document.createElement("div");
 		this.mainScreen.className = "menu-screen active";
 		this.mainScreen.id = "mainScreen";
@@ -321,7 +294,6 @@ export class MainMenu {
 
 		this.container.appendChild(this.mainScreen);
 
-		// ─── Singleplayer Screen ──────────────────────────────────────
 		this.spScreen = document.createElement("div");
 		this.spScreen.className = "menu-screen";
 		this.spScreen.id = "spScreen";
@@ -336,7 +308,6 @@ export class MainMenu {
 		spTitle.innerText = "Select World";
 		this.spScreen.appendChild(spTitle);
 
-		// Create world
 		const createRow = document.createElement("div");
 		createRow.className = "menu-create-row";
 		this.nameInput = document.createElement("input");
@@ -385,7 +356,6 @@ export class MainMenu {
 		createBtnRow.append(createBtn, seedWrap);
 		this.spScreen.appendChild(createBtnRow);
 
-		//
 		this.spStatusEl = document.createElement("div");
 		this.spStatusEl.className = "menu-status";
 		this.spScreen.appendChild(this.spStatusEl);
@@ -396,7 +366,6 @@ export class MainMenu {
 
 		this.container.appendChild(this.spScreen);
 
-		// ─── Multiplayer Screen ───────────────────────────────────────
 		this.mpScreen = document.createElement("div");
 		this.mpScreen.className = "menu-screen";
 		this.mpScreen.id = "mpScreen";
@@ -411,7 +380,6 @@ export class MainMenu {
 		mpTitle.innerText = "Multiplayer";
 		this.mpScreen.appendChild(mpTitle);
 
-		// ─── Saved Servers (primary list, shown above the controls) ─
 		const listHeader = document.createElement("div");
 		listHeader.className = "menu-list-header";
 		const serverListTitle = document.createElement("h3");
@@ -429,7 +397,6 @@ export class MainMenu {
 		this.mpServerListEl.className = "menu-server-list";
 		this.mpScreen.appendChild(this.mpServerListEl);
 
-		// ─── Add Server (Minecraft-style: name + IP) ───────────────
 		const addTitle = document.createElement("h3");
 		addTitle.className = "screen-subtitle";
 		addTitle.innerText = "Add Server";
@@ -477,7 +444,6 @@ export class MainMenu {
 
 		this.container.appendChild(this.mpScreen);
 
-		// ─── Options Screen ───────────────────────────────────────────
 		this.optionsScreen = this.createOptionsScreen();
 		this.container.appendChild(this.optionsScreen);
 
@@ -735,10 +701,6 @@ export class MainMenu {
 		return screen;
 	}
 
-	/**
-	 * Collapsible crosshair subsection (one layer deeper) so the 200-style
-	 * grid, swatches and sliders don't dominate the Options screen.
-	 */
 	private createCrosshairSection(
 		initialId: string,
 		initial: {
@@ -805,7 +767,6 @@ export class MainMenu {
 			this.crosshairGrid.element,
 		);
 
-		// Keep the preview in sync with the slider/toggle rows.
 		this.optCrosshairSize.row
 			.querySelector("input")
 			?.addEventListener("input", () => this.updateCrosshairPreview());
@@ -858,7 +819,6 @@ export class MainMenu {
 		this.container.remove();
 	}
 
-	// ─── Singleplayer ──────────────────────────────────────────────────
 
 	private async createWorld(): Promise<void> {
 		const raw = this.nameInput.value;
@@ -952,9 +912,7 @@ export class MainMenu {
 		}
 	}
 
-	// ─── Multiplayer ───────────────────────────────────────────────────
 
-	/** Normalize a user-typed address into a ws:// (or wss://) URL. */
 	private normalizeServerUrl(raw: string): string {
 		const trimmed = raw.trim();
 		if (!trimmed) return "";
@@ -996,13 +954,8 @@ export class MainMenu {
 		}
 
 		setPlayerName(playerName);
-		// Ensure the server entry exists (name → url mapping) so the clean
-		// /server/<name> route can resolve the address on load.
 		saveServer({ name, url });
 
-		// No query string: the server address lives in the saved-servers list
-		// (keyed by the name in the URL), and the player name is read from
-		// localStorage on load.
 		window.location.href = serverPath(name);
 	}
 
@@ -1036,7 +989,6 @@ export class MainMenu {
 		try {
 			const statuses = await fetchAllStatuses(servers);
 
-			// A newer refresh has already replaced these rows.
 			if (refreshVersion !== this.serverRefreshVersion) {
 				return;
 			}
@@ -1053,8 +1005,6 @@ export class MainMenu {
 			}
 
 			if (statuses.length < servers.length) {
-				// Mark servers without a returned status as offline instead of
-				// leaving them indefinitely in the "Pinging…" state.
 				for (let index = statuses.length; index < servers.length; index++) {
 					const server = servers[index];
 					const row = rowsByUrl.get(server.url);
@@ -1085,7 +1035,6 @@ export class MainMenu {
 
 			const message = error instanceof Error ? error.message : String(error);
 
-			// Ensure every visible row leaves the temporary "Pinging…" state.
 			const offlineStatus: ServerStatus = {
 				name: "Error",
 				version: "",
@@ -1111,7 +1060,6 @@ export class MainMenu {
 		}
 	}
 
-	/** Build the static parts of a server row (name + buttons). */
 	private serverRow(server: SavedServer): HTMLElement {
 		const row = document.createElement("div");
 		row.className = "menu-server-row";
@@ -1161,10 +1109,6 @@ export class MainMenu {
 		return row;
 	}
 
-	/**
-	 * Expand/collapse the read-only cache summary for one server. The cache is
-	 * never cleared from here - it is kept between sessions and keeps growing.
-	 */
 	private async toggleServerCache(
 		server: SavedServer,
 		button: HTMLButtonElement,
@@ -1204,7 +1148,6 @@ export class MainMenu {
 		}
 	}
 
-	/** Fill a row with live status (MOTD, player count, ping dot). */
 	private updateServerRow(
 		row: HTMLElement,
 		server: SavedServer,
@@ -1254,22 +1197,15 @@ export class MainMenu {
 	}
 
 	private addStyles(): void {
-		// Engine perf: styles are bundled via ./MainMenu.css (static import).
-		// Kept as a no-op so existing constructor call sites stay valid.
 	}
 }
 
-// ─── Helper functions for Minecraft-style buttons ────────────────────────
 
-// Engine perf: cold UI paths only. Single place for status text + error
-// styling (previously ~12 copy-pasted innerText/classList pairs).
 function setStatus(el: HTMLElement, msg: string, isError = false): void {
 	el.innerText = msg;
 	el.classList.toggle("error", isError);
 }
 
-// Engine perf: cold UI paths only. Builds a fragment via rowFn and swaps it
-// in with one replaceChildren (single layout pass).
 function renderRows<T>(
 	listEl: HTMLElement,
 	items: readonly T[],

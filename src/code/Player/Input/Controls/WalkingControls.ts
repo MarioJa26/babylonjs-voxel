@@ -70,17 +70,14 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 	#lastJumpTapMs = 0;
 	static readonly DOUBLE_TAP_MS = 260;
 
-	// Bow draw state
 	#isDrawing = false;
 	#drawStartTime = 0;
 	#drawProgress = 0;
 
-	// Punch/mining swing: held-mouse repeats the swing until release.
 	#miningHeld = false;
 	#lastPunchMs = 0;
 	static readonly PUNCH_REPEAT_MS = 350;
 
-	/** Reused melee ray; never escapes the frame that fills it. */
 	#meleeRay: MeleeRay = {
 		startX: 0,
 		startY: 0,
@@ -132,12 +129,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 	public static KEY_ALT = ["alt"];
 	public static KEY_PRINT_TRACE = ["o"];
 
-	/**
-	 * Dumps the full chunk-streaming pipeline state (queues, scheduler stage,
-	 * worker availability, chunk-state census) to the console. Distinct from
-	 * KEY_PRINT_TRACE, which only reports chunks that are missing a load
-	 * request. Use this one when streaming has visibly stopped.
-	 */
 	public static KEY_PRINT_STREAM_DIAG = ["p"];
 
 	public static MOUSE_WHEEL_UP = ["wheel_up"];
@@ -150,8 +141,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 	public static KEY_F6 = ["f6"];
 
 	constructor(player: Player) {
-		// The Lite `Player` now exposes the full `PlayerVehicleMotor` (an
-		// `IPlayerBody`), so read the control surface directly.
 		this.#controlledEntity = player.playerVehicle;
 		this.#inputDirection = player.playerVehicle.inputDirection;
 		this.#player = player;
@@ -166,11 +155,9 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 	}
 
-	/** Fire one punch swing: first-person viewmodel + third-person arm. */
 	#firePunch(): void {
 		swingHeldItemView();
 		this.#player.triggerPunch();
-		// Let remote clients replay the swing (sent with the next state packet).
 		this.#player.networkManager?.onLocalPunch();
 		this.#lastPunchMs = performance.now();
 	}
@@ -179,10 +166,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		this.handleButtonEvent(mouseEvent.button, isKeyDown);
 	}
 
-	/**
-	 * Button-number form of handleMouseEvent, shared with the touch controls
-	 * (which have no MouseEvent): 0 = primary, 2 = secondary.
-	 */
 	public handleButtonEvent(button: number, isKeyDown: boolean): void {
 		if (WalkingControls.MOUSE1.includes(button)) {
 			if (isKeyDown) {
@@ -210,14 +193,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 	}
 
-	/**
-	 * Handle right-click press.
-	 *
-	 * A bow draws; any other item with its own action (tools, food, block
-	 * placement) is used. An empty hand - or an item with nothing to do, like
-	 * coal - falls through to block interaction, which is what makes
-	 * right-clicking a machine with fuel work.
-	 */
 	#onRightClickDown(): void {
 		if (this.#isDrawing) return;
 
@@ -229,24 +204,18 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 
 		if (this.#isBowItem(item)) {
-			// Start drawing the bow — only if the player has ammunition
 			if (playerHasArrows(this.#player)) {
 				this.#isDrawing = true;
 				this.#drawStartTime = performance.now();
 				this.#drawProgress = 0;
 			}
 		} else if (item.hasUseAction) {
-			// Non-bow item: use immediately (previous behavior)
 			item.use(this.#player);
 		} else {
 			this.#player.use("mouse");
 		}
 	}
 
-	/**
-	 * Handle right-click release. If drawing a bow, fire the arrow if the
-	 * draw time exceeded the minimum threshold; otherwise cancel the shot.
-	 */
 	#onRightClickUp(): void {
 		if (!this.#isDrawing) return;
 
@@ -254,7 +223,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		const drawTime = (performance.now() - this.#drawStartTime) / 1000;
 
 		if (drawTime >= BOW_MIN_DRAW_TIME) {
-			// Fire the arrow with speed based on draw progress
 			useBow(this.#player, this.#drawProgress);
 		}
 
@@ -263,13 +231,11 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		this.#player.playerCamera.clearBowZoom();
 	}
 
-	/** Check whether the given item is a bow (has the use_bow action). */
 	#isBowItem(item: Item): boolean {
 		const def = getRegisteredItemById(item.itemId);
 		return def?.useAction === "use_bow";
 	}
 
-	/** The currently selected hotbar item (or null). */
 	get selectedItem(): Item | null {
 		return (
 			this.#player.playerInventory.inventory[0][
@@ -282,9 +248,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		this.#miningHeld = false;
 		this.#blockBreaking.stop();
 		const held = this.selectedItem;
-		// getToolLookupId() reports 0 once a tool is spent, which getMeleeDamage
-		// already treats as bare fists — so a spent sword hits like a hand.
-		// Mods then add flat melee damage on top.
 		const damage =
 			getMeleeDamage(held?.getToolLookupId()) +
 			this.#player.mods.getFlatBonus("meleeDamage");
@@ -302,7 +265,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		remote.noteOutgoingDamage(target.id);
 	}
 
-	/** Spend one point of durability from the swinging item. Survival only. */
 	#wearMeleeTool(held: Item | null): void {
 		if (held === null) return;
 		if (this.#player.stats.gamemode !== Gamemodes.Survival) return;
@@ -427,9 +389,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 
 		if (!target) return null;
-		// The caller already holds this frame's pick result (same ray, and
-		// cached while the camera is still); only re-run the voxel DDA when
-		// none was supplied.
 		const blockHit = rayHit === undefined ? pickTarget(this.#player) : rayHit;
 		if (blockHit && blockHit.t <= target.distance) return null;
 		return target;
@@ -442,8 +401,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 		this.#blockBreaking.update(hit);
 
-		// While the mining button is held, repeat the punch swing so the
-		// arm keeps striking until release or the block breaks.
 		if (this.#miningHeld && this.#blockBreaking.isActive) {
 			if (
 				performance.now() - this.#lastPunchMs >=
@@ -465,10 +422,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 	}
 
-	/**
-	 * Cancel any in-progress bow draw. Called when the player switches items,
-	 * opens a UI, or otherwise interrupts the draw.
-	 */
 	public cancelDraw(): void {
 		if (!this.#isDrawing) return;
 		this.#isDrawing = false;
@@ -477,18 +430,11 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		this.#player.playerCamera.clearBowZoom();
 	}
 
-	/**
-	 * Cancel any in-progress block breaking. Called when a UI overlay opens so a
-	 * held mouse button doesn't keep breaking a block while the menu is up.
-	 */
 	public stopBlockBreaking(): void {
 		this.#miningHeld = false;
 		this.#blockBreaking.stop();
 	}
 
-	/**
-	 * Set callback for when a block is broken (for multiplayer sync).
-	 */
 	public setOnBlockBroken(
 		callback: (x: number, y: number, z: number, blockId: number) => void,
 	): void {
@@ -516,7 +462,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 
 		if (WalkingControls.KEY_CHAT.includes(key)) {
 			this.#player.playerHud.chat.open();
-			// Also open multiplayer chat if connected
 			this.#player.networkManager?.toggleChat();
 			return;
 		}
@@ -622,9 +567,6 @@ export class WalkingControls implements IControls<PlayerVehicleMotor> {
 		}
 
 		if (WalkingControls.KEY_INVENTORY.includes(key)) {
-			// toggleInventory() is now the single source of truth for switching the
-			// active control scheme (see PlayerHud.#activateInventoryControls /
-			// #activateWalkingControls), so we no longer swap keyboardControls here.
 			this.cancelDraw();
 			this.#player.playerHud.toggleInventory();
 		}

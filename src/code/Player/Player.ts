@@ -88,7 +88,6 @@ const BODY_MOVEMENT_EPSILON_SQUARED = 1e-6;
 const SECONDS_PER_MILLISECOND = 0.001;
 const THROW_VELOCITY = 8;
 
-/** One full walk cycle, in radians. The stride phase wraps to this. */
 const WALK_CYCLE_RADIANS = Math.PI * 2;
 
 interface WorldBlockPosition {
@@ -134,8 +133,6 @@ function floorBlockPosition(
 	};
 }
 
-// Mount must not import Player because that would introduce an import cycle.
-// The Player module therefore supplies the structural mountability predicate.
 Mount.isMountableUser = (value: unknown): value is IMountableUser => {
 	if (value === null || typeof value !== "object") {
 		return false;
@@ -149,12 +146,6 @@ Mount.isMountableUser = (value: unknown): value is IMountableUser => {
 	);
 };
 
-/**
- * Lite native Player implementation.
- *
- * Movement is owned by PlayerVehicleMotor. Player coordinates input, HUD,
- * world interaction, third-person rendering and multiplayer callbacks.
- */
 export class Player {
 	public static readonly USE_REPEAT_INTERVAL_MS = 120;
 
@@ -176,7 +167,6 @@ export class Player {
 	#loopController!: PlayerLoopController;
 
 	#pickInFlight = false;
-	/** Scratch address for boat machine interactions (never retained). */
 	#boatMachineAddress: MachineAddress = {
 		host: null,
 		x: 0,
@@ -203,21 +193,13 @@ export class Player {
 	#bodyLightZ = Number.NaN;
 	#bodyLightSampleMs = Number.NEGATIVE_INFINITY;
 
-	/**
-	 * Walk-stride phase and swing amplitude.
-	 *
-	 * The Player owns both, so the third-person rig and the first-person
-	 * viewmodel animate from one stride instead of two drifting clocks.
-	 */
 	#walkPhase = 0;
 	#walkAmplitude = 0;
 
-	// Infinity represents the resting punch pose.
 	#punchT = Number.POSITIVE_INFINITY;
 
 	public networkManager?: import("../Network/NetworkManager").NetworkManager;
 
-	/** Current active keyboard control scheme. */
 	public keyboardControls: IControls<unknown>;
 
 	constructor(
@@ -263,23 +245,17 @@ export class Player {
 
 		this.#inputController.bind();
 
-		// A machine placed into an already-scanned chunk must be discovered at
-		// once, not when that chunk is next rescanned.
 		setOnBlockPlaced((x, y, z, blockId) => {
 			if (isMachineBlock(blockId)) invalidateMachineChunkAt(x, y, z);
 		});
 	}
 
-	/** Push the non-attribute mod effects into PlayerStats. */
 	#applyModBonuses(): void {
 		this.#stats.setModMaxHealthBonus(this.#mods.getFlatBonus("maxHealth"));
 		this.#stats.modDamageReduction =
 			this.#mods.getFlatBonus("damageResistance");
 	}
 
-	/**
-	 * Builds the HUD after world initialization.
-	 */
 	public createHud(scene: SceneContext): void {
 		if (this.#playerHud) {
 			return;
@@ -309,9 +285,6 @@ export class Player {
 		});
 	}
 
-	/**
-	 * Creates the visible Minecraft-style third-person body.
-	 */
 	#createPlayerBody(scene: SceneContext): void {
 		const body = createPlayerRigMesh(this.#engine, "playerBodyRig", "center");
 
@@ -320,7 +293,6 @@ export class Player {
 		body.material = material;
 		body.pickable = false;
 
-		// An unbound skin sampler produces an invalid render pass.
 		setMeshVisible(body, false);
 
 		addToScene(scene, body);
@@ -334,22 +306,12 @@ export class Player {
 		});
 	}
 
-	/**
-	 * Recomputes spawn height against currently loaded terrain.
-	 */
 	public respawn(): void {
 		this.#playerVehicle.respawn();
 	}
 
 	#handlingDeath = false;
 
-	/**
-	 * Minimal death loop: the inventory grid drops where the player died,
-	 * the secure container and worn gear are kept, then the player respawns
-	 * at the world spawn with full health and hunger.
-	 *
-	 * Called from the loop controller when health reaches 0.
-	 */
 	public die(): void {
 		if (this.#handlingDeath) return;
 		this.#handlingDeath = true;
@@ -370,10 +332,6 @@ export class Player {
 			return;
 		}
 
-		/*
-		 * The controller must continue receiving ticks while paused so frame
-		 * profiling sections outside the pause gate can still be committed.
-		 */
 		loopController.tick(deltaMs);
 
 		if (!getIsPaused()) {
@@ -381,9 +339,6 @@ export class Player {
 		}
 	}
 
-	/**
-	 * Starts the third-person punch or mining animation.
-	 */
 	public triggerPunch(): void {
 		this.#punchT = 0;
 	}
@@ -437,13 +392,6 @@ export class Player {
 		this.#updateBodyHeldItem(body, walkPhase, walkAmplitude, punchT);
 	}
 
-	/**
-	 * Advances the walk-stride phase and smooths the swing amplitude.
-	 *
-	 * The phase is driven by the distance covered, so the stride stays in
-	 * step with the ground no matter the frame rate, and it is wrapped to one
-	 * cycle to keep the trigonometry precise over a long session.
-	 */
 	#updateWalkAnimation(deltaSeconds: number): void {
 		const velocity = this.#playerVehicle.velocity;
 
@@ -544,7 +492,6 @@ export class Player {
 		const targetYaw = Math.atan2(deltaX, deltaZ);
 		const yawDelta = targetYaw - this.#bodyYaw;
 
-		// Normalize the angular difference to [-PI, PI].
 		const shortestDelta = Math.atan2(Math.sin(yawDelta), Math.cos(yawDelta));
 
 		this.#bodyYaw += shortestDelta * BODY_YAW_INTERPOLATION;
@@ -595,7 +542,6 @@ export class Player {
 		}
 
 		this.#pauseMenu.hide();
-		// Touch devices have no pointer lock; resume just hides the menu.
 		if (!isTouchDevice()) {
 			void this.#canvas.requestPointerLock();
 		}
@@ -609,19 +555,10 @@ export class Player {
 		return this.#playerVehicle.position;
 	}
 
-	/**
-	 * Current world-space body velocity in metres per second.
-	 */
 	public get velocity(): Vec3 {
 		return this.#playerVehicle.velocity;
 	}
 
-	/**
-	 * Current walk-swing amplitude in [0, 1].
-	 *
-	 * It ramps up with the horizontal speed, so standing still produces no
-	 * swing at all.
-	 */
 	public get walkAmplitude(): number {
 		return this.#walkAmplitude;
 	}
@@ -662,16 +599,6 @@ export class Player {
 		return this.#scene;
 	}
 
-	/**
-	 * KEY_USE ("e"): interacts with the usable target under the crosshair.
-	 */
-	/**
-	 * Interact with whatever is under the crosshair.
-	 *
-	 * `source` distinguishes the two triggers: the use key (E) and the mouse
-	 * button. Belts treat them differently - right-click opens the belt
-	 * section, E pops or places the item.
-	 */
 	public use(source: "key" | "mouse" = "key"): void {
 		if (this.#pickInFlight) {
 			return;
@@ -679,13 +606,11 @@ export class Player {
 
 		const vehicle = this.#playerVehicle;
 
-		// While mounted, E always dismounts.
 		if (vehicle.isMounted && vehicle.mount) {
 			vehicle.mount.dismount();
 			return;
 		}
 
-		// Dropped items take priority over block interactions.
 		if (this.tryPickupItem()) {
 			return;
 		}
@@ -796,14 +721,6 @@ export class Player {
 		hud.showStationUI(x, y, z);
 	}
 
-	/**
-	 * Use key (E) on a factory machine.
-	 *
-	 * - Assembler: holding a craftable item sets it as the target recipe;
-	 *   otherwise the held stack feeds the input buffer.
-	 * - Drill / generator: holding fuel inserts one unit.
-	 * - Drill / belt / loader with an empty hand rotates the facing.
-	 */
 	#useMachine(
 		blockHit: {
 			x: number;
@@ -818,8 +735,6 @@ export class Player {
 		const kind = machineKindForBlock(blockHit.blockId);
 		if (kind === undefined) return;
 
-		// Boat blocks are addressed in the boat's local grid: their world
-		// position moves with the boat and is not a stable machine key.
 		const boatContext = blockHit.dynamicContext as BoatDynamicContext | null;
 		const boatChunk =
 			boatContext?.kind === "boatChunk" &&
@@ -900,8 +815,6 @@ export class Player {
 		}
 
 		if (kind === MachineKind.Belt) {
-			// Mouse opens the belt section of the inventory; the use key pops
-			// the item off (or places one held item on an empty belt).
 			const bx = address?.x ?? x;
 			const by = address?.y ?? y;
 			const bz = address?.z ?? z;
@@ -924,13 +837,11 @@ export class Player {
 
 		if (kind === MachineKind.Drill || kind === MachineKind.Loader) {
 			const facing = rotateMachine(x, y, z, kind);
-			// Keep block state aligned with the record for the machine shape.
 			setBlock(x, y, z, blockHit.blockId, facing);
 			refreshTrackedMachine(x, y, z);
 		}
 	}
 
-	/** Use key on a belt: take the carried stack, or place one held item. */
 	#popOrPlaceBeltItem(
 		x: number,
 		y: number,
@@ -1004,11 +915,6 @@ export class Player {
 		}
 	}
 
-	/**
-	 * Picks up one nearby dropped item, prioritizing the crosshair target.
-	 *
-	 * Returns true when an item was found and used.
-	 */
 	public tryPickupItem(): boolean {
 		if (this.#pickInFlight) {
 			return false;
@@ -1030,9 +936,6 @@ export class Player {
 		}
 	}
 
-	/**
-	 * Tracks the physical E key state for hold-to-pick-up behavior.
-	 */
 	public setUseHeld(held: boolean): void {
 		if (this.#useHeld === held) {
 			return;
@@ -1045,9 +948,6 @@ export class Player {
 		}
 	}
 
-	/**
-	 * Collects one nearby item per repeat interval while E is held.
-	 */
 	public updateUseHeld(): void {
 		if (!this.#useHeld || isUiOpen() || this.#pickInFlight) {
 			return;
@@ -1063,9 +963,6 @@ export class Player {
 		this.tryPickupItem();
 	}
 
-	/**
-	 * Wires multiplayer block-edit callbacks.
-	 */
 	public setDefaultBlockEditCallbacks(net: BlockEditCallbacks): void {
 		setOnBlockPlaced((x, y, z, blockId, blockState) => {
 			if (isMachineBlock(blockId)) invalidateMachineChunkAt(x, y, z);

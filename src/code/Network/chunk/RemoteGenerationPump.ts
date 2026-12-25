@@ -25,7 +25,6 @@ export type RemotePumpHost = {
 	registerChunk(chunk: Chunk): void;
 	queueLocalTerrain(chunk: Chunk): void;
 	schedulePump(): void;
-	/** Optional current-desire predicate from the streaming controller. */
 	isChunkDesired?(chunk: Chunk): boolean;
 };
 
@@ -60,11 +59,6 @@ export class RemoteGenerationPump {
 	private remoteGenerationEnabled = false;
 	private expectingRemoteProvider = false;
 
-	/*
-	 * Incremented whenever the provider changes. Every asynchronous operation
-	 * captures this value so results from a previous provider or session cannot
-	 * be applied to the current world.
-	 */
 	private providerGeneration = 0;
 
 	private readonly remoteDeferredChunks = new Set<Chunk>();
@@ -78,10 +72,6 @@ export class RemoteGenerationPump {
 	private readonly remoteRetryCount = new Map<bigint, number>();
 	private readonly remoteRetryParked = new Map<Chunk, RemoteParkedRetry>();
 
-	/*
-	 * Unlike the parked record, this survives release from the parked set.
-	 * Therefore repeated complete retry cycles continue increasing backoff.
-	 */
 	private readonly remoteRetryTier = new Map<Chunk, number>();
 
 	private readonly batchSelector = new RemoteBatchSelector<Chunk>(
@@ -110,10 +100,6 @@ export class RemoteGenerationPump {
 	private readonly pendingRemoteChunks = new Set<Chunk>();
 	private pendingRemeshScheduled = false;
 
-	/*
-	 * Instance-local scratch reused by flushPendingRemoteChunkRemesh(). Kept
-	 * per-instance so multiple pump instances never share mutable state.
-	 */
 	private readonly remeshDedupScratch = new Set<number>();
 	private readonly remeshQueryChunks: Chunk[] = [];
 
@@ -364,13 +350,6 @@ export class RemoteGenerationPump {
 
 		const selectStart = performance.now();
 
-		/*
-		 * Bounded rolling prune first: during a fast flight the queue can
-		 * accumulate thousands of chunks the player has already left behind.
-		 * Their Chunk objects stay in the registry until the unload queue
-		 * drains, so without a desire check they would occupy the 256
-		 * outstanding-request slots and be generated for nothing.
-		 */
 		let probes = 0;
 		const queued = this.remoteTaskQueue.length;
 
@@ -399,16 +378,10 @@ export class RemoteGenerationPump {
 		const generation = this.providerGeneration;
 
 		const finish = (): void => {
-			/*
-			 * Never allow work selected for an earlier provider/session to be
-			 * dispatched through the current provider.
-			 */
 			if (
 				generation !== this.providerGeneration ||
 				provider !== this.remoteChunkProvider
 			) {
-				// setRemoteChunkProvider() already reset remotePumpScheduled. A new
-				// cycle may own it now, so it must not be cleared here.
 				for (let i = 0; i < toCheck.length; i++) {
 					this.requeueRemoteChunk(toCheck[i], false);
 				}
@@ -432,17 +405,9 @@ export class RemoteGenerationPump {
 			return;
 		}
 
-		/*
-		 * Avoid Promise.resolve(): PromiseLike assimilation already happens
-		 * through then(), and cache warming remains advisory.
-		 */
 		if (this.isPromiseLike<unknown>(cacheRequest)) {
 			void cacheRequest.then(finish, finish);
 		} else {
-			/*
-			 * Preserve the existing behavior for synchronous or invalid cache
-			 * warmers: continue with the actual remote requests.
-			 */
 			finish();
 		}
 	}
@@ -454,18 +419,11 @@ export class RemoteGenerationPump {
 			return;
 		}
 
-		/*
-		 * Invalidate all callbacks belonging to the previous provider.
-		 */
 		this.providerGeneration++;
 
 		this.cancelRemotePendingReap();
 		this.cancelBackpressureRetry();
 
-		/*
-		 * Clear flags before rebuilding the queue. Keeping the old queue/set here
-		 * can prevent chunks from being enqueued for the replacement provider.
-		 */
 		this.releaseRemoteScheduledFlags();
 
 		this.remotePendingChunks.clear();
@@ -508,10 +466,6 @@ export class RemoteGenerationPump {
 		for (const chunk of Chunk.chunkInstances.values()) {
 			if (chunk.isBoatChunk) continue;
 
-			/*
-			 * Preserve the existing authoritative replacement behavior:
-			 * loaded chunks and chunks with voxel data may be refreshed remotely.
-			 */
 			if (!chunk.isLoaded && !chunk.hasVoxelData) continue;
 
 			if (this.requeueRemoteChunk(chunk, false)) {
@@ -550,10 +504,6 @@ export class RemoteGenerationPump {
 		return (
 			chunk !== undefined &&
 			!chunk.isBoatChunk &&
-			// peekChunk, not getChunkFast: this is a scan over the request
-			// queue probing mostly-dead coordinates. getChunkFast would
-			// evict/write a cache slot (incl. Map ops in writeFastSlot) per
-			// probe and flush entries hot paths depend on.
 			peekChunk(chunk.chunkX, chunk.chunkY, chunk.chunkZ) === chunk
 		);
 	}
@@ -603,10 +553,6 @@ export class RemoteGenerationPump {
 				continue;
 			}
 
-			/*
-			 * Count accepted requests rather than source-array positions. Invalid
-			 * entries therefore do not consume remote capacity.
-			 */
 			if (toRequest.length >= available) {
 				this.requeueRemoteChunk(chunk, false);
 				continue;
@@ -857,10 +803,6 @@ export class RemoteGenerationPump {
 			}
 		}
 
-		/*
-		 * Observe unmatched promises so an extra rejected provider promise does
-		 * not create an unhandled rejection.
-		 */
 		for (let i = requestCount; i < promiseCount; i++) {
 			const extra = promises[i];
 
@@ -998,7 +940,6 @@ export class RemoteGenerationPump {
 			return;
 		}
 
-		// Compare numbers so the success path does not allocate a BigInt key.
 		if (
 			result.chunkX !== expectedEntry.cx ||
 			result.chunkY !== expectedEntry.cy ||
@@ -1308,11 +1249,6 @@ export class RemoteGenerationPump {
 
 		chunk.isTerrainScheduled = false;
 
-		/*
-		 * Disposal may have released a pending slot. Coalesce into one deferred
-		 * pump: unloading disposes many chunks in a row, and pumping inside each
-		 * dispose hook repeats the prune/select work and re-enters the pipeline.
-		 */
 		if (
 			this.remoteChunkProvider !== null &&
 			this.remotePendingChunks.size < MAX_OUTSTANDING_REMOTE

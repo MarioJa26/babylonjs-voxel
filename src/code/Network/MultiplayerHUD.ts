@@ -1,18 +1,3 @@
-/**
- * MultiplayerHUD — overlay showing connection status, player count, and chat.
- *
- * The status bar and player list are game-specific and stay here. The chat is
- * the reusable `@b102/chat` widget, used as a thin transport:
- *
- *   - `handleCommands: false` — this game's MP commands are partly local and
- *     partly server-authoritative, so the host (NetworkManager.sendChat) is the
- *     one that interprets them. The widget only forwards raw text and displays
- *     whatever the host feeds it.
- *   - `echoLocalMessages: false` — the server relays a player's message back to
- *     everyone else, and the client echoes the sender's own line, so the widget
- *     must not also render the typed line locally (that would double-echo).
- *   - `showNames: true` — messages show a bold `name:` prefix.
- */
 import "@/style/MultiplayerHUD.css";
 import { Chat } from "@b102/chat/client";
 
@@ -31,7 +16,6 @@ export class MultiplayerHUD {
 		this.container = document.createElement("div");
 		this.container.className = "mp-hud";
 
-		// Connection status + player count (top-left)
 		const statusBar = document.createElement("div");
 		statusBar.className = "mp-status-bar";
 
@@ -46,29 +30,19 @@ export class MultiplayerHUD {
 		statusBar.appendChild(this.statusEl);
 		statusBar.appendChild(this.playerCountEl);
 
-		// Player list (hidden by default, shown with Tab)
 		this.playerListEl = document.createElement("div");
 		this.playerListEl.className = "mp-player-list hidden";
 
-		// Reusable chat widget (transport mode — see file header). Appended into
-		// the .mp-hud container so it shares the overlay's stacking context and
-		// is torn down with the HUD.
 		this.chat = new Chat({
 			root: this.container,
 			handleCommands: false,
 			echoLocalMessages: false,
 			showNames: true,
-			// Prefix each line with a [HH:MM:SS] clock time (stamped when the
-			// line is added, i.e. when it is received or locally echoed).
 			showTimestamps: true,
 			onSend: (msg) => this.onSendChat(msg),
 			onToggle: (open) => this.onToggleChat(open),
 		});
 
-		// In transport mode the command set is really the host's (local
-		// NetworkManager + server). Register the names as completion-only so Tab
-		// still autocompletes them — the widget forwards the text, it doesn't
-		// dispatch locally. Keep this in sync with NetworkManager.handleCommand.
 		for (const name of [
 			"g",
 			"gamemode",
@@ -102,10 +76,7 @@ export class MultiplayerHUD {
 	}
 
 	setPlayerNames(names: string[]): void {
-		// names = remote players only; total = self + remotes
 		const total = names.length + 1;
-		// Skip DOM write if the player list hasn't changed — avoids
-		// layout/paint thrash on every frame when nobody joined/left.
 		const key = total <= 1 ? "1" : `${total}:${names.join(",")}`;
 		if (key === this._lastNamesKey) return;
 		this._lastNamesKey = key;

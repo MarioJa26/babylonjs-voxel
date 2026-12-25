@@ -1,13 +1,3 @@
-// ---------------------------------------------------------------------------
-// DistantTerrainScheduler: distant-terrain request queue + in-flight guard +
-// worker readiness + request ids (extracted from ChunkWorkerPool).
-//
-// Only one distant-terrain build runs at a time (inFlight). Scheduling a new
-// request while one is in flight truncates everything after the consume index
-// so the newest request wins; a request scheduled while idle clears the whole
-// queue first. Worker readiness tracks InitDistantTerrainShared replies per
-// worker index.
-// ---------------------------------------------------------------------------
 import type { DistantTerrainTask } from "../DataStructures/WorkerMessageType";
 
 export class DistantTerrainScheduler {
@@ -67,7 +57,6 @@ export class DistantTerrainScheduler {
 		return requestId;
 	}
 
-	/** Newest request wins — drop everything queued. */
 	invalidate(): void {
 		this.latestRequestId = 0;
 	}
@@ -77,12 +66,10 @@ export class DistantTerrainScheduler {
 		return this.queue[this.readIdx++];
 	}
 
-	/** Rewind one slot (dispatch aborted: worker not ready/idle). */
 	releaseBack(): void {
 		if (this.readIdx > 0) this.readIdx--;
 	}
 
-	/** Failure path: slot-restore when possible, else requeue at the back. */
 	pushBack(task: DistantTerrainTask): void {
 		if (this.readIdx > 0) {
 			this.readIdx--;

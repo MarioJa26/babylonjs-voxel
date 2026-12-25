@@ -78,9 +78,6 @@ export async function generateShapeVariants(): Promise<void> {
 
 	for (const def of TextureDefinitions) {
 		if (
-			// Cap below the 10-bit budget on purpose: source blocks 101-104 would
-			// generate virtual ids 1000-1019, which collide with the hand-authored
-			// wooden/stone/iron tool items. See MAX_SHAPE_VARIANT_SOURCE_ID.
 			def.id > MAX_SHAPE_VARIANT_SOURCE_ID ||
 			def.id === BlockType.Air ||
 			def.id === BlockType.MasonTable
@@ -118,8 +115,6 @@ export async function generateShapeVariants(): Promise<void> {
 			TextureDefinitions.push(variantDef);
 			TextureDefinitionMap.set(virtualId, variantDef);
 
-			// Atlas tile is already set by buildBlockTextures() in BlockTextures.ts
-			// No need to call setBlockAtlasTile here, workers already have the data
 			shapeMap[virtualId] = targetShape.index;
 
 			registerItem({

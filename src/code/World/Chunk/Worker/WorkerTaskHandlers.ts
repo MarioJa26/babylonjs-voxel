@@ -51,10 +51,6 @@ export type DistantTerrainGenerateOutput = {
 	centerChunkZ: number;
 };
 
-/*
- * Safe to reuse in a worker because generate() and this handler are
- * synchronous. Each invocation fully overwrites both fields.
- */
 const distantTerrainOutput: DistantTerrainGenerateOutput = {
 	centerChunkX: 0,
 	centerChunkZ: 0,
@@ -80,27 +76,10 @@ type InitDistantTerrainSharedRequest = {
 	gridStep: number;
 };
 
-/*
- * Do not expose one shared mutable empty array. Although it would remove a
- * small allocation, a caller could mutate it and affect later responses.
- */
 function createEmptyTransferables(): Transferable[] {
 	return [];
 }
 
-/**
- * Appends an ArrayBuffer-backed view to a preallocated transfer list.
- *
- * SharedArrayBuffers are cloneable but not transferable, so they return early.
- * Duplicate ArrayBuffers are skipped because including the same buffer more
- * than once in a postMessage transfer list can throw DataCloneError. Views
- * that are slices of one backing buffer (for example two layers carved out of
- * a single allocation) hit exactly that case.
- *
- * `ArrayBufferView["buffer"]` is `ArrayBufferLike`, i.e. exactly
- * `ArrayBuffer | SharedArrayBuffer`. Once SharedArrayBuffer is excluded there
- * is no third case, so no further narrowing is needed at runtime.
- */
 function appendUniqueTransferable(
 	transferables: Transferable[],
 	count: number,
@@ -114,9 +93,6 @@ function appendUniqueTransferable(
 		return count;
 	}
 
-	// Transfer lists must not contain the same ArrayBuffer more than once.
-	// The list has at most four entries, so a small linear scan is cheaper
-	// than allocating a Set for every generated chunk.
 	for (let i = 0; i < count; i++) {
 		if (transferables[i] === buffer) {
 			return count;
@@ -160,8 +136,6 @@ export function handleGenerateTerrain(
 		palette,
 	};
 
-	// Maximum possible entries:
-	// packed blocks, light data, palette, and light-seed queue.
 	const transferables: Transferable[] = [];
 	let count = 0;
 
@@ -250,9 +224,6 @@ export function handleGenerateFarTile(request: GenerateFarTileRequest): {
 	const opaqueFaces = generated.opaqueFaces;
 	const waterFaces = generated.waterFaces;
 
-	// Deduplicated: if both face lists are views over one backing buffer, a
-	// plain append would list that buffer twice and postMessage would throw
-	// DataCloneError.
 	const transferables: Transferable[] = [];
 	let transferableCount = 0;
 

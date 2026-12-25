@@ -1,16 +1,7 @@
-// MeshPipeline/core/GreedyPipeline.ts
 
 import type { GreedyFaceDescriptor } from "../types/MeshTypes";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
 
-/**
- * The greedy pipeline's scratch storage is always typed-array backed.
- *
- * - mask uses Int32 because idState may carry high-bit markers
- *   such as BACK_FACE_MASK / NON_CUBE_MASK.
- * - light uses Uint16 because packed light stores low 8 bits = AO and high
- *   8 bits = packed light.
- */
 export type MaskExtractor = (
 	slice: number,
 	mask: Int32Array,
@@ -19,14 +10,6 @@ export type MaskExtractor = (
 
 export type FaceEmitterCallback = (desc: GreedyFaceDescriptor) => void;
 
-/**
- * Runs greedy meshing over each slice of the current mesh grid.
- *
- * In scratch mode, extractMask overwrites an area-sized mask for every slice.
- * In banked mode, each slice occupies one contiguous area-sized bank region:
- *
- *     offset = (slice + 1) * area
- */
 export function greedyMesh(
 	session: MeshBuildSession,
 	extractMask: MaskExtractor | null,
@@ -62,7 +45,6 @@ export function greedyMesh(
 		lights = session.scratchLights;
 	}
 
-	// This is guaranteed to exist in scratch mode by the validation above.
 	const extractor = extractMask as MaskExtractor;
 	const faceScratch = session.faceScratch;
 	const occupancy = session.sliceOccupancy;
@@ -73,11 +55,6 @@ export function greedyMesh(
 		const base = banked ? sliceIndex * area : 0;
 
 		if (banked) {
-			// Skip slices that the bank-building sweep marked as empty.
-			//
-			// Check the occupancy index itself. Comparing base + area against
-			// occupancy.length is incorrect because base is a mask-bank offset,
-			// while occupancy.length is measured in slices.
 			if (
 				slice >= 0 &&
 				sliceIndex < occupancyLength &&
@@ -105,7 +82,6 @@ export function greedyMesh(
 
 				const light = lights[index];
 
-				// Find the maximum matching width in the current row.
 				let scan = index + 1;
 
 				while (
@@ -118,8 +94,6 @@ export function greedyMesh(
 
 				const width = scan - index;
 
-				// Extend the rectangle downward while every cell in the next
-				// row has the same mask and lighting value.
 				let height = 1;
 				let testRowBase = index + size;
 
@@ -150,13 +124,9 @@ export function greedyMesh(
 
 				emitFace(faceScratch);
 
-				// Mask is the processed-cell marker. Lighting does not need to
-				// be cleared because cells with mask === 0 are ignored.
 				if (width === size) {
-					// A full-width rectangle is contiguous in memory.
 					mask.fill(0, index, index + height * size);
 				} else if (width < 8) {
-					// Direct writes are generally cheaper for narrow spans.
 					let clearStart = index;
 
 					for (let row = 0; row < height; row++) {
@@ -173,7 +143,6 @@ export function greedyMesh(
 						clearStart += size;
 					}
 				} else {
-					// Native fill is preferable for wider spans.
 					let clearStart = index;
 
 					for (let row = 0; row < height; row++) {

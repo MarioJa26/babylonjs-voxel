@@ -38,20 +38,10 @@ function unpackKeyZ(key: number): number {
 let _instance: BlockTickScheduler | null = null;
 
 export class BlockTickScheduler {
-	/**
-	 * Authoritative target tick for each scheduled coordinate.
-	 */
 	readonly #pending = new Map<number, number>();
 
-	/**
-	 * Interleaved [key, targetTick, key, targetTick, ...] entries.
-	 */
 	readonly #buckets: number[][] = Array.from({ length: RING_SIZE }, () => []);
 
-	/**
-	 * Interleaved overdue entries retained after the processing budget is
-	 * exhausted.
-	 */
 	readonly #overflow: number[] = [];
 
 	currentTick = 0;
@@ -84,11 +74,6 @@ export class BlockTickScheduler {
 	): void {
 		const key = packKey(worldX, worldY, worldZ);
 
-		/*
-		 * Zero and negative delays execute on the next scheduler tick.
-		 * The ring can represent delays from 1 through 63 without aliasing
-		 * the currently processed slot.
-		 */
 		const integerDelay = Number.isFinite(delay) ? Math.trunc(delay) : 1;
 		const clampedDelay =
 			integerDelay < 1
@@ -100,7 +85,6 @@ export class BlockTickScheduler {
 		const targetTick = this.currentTick + clampedDelay;
 		const existingTargetTick = this.#pending.get(key);
 
-		// Retain only the earliest pending request for this coordinate.
 		if (existingTargetTick !== undefined && targetTick >= existingTargetTick) {
 			return;
 		}
@@ -125,13 +109,6 @@ export class BlockTickScheduler {
 		const ceiling = this.safetyCeiling;
 		let inspectedCount = 0;
 
-		/*
-		 * Drain existing overflow first. Process entries in place, then move
-		 * any uninspected suffix to the front of the same array.
-		 *
-		 * Callback-created schedules always enter a future ring bucket, so
-		 * they cannot mutate #overflow while this loop is running.
-		 */
 		const overflow = this.#overflow;
 		const overflowLength = overflow.length;
 		let overflowRead = 0;
@@ -172,11 +149,6 @@ export class BlockTickScheduler {
 		const bucketLength = bucket.length;
 		let bucketRead = 0;
 
-		/*
-		 * A callback cannot schedule into this bucket because every delay is
-		 * at least one tick. Therefore, the current bucket can safely be
-		 * processed and cleared in place instead of replacing it with [].
-		 */
 		while (bucketRead < bucketLength && inspectedCount < ceiling) {
 			const key = bucket[bucketRead]!;
 			const targetTick = bucket[bucketRead + 1]!;
@@ -193,11 +165,6 @@ export class BlockTickScheduler {
 			callback(unpackKeyX(key), unpackKeyY(key), unpackKeyZ(key));
 		}
 
-		/*
-		 * Carry the uninspected suffix forward. Use a manual copy rather than
-		 * slice/spread to avoid creating a temporary array or risking an
-		 * argument-count limit.
-		 */
 		for (let read = bucketRead; read < bucketLength; read += 2) {
 			overflow.push(bucket[read]!, bucket[read + 1]!);
 		}

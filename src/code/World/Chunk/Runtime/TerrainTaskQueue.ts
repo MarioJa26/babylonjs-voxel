@@ -1,13 +1,6 @@
 import type { Chunk } from "../Chunk";
 
 export class TerrainTaskQueue {
-	/**
-	 * Insertion order provides FIFO behavior.
-	 *
-	 * Value semantics:
-	 * - true: lighting may be deferred
-	 * - false: lighting must not be deferred
-	 */
 	private queue = new Map<Chunk, boolean>();
 
 	get size(): number {
@@ -30,10 +23,6 @@ export class TerrainTaskQueue {
 			return;
 		}
 
-		/*
-		 * A non-deferred request overrides a deferred request, but a later
-		 * deferred request must never weaken an existing non-deferred one.
-		 */
 		if (existing && !deferLighting) {
 			this.queue.set(chunk, false);
 		}
@@ -57,7 +46,6 @@ export class TerrainTaskQueue {
 		return this.queue.get(chunk) ?? true;
 	}
 
-	/** Drop queue and defer-lighting state. */
 	remove(chunk: Chunk): void {
 		this.queue.delete(chunk);
 	}

@@ -20,44 +20,20 @@ if (
 	throw new Error("fast cache sizing must use powers of two");
 }
 
-// Numeric-key coordinate limits.
 const NUMERIC_XZ_MIN = -1048576;
 const NUMERIC_XZ_MAX = 1048576;
 const NUMERIC_Y_MIN = -1024;
 const NUMERIC_Y_MAX = 1024;
 
-/*
- * Structure-of-arrays layout keeps probes compact and avoids cache-entry
- * object allocations.
- *
- * Coordinate arrays do not need sentinel initialization. fastOccupied is the
- * authoritative validity marker, so values in unoccupied slots are ignored.
- */
 const fastX = new Int32Array(FAST_SLOTS);
 const fastY = new Int32Array(FAST_SLOTS);
 const fastZ = new Int32Array(FAST_SLOTS);
 const fastChunks: (Chunk | undefined)[] = new Array(FAST_SLOTS);
 
-/*
- * Distinguishes an unused slot from a cached miss.
- *
- * fastOccupied[index] === 0:
- *     Slot is unused.
- *
- * fastOccupied[index] === 1 && fastChunks[index] === undefined:
- *     Slot contains a cached miss.
- */
 const fastOccupied = new Uint8Array(FAST_SLOTS);
 
-// Round-robin replacement cursor for each set.
 const fastCursors = new Uint8Array(FAST_SET_COUNT);
 
-/*
- * Allows positive entries to be invalidated by Chunk identity without
- * scanning the complete cache.
- *
- * Each Chunk can have at most one positive fast-cache entry.
- */
 const fastSlotByChunk = new WeakMap<Chunk, number>();
 
 function inNumericRange(x: number, y: number, z: number): boolean {
@@ -71,29 +47,12 @@ function inNumericRange(x: number, y: number, z: number): boolean {
 	);
 }
 
-/**
- * Returns the cache set for a coordinate.
- *
- * Only the lowest eight hash bits are required because FAST_SET_COUNT is 256.
- * These constants are the original prime multipliers reduced modulo 256:
- *
- * 73856093 % 256 = 93
- * 19349663 % 256 = 159
- * 83492791 % 256 = 183
- */
 function getFastSet(x: number, y: number, z: number): number {
 	return (
 		(Math.imul(x, 93) ^ Math.imul(y, 159) ^ Math.imul(z, 183)) & FAST_SET_MASK
 	);
 }
 
-/**
- * Clear one fast-cache slot.
- *
- * Coordinate arrays are deliberately not reset because fastOccupied controls
- * whether their contents are valid. Avoiding those writes reduces cache
- * invalidation work.
- */
 function clearFastSlot(index: number): void {
 	if (fastOccupied[index] === 0) {
 		return;
@@ -116,17 +75,9 @@ function writeFastSlot(
 	z: number,
 	chunk: Chunk | undefined,
 ): void {
-	/*
-	 * Clear the replacement slot first so its previous positive entry is
-	 * removed from fastSlotByChunk.
-	 */
 	clearFastSlot(index);
 
 	if (chunk !== undefined) {
-		/*
-		 * Preserve the invariant that each Chunk has at most one positive
-		 * cache entry.
-		 */
 		const previousIndex = fastSlotByChunk.get(chunk);
 
 		if (previousIndex !== undefined && previousIndex !== index) {
@@ -141,35 +92,20 @@ function writeFastSlot(
 	fastZ[index] = z;
 	fastChunks[index] = chunk;
 
-	/*
-	 * Publish occupancy last. This keeps the slot internally coherent even
-	 * though JavaScript execution is single-threaded here.
-	 */
 	fastOccupied[index] = 1;
 }
 
-/**
- * Invalidates a Chunk's positive cache entry and any cached miss stored for
- * its current coordinates.
- */
 export function invalidateFastChunkCache(chunk: Chunk): void {
 	const x = chunk.chunkX;
 	const y = chunk.chunkY;
 	const z = chunk.chunkZ;
 
-	/*
-	 * Clear a positive entry directly by object identity.
-	 */
 	const chunkSlot = fastSlotByChunk.get(chunk);
 
 	if (chunkSlot !== undefined) {
 		clearFastSlot(chunkSlot);
 	}
 
-	/*
-	 * Cached misses have no Chunk identity. Only inspect the four slots in the
-	 * coordinate's set.
-	 */
 	const setStart = getFastSet(x, y, z) << FAST_SET_SHIFT;
 	const end = setStart + FAST_WAYS;
 
@@ -190,10 +126,6 @@ export function registerChunk(chunk: Chunk): void {
 	const y = chunk.chunkY;
 	const z = chunk.chunkZ;
 
-	/*
-	 * Invalidate before publishing the replacement. This removes a cached miss
-	 * and any stale positive cache entry for this object.
-	 */
 	invalidateFastChunkCache(chunk);
 
 	chunkInstances.set(chunk.id, chunk);
@@ -208,10 +140,6 @@ export function unregisterChunk(chunk: Chunk): void {
 	const y = chunk.chunkY;
 	const z = chunk.chunkZ;
 
-	/*
-	 * Delete only when this exact object remains authoritative. A replacement
-	 * Chunk may already have been registered for the same ID or coordinates.
-	 */
 	if (chunkInstances.get(chunk.id) === chunk) {
 		chunkInstances.delete(chunk.id);
 	}
@@ -224,22 +152,9 @@ export function unregisterChunk(chunk: Chunk): void {
 		}
 	}
 
-	/*
-	 * Prevent the fast cache from returning the unregistered object. This also
-	 * clears any cached entry matching the object's current coordinates.
-	 */
 	invalidateFastChunkCache(chunk);
 }
 
-/**
- * Read a chunk WITHOUT touching the fast cache.
- *
- * getChunkFast caches misses and evicts round-robin, so a streaming pass that
- * probes thousands of mostly-empty coordinates flushes the entries physics and
- * meshing depend on. Scan paths (shell / movement-ring / readiness sweeps) use
- * peekChunk instead; keep getChunkFast for repeated-access callers (voxel
- * reads, the mesher, neighbour links).
- */
 export function peekChunk(x: number, y: number, z: number): Chunk | undefined {
 	if (
 		x >= NUMERIC_XZ_MIN &&
@@ -260,21 +175,11 @@ export function getChunkFast(
 	y: number,
 	z: number,
 ): Chunk | undefined {
-	/*
-	 * Inline the coordinate hash in this hottest function.
-	 *
-	 * The reduced multipliers produce the same lowest eight bits as the
-	 * original multipliers, which is all FAST_SET_MASK retains.
-	 */
 	const set =
 		(Math.imul(x, 93) ^ Math.imul(y, 159) ^ Math.imul(z, 183)) & FAST_SET_MASK;
 
 	const setStart = set << FAST_SET_SHIFT;
 
-	/*
-	 * The four ways are intentionally unrolled. This avoids loop bookkeeping
-	 * and gives JavaScript engines fixed probe offsets.
-	 */
 	let index = setStart;
 
 	if (
@@ -285,7 +190,6 @@ export function getChunkFast(
 	) {
 		const cached = fastChunks[index];
 
-		// undefined is a valid cached miss.
 		if (cached === undefined) {
 			return undefined;
 		}
@@ -294,10 +198,6 @@ export function getChunkFast(
 			return cached;
 		}
 
-		/*
-		 * The object moved without explicit invalidation. Remove this stale
-		 * positive entry and continue to the authoritative maps.
-		 */
 		clearFastSlot(index);
 	}
 
@@ -366,10 +266,6 @@ export function getChunkFast(
 
 	let chunk: Chunk | undefined;
 
-	/*
-	 * Inline the range check on the cache-miss path. Most lookups should return
-	 * from the four probes above.
-	 */
 	if (
 		x >= NUMERIC_XZ_MIN &&
 		x < NUMERIC_XZ_MAX &&

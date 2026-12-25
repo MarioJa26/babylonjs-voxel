@@ -10,9 +10,6 @@ export class PlayerFlashLight {
 	#enabled = false;
 
 	constructor(scene: SceneContext, playerCamera: FreeCamera) {
-		// Create flashlight (SpotLight) parented to the camera so it follows
-		// the view. Lite has no per-camera view-matrix observable, so the
-		// light is attached in camera-local space (forward = +Z local).
 		const pos: [number, number, number] = [
 			playerCamera.position.x,
 			playerCamera.position.y,
@@ -20,10 +17,10 @@ export class PlayerFlashLight {
 		];
 		this.#flashlight = createSpotLight(
 			pos,
-			[0, 0, 1], // forward direction (camera-local)
-			Math.PI / 4, // angle
-			1.2, // exponent
-			1.5, // intensity
+			[0, 0, 1],
+			Math.PI / 4,
+			1.2,
+			1.5,
 		);
 		this.#flashlight.diffuse = [1, 1, 0.5];
 		this.#flashlight.specular = [1, 1, 1];

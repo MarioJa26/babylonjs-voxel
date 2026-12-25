@@ -62,21 +62,9 @@ type PackedThinInstances = {
 	_colorDirtyMax?: number;
 };
 
-/**
- * Mutable slot reference handed to a mob.
- *
- * Lifecycle contract: `id` is immutable and unique per pool for the pool's
- * lifetime; `index` is rewritten by the pool when compacting lanes (and set
- * to -1 on release), so it must never be used as an external identity.
- * External registrations (e.g. lighting) must key on handle identity or
- * `id`, and must be removed before `release` runs — see
- * `releaseMobRenderSlot` in MobLighting.ts for the enforced order.
- */
 export type InstanceSlotHandle = {
 	pool: MobInstancePool;
-	/** Immutable slot identity, unique within the pool. */
 	readonly id: number;
-	/** Active lane, or -1 once released. */
 	index: number;
 };
 
@@ -103,7 +91,6 @@ function loadMobSkin(path: string): Promise<void> {
 	})
 		.then((texture) => {
 			mobSkins.set(path, texture);
-			//console.debug("[mobs] mob skin bound:", path);
 		})
 		.catch((error: unknown) => {
 			console.error(`[mobs] failed to load ${path}`, error);
@@ -113,9 +100,6 @@ function loadMobSkin(path: string): Promise<void> {
 	return promise;
 }
 
-/**
- * Preload every mob skin before constructing any mob instance pool.
- */
 export async function preloadMobSkins(): Promise<void> {
 	await Promise.all([
 		loadMobSkin(MOB_CHICKEN_SKIN_PATH),
@@ -272,11 +256,6 @@ export class MobInstancePool {
 		return this.#count;
 	}
 
-	/**
-	 * Claim a lane for an owner.
-	 *
-	 * The caller must initialize its matrix before the next render.
-	 */
 	acquire(owner: MobOwner | null): InstanceSlotHandle {
 		if (this.#disposed) {
 			throw new Error("[mobs] acquire on a disposed instance pool");
@@ -297,20 +276,12 @@ export class MobInstancePool {
 		this.#laneHolders[index] = holder;
 		this.#laneOwners[index] = owner;
 
-		/*
-		 * Mark the matrix because the new lane must be initialized by the
-		 * caller. Also mark the count independently so count changes never
-		 * depend on matrix dirty-range behavior.
-		 */
 		this.#markMatrixDirty(index);
 		this.#markCountDirty();
 
 		return holder;
 	}
 
-	/**
-	 * Free a lane, compacting the final active lane into the resulting hole.
-	 */
 	release(holder: InstanceSlotHandle): void {
 		const slot = holder.index;
 
@@ -339,23 +310,9 @@ export class MobInstancePool {
 		holder.index = -1;
 		this.#count = last;
 
-		/*
-		 * When removing the last lane, no matrix or color data must be
-		 * uploaded. Only the GPU draw count changes.
-		 */
 		this.#markCountDirty();
 	}
 
-	/**
-	 * CPU-side teardown for world/scene reloads: drops the pool from the
-	 * sync loop and pick resolution, and invalidates every outstanding lane
-	 * so late writes and double-releases no-op instead of touching reused
-	 * lanes. Idempotent.
-	 *
-	 * The GPU mesh/material lifetime follows scene teardown (Lite has no
-	 * per-mesh dispose wired through this class); callers must dispose all
-	 * mobs holding lanes before disposing their pool.
-	 */
 	dispose(): void {
 		if (this.#disposed) {
 			return;
@@ -380,9 +337,6 @@ export class MobInstancePool {
 		}
 	}
 
-	/**
-	 * Compose translation and Y rotation into a lane's column-major matrix.
-	 */
 	writeMatrix(
 		holder: InstanceSlotHandle,
 		x: number,
@@ -446,16 +400,9 @@ export class MobInstancePool {
 		colors[offset + 2] = b;
 		colors[offset + 3] = a;
 
-		/*
-		 * Color writes do not dirty the matrix buffer. The original code
-		 * caused an unnecessary matrix version bump and potential upload.
-		 */
 		this.#markColorDirty(index);
 	}
 
-	/**
-	 * Write a walk phase into the per-instance color alpha lane.
-	 */
 	writeWalkPhase(holder: InstanceSlotHandle, phase: number): void {
 		const colors = this.#colors;
 		const index = holder.index;
@@ -468,9 +415,6 @@ export class MobInstancePool {
 		this.#markColorDirty(index);
 	}
 
-	/**
-	 * Write lit RGB while preserving the walk-phase alpha channel.
-	 */
 	writeLitColor(
 		holder: InstanceSlotHandle,
 		r: number,
@@ -516,17 +460,10 @@ export class MobInstancePool {
 		return this.#laneOwners[instanceIndex];
 	}
 
-	/**
-	 * Push the world's sun direction and intensity to this pool's material.
-	 * Called once per sun change for every live pool.
-	 */
 	applySunLight(sun: SunLightState): void {
 		applyMobSunLight(this.#material, sun);
 	}
 
-	/**
-	 * Publish dirty CPU ranges to the thin-instance GPU uploader.
-	 */
 	sync(): void {
 		if (!this.#needsSync) {
 			return;
@@ -537,10 +474,6 @@ export class MobInstancePool {
 			| undefined;
 
 		if (thinInstances === undefined) {
-			/*
-			 * Keep the dirty state so a later sync can retry if the thin
-			 * instance object is temporarily unavailable.
-			 */
 			return;
 		}
 
@@ -642,11 +575,6 @@ export class MobInstancePool {
 			this.#colors = colors;
 		}
 
-		/*
-		 * Adjusting length preserves existing entries without allocating a
-		 * second null-filled array or spreading every lane as function
-		 * arguments. Newly created array slots are assigned explicitly.
-		 */
 		this.#laneHolders.length = newCapacity;
 		this.#laneOwners.length = newCapacity;
 
@@ -680,10 +608,6 @@ export class MobInstancePool {
 			}
 		}
 
-		/*
-		 * The resized arrays were already rebound above. Clear local dirty
-		 * ranges rather than forcing the next sync to upload them again.
-		 */
 		this.#dirtyMin = Number.POSITIVE_INFINITY;
 		this.#dirtyMax = Number.NEGATIVE_INFINITY;
 
@@ -743,7 +667,6 @@ export class MobInstancePool {
 	}
 }
 
-// Registry and per-frame synchronization
 
 const livePools = new Set<MobInstancePool>();
 const poolByMesh = new Map<Mesh, MobInstancePool>();
@@ -755,11 +678,6 @@ let lastSunY = Number.NaN;
 let lastSunZ = Number.NaN;
 let lastSunIntensity = Number.NaN;
 
-/**
- * Pushes the current sun to every live pool exactly once per change. The sun
- * state is quantized (see SunLightState), so unchanged frames skip every
- * uniform write.
- */
 function updateMobSunLight(): void {
 	const sun = computeSunLightState(sunStateScratch);
 
@@ -788,10 +706,6 @@ function registerPool(pool: MobInstancePool): void {
 	livePools.add(pool);
 	poolByMesh.set(pool.mesh, pool);
 
-	// Scene-tracked, not a boolean flag: Map1.mainScene is reassigned on
-	// every world load, and a stuck flag would leave the new scene with no
-	// sync observer (frozen instances). Lite offers no unsubscription, so
-	// the previous scene keeps a harmless observer over the shared sets.
 	if (syncObservedScene === Map1.mainScene) {
 		return;
 	}
@@ -807,9 +721,6 @@ function registerPool(pool: MobInstancePool): void {
 	});
 }
 
-/**
- * Map a GPU thin-instance pick result back to its owning mob.
- */
 export function resolveMobFromPick(
 	mesh: Mesh,
 	thinInstanceIndex: number,

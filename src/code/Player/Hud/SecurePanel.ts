@@ -2,12 +2,6 @@ import type { ItemSlot } from "../Inventory/ItemSlot";
 import type { SecureContainer } from "../Inventory/SecureContainer";
 import { SECURE_SLOT_COUNT } from "../Inventory/SecureContainerLayout";
 
-/**
- * The secure-container row under the armour panel in the inventory screen.
- *
- * Purely presentational, like `ArmorPanel`: it places the slot nodes and
- * marks locked ones; the contents live in `SecureContainer`.
- */
 export class SecurePanel {
 	readonly container: HTMLDivElement;
 
@@ -46,7 +40,6 @@ export class SecurePanel {
 		});
 	}
 
-	/** Point each ItemSlot at its own DOM node. */
 	public adoptSlots(slots: readonly ItemSlot[]): void {
 		slots.forEach((slot, i) => {
 			const host = this.#slotDivs[i];

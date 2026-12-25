@@ -17,11 +17,6 @@ const GEOLOGICAL_BIOMES = new Set([
 	BIOME_ID.GEOTHERMAL_FIELD,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const CRYSTAL_SHRINE_REGION: RegionConfig = {
 	regionSize: 14,
 	magicA: 646464646,
@@ -80,7 +75,6 @@ export class CrystalShrineFeature implements IWorldFeature {
 
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 
-		// ring of crystal pillars
 		const pillars = 6 + (Math.abs(getPRNGBySeed(regionHash, seed)) % 3);
 		for (let i = 0; i < pillars; i++) {
 			const angle = (i / pillars) * Math.PI * 2;
@@ -91,7 +85,6 @@ export class CrystalShrineFeature implements IWorldFeature {
 			b.column(px, pg, pz, h, BlockType.CrystalBlock);
 		}
 
-		// central cluster
 		const cg = b.ground(cx, cz);
 		b.disc(cx, cg, cz, 1, BlockType.ExposedCrystalBlock);
 		b.column(cx, cg + 1, cz, 3, BlockType.CrystalBlock);

@@ -25,55 +25,17 @@ const _caveSample = new Float32Array(3);
 
 const _carvedIndices = new Uint32Array(MAX_CHUNK_VOLUME);
 
-/*
- * Store voxel coordinates alongside each carved index.
- *
- * This costs about 96 KiB of persistent scratch storage, but removes index
- * division and remainder operations from both smoothing passes and final
- * block placement.
- */
 const _carvedX = new Uint8Array(MAX_CHUNK_VOLUME);
 const _carvedY = new Uint8Array(MAX_CHUNK_VOLUME);
 const _carvedZ = new Uint8Array(MAX_CHUNK_VOLUME);
 
-/**
- * Per-column seal flag, indexed as localX + localZ * chunkSize.
- * The larger fixed allocation is retained for compatibility with the seal
- * helpers, which may clear or address the supplied scratch buffer directly.
- */
 const _sealColumns = new Uint8Array(MAX_CHUNK_VOLUME);
 
-/** Per-column lake cave-seal flag, same layout as `_sealColumns`. */
 const _lakeSealColumns = new Uint8Array(MAX_CHUNK_VOLUME);
 
-/**
- * Module-level scratch: caveDensity per localY, filled once per chunk by
- * generate() and consumed by evaluateCaveCarve (precomputed density) and the
- * cell-rejection flags. Replaces per-voxel recomputation of a value that only
- * varies with localY.
- *
- * Float64Array: the original code passed the float64 density straight into
- * evaluateCaveCarve; a Float32Array here would quantize it and could flip a
- * carve decision at a threshold boundary.
- */
 const _caveDensityByY = new Float64Array(MAX_CHUNK_EDGE);
 
-/*
- * Cave lava pools.
- *
- * A smooth 2D lava table gives every column a pool surface level. Carved cave
- * voxels at or within LAVA_POOL_MAX_DEPTH below that level fill with lava from
- * the floor up (placement runs bottom-up: a cell fills when the cell below is
- * rock or already-filled lava), so pools have a level surface and never float.
- * The table is a pure function of the world seed and column, so pools agree
- * across chunk boundaries.
- */
 const LAVA_POOL_TABLE_BASE_Y = -480;
-/**
- * Top edge of the pool table. Pools are eligible from this Y downward, so
- * every cave below the shallow band can hold lava instead of only the deep
- * -480..-320 slice.
- */
 const LAVA_POOL_TABLE_TOP_Y = -32;
 const LAVA_POOL_TABLE_AMPLITUDE =
 	LAVA_POOL_TABLE_TOP_Y - LAVA_POOL_TABLE_BASE_Y;
@@ -81,38 +43,17 @@ const LAVA_POOL_TABLE_CELL = 256;
 const LAVA_POOL_MAX_DEPTH = 10;
 const LAVA_POOL_TABLE_SALT = 0x51a7;
 
-/*
- * Pool encasing. The lava sheet can float over a tunnel that passes beneath
- * it, which reads as lava hanging in mid-air. Carved-air cells touching the
- * pool from below or from the side are filled with a cobble/obsidian shell,
- * leaving deterministic holes so lava can still pour out.
- */
 const LAVA_POOL_SHELL_SALT = 0x7a31;
 const LAVA_POOL_SHELL_HOLE_CHANCE = 0.03;
 const LAVA_POOL_SHELL_OBSIDIAN_CHANCE = 0.3;
 
-/** Per-column pool fill state (index: localX + localZ * size). */
 const _lavaPoolLevels = new Int16Array(MAX_CHUNK_EDGE * MAX_CHUNK_EDGE);
-// 0 = surface not reached yet, 1 = lava column started, 2 = column blocked
-// (water/oil sits in the first eligible cell).
 const _lavaPoolStarted = new Uint8Array(MAX_CHUNK_EDGE * MAX_CHUNK_EDGE);
 
 function hashToUnit(hash: number): number {
 	return (hash >>> 0) / 4294967296;
 }
 
-/**
- * Pool surface Y for a column: value noise in [-480, -32] that is FLAT
- * through the interior of each LAVA_POOL_TABLE_CELL and only ramps in a
- * narrow band around cell borders.
- *
- * Full bilinear interpolation made the surface follow the noise gradient,
- * which (with the wide band needed to reach -32) turns into a block
- * staircase everywhere. Pure nearest-cell sampling is perfectly flat but
- * ends in a clean vertical cut at every cell border. The plateau keeps the
- * interior flat and compresses the difference into a short transition, so a
- * border reads as a steep lava fall instead of an invisible wall.
- */
 function plateau(t: number): number {
 	const u = (t - 0.45) / 0.1;
 
@@ -158,29 +99,12 @@ export class UndergroundGenerator {
 	private readonly CHUNK_SIZE: number;
 	private readonly LAVA_LEVEL: number;
 
-	/**
-	 * Lowest world Y of lava this generator placed during the last generate()
-	 * call (Infinity when none). WorldGenerator uses it as the emission floor
-	 * for lighting, so lava pools glow instead of staying unlit deep chunks.
-	 */
 	public lastLavaMinWorldY = Number.POSITIVE_INFINITY;
 
-	/**
-	 * Survivor count of the carved list from the last generate() call, read by
-	 * applyPoolShell(). The carved arrays are module scratch reused by the next
-	 * generate(), so the shell pass must run before that.
-	 */
 	private lastCarvedCount = 0;
 
 	private readonly caveGrid: CaveNoiseGrid;
 
-	/*
-	 * The trilinear cave-noise grid is SHARED with SurfaceGenerator (created
-	 * by WorldGenerator). Both passes sample the same three noise instances,
-	 * so one grid is consistent with both; reset() no-ops when the chunk
-	 * coordinates match, so the surface and underground passes of the same
-	 * chunk sample the grid only once.
-	 */
 	public constructor(params: GenerationParamsType, caveGrid: CaveNoiseGrid) {
 		this.params = params;
 		this.CHUNK_SIZE = params.CHUNK_SIZE;
@@ -235,10 +159,6 @@ export class UndergroundGenerator {
 			);
 		}
 
-		/*
-		 * Avoid constructing the cave-noise grid for chunks containing only
-		 * fluids (air, water, lava, oil).
-		 */
 		let hasSolidBlock = false;
 
 		for (let index = 0; index < chunkVolume; index++) {
@@ -254,9 +174,6 @@ export class UndergroundGenerator {
 			return false;
 		}
 
-		/*
-		 * Build the structure protection mask before evaluating caves.
-		 */
 		let sealActive = false;
 		let sealMinY = 0;
 		let sealMaxY = -1;
@@ -303,9 +220,6 @@ export class UndergroundGenerator {
 				}
 			}
 
-			// Lakes: keep caves from undermining the rim that contains the
-			// water/lava. Separate mask + Y range so a lake and a temple in the
-			// same chunk don't extend each other's protected band.
 			const lakeSeal = fillLakeSealMask(
 				chunkX,
 				chunkZ,
@@ -339,14 +253,6 @@ export class UndergroundGenerator {
 
 		const inverseFullDepthDenominator = 1 / fullDepthDenominator;
 
-		/*
-		 * Materialize the per-localY caveDensity once (identical expression
-		 * and operation order as the previous per-voxel computation, so the
-		 * values are bit-identical) and build the 4x4x4 cell rejection flags
-		 * for this chunk. chunkSize is a multiple of the grid sample rate
-		 * (4) by construction of the CaveNoiseGrid, so cell indices below
-		 * (localY >> 2 etc.) are exact.
-		 */
 		{
 			const table = _caveDensityByY;
 			for (let localY = 0; localY < chunkSize; localY++) {
@@ -355,7 +261,6 @@ export class UndergroundGenerator {
 					(worldY - caveFullDensityDepth) * inverseFullDepthDenominator;
 				const depthT =
 					unclampedDepthT <= 0 ? 0 : unclampedDepthT >= 1 ? 1 : unclampedDepthT;
-				// HEAD expression, kept bit-for-bit.
 				table[localY] = caveDensityMin + caveDensityDelta * depthT;
 			}
 		}
@@ -369,27 +274,6 @@ export class UndergroundGenerator {
 
 		let carvedCount = 0;
 
-		/*
-		 * Memory layout:
-		 *
-		 * index = localX
-		 *       + localY * chunkSize
-		 *       + localZ * chunkSizeSq
-		 *
-		 * PERF: the innermost X loop is split into 4-voxel cell runs. A 4x4x4
-		 * cell flagged in cellRejectFlags is guaranteed carve-free (see
-		 * cellCannotCarve), so its X-run is skipped without any get3 or
-		 * evaluateCaveCarve work — the dominant per-voxel cost for the
-		 * overwhelming majority of non-cave voxels. The outer Y and Z loops
-		 * still iterate per voxel exactly as before (only the X axis is
-		 * cell-batched), so the Y→Z→X emission order and every per-voxel
-		 * decision are unchanged, and the carved list (and therefore the
-		 * smoothing passes) see identical input.
-		 *
-		 * The cell grid is aligned with the voxel grid (sample rate 4 divides
-		 * chunkSize), so a cell's X-run is exactly the 4 voxels
-		 * [localXBase, localXBase+3].
-		 */
 		const cellsX = chunkSize >> 2;
 
 		let yBase = 0;
@@ -412,26 +296,13 @@ export class UndergroundGenerator {
 				localZ++, voxelBase += chunkSizeSq, surfaceMapBase += chunkSize
 			) {
 				const cellZ = localZ >> 2;
-				// Flag layout (see CaveNoiseGrid): x + y*cpa + z*cpa*cpa
 				const cellRowBase = cellY * cellsPerAxis + cellZ * cellsPerAxisSq;
 
-				/*
-				 * `index` is the flat block index for the current X position in
-				 * this Z row. It starts at `voxelBase` (the row start) and
-				 * advances per voxel, EXACTLY like the original loop — so the
-				 * carved indices stored below are bit-identical to the
-				 * un-restructured version. `voxelBase`/`surfaceMapBase` are
-				 * only advanced by the Z-loop increment, never inside the
-				 * cell/X loops.
-				 */
 				let index = voxelBase;
 
 				for (let cellX = 0; cellX < cellsX; cellX++) {
 					const localXBase = cellX << 2;
 
-					/*
-					 * PERF: whole X-run is carve-free — skip 4 voxels at once.
-					 */
 					if (cellRejectFlags[cellRowBase + cellX] !== 0) {
 						index += 4;
 						continue;
@@ -440,11 +311,6 @@ export class UndergroundGenerator {
 					for (let runX = 0; runX < 4; runX++) {
 						const localX = localXBase + runX;
 
-						/*
-						 * Preserve the existing behavior: water and other
-						 * non-air blocks remain eligible for cave evaluation.
-						 * Only voxels already carved to air are skipped.
-						 */
 						if (blocks[index] === 0) {
 							index++;
 							continue;
@@ -498,15 +364,6 @@ export class UndergroundGenerator {
 
 		const lastLocal = chunkSize - 1;
 
-		/*
-		 * Compact surviving carved voxels in place after every smoothing pass.
-		 *
-		 * The original three non-tunnel-core removal conditions simplify to:
-		 *
-		 *     carvedNeighbors <= 2
-		 *
-		 * because solidNeighbors is always 6 - carvedNeighbors.
-		 */
 		for (let pass = 0; pass < SMOOTHING_PASSES && carvedCount > 0; pass++) {
 			let survivorCount = 0;
 			let removedAny = false;
@@ -524,10 +381,6 @@ export class UndergroundGenerator {
 				const localY = _carvedY[readIndex];
 				const localZ = _carvedZ[readIndex];
 
-				/*
-				 * Boundary voxels must remain untouched because neighboring
-				 * chunks are evaluated independently.
-				 */
 				if (
 					localX === 0 ||
 					localX === lastLocal ||
@@ -579,10 +432,6 @@ export class UndergroundGenerator {
 		const lavaLevel = this.LAVA_LEVEL;
 		const poolSeed = seedAsInt ?? 0;
 
-		/*
-		 * Only chunks whose Y span can intersect the pool table need per-column
-		 * levels; the table is resolved once per column, not per carved voxel.
-		 */
 		const chunkTopWorldY = chunkWorldY + chunkSize - 1;
 		const poolsPossible =
 			chunkTopWorldY >= LAVA_POOL_TABLE_BASE_Y - LAVA_POOL_MAX_DEPTH &&
@@ -608,18 +457,6 @@ export class UndergroundGenerator {
 			}
 		}
 
-		/*
-		 * Fill pools from the surface DOWN instead of from the floor up.
-		 *
-		 * A column starts lava only at its exact pool plane and continues
-		 * downward while the cell above was lava (bounded by
-		 * LAVA_POOL_MAX_DEPTH). Floor-anchored filling climbed every ledge
-		 * that happened to sit within the depth window, which produced tall
-		 * lava walls; starting at the plane - and refusing columns whose cave
-		 * never crosses it - keeps every surface exactly flat.
-		 *
-		 * The carved list is Y-ascending, so walk it backwards.
-		 */
 		for (let i = carvedCount - 1; i >= 0; i--) {
 			const localX = _carvedX[i];
 			const localY = _carvedY[i];
@@ -637,13 +474,6 @@ export class UndergroundGenerator {
 					const started = _lavaPoolStarted[columnIndex];
 
 					if (started === 0) {
-						/*
-						 * Start only on the exact pool plane. The carved list
-						 * is walked top-down, so reaching a lower cell first
-						 * means the cave does not cross the plane here;
-						 * leaving the column dry keeps every pool surface
-						 * flat instead of hugging the cave ceiling.
-						 */
 						if (worldY === poolLevel) {
 							const existingId = blocks[voxelIndex];
 
@@ -687,18 +517,6 @@ export class UndergroundGenerator {
 		return sealActive;
 	}
 
-	/**
-	 * Encases the lava pools of the most recent generate() call in cobble /
-	 * obsidian with occasional pour holes.
-	 *
-	 * Deliberately separate from generate() so the caller can run it AFTER the
-	 * underground-biome pass: that pass retextures plain cobble (id 1) into the
-	 * biome's stone, which would erase the shell. Every carved-air cell touching
-	 * lava from below or from the side is encased; the cell directly ABOVE lava
-	 * is the open pool surface and stays clear.
-	 *
-	 * Must be called for the same chunk, before the next generate().
-	 */
 	public applyPoolShell(
 		chunkX: number,
 		chunkY: number,
@@ -741,12 +559,6 @@ export class UndergroundGenerator {
 				continue;
 			}
 
-			/*
-			 * Lava above means this cell is the underside of the pool; lava
-			 * beside means an open pool side. The cell under lava is always
-			 * encased - a leaking underside just re-covers the shell with
-			 * lava. Pour holes are therefore only cut in the sides.
-			 */
 			const underPool =
 				localY + 1 < chunkSize &&
 				blocks[voxelIndex + chunkSize] === BlockType.Lava;
@@ -759,11 +571,6 @@ export class UndergroundGenerator {
 					blocks[voxelIndex + chunkSizeSq] === BlockType.Lava);
 
 			if (isLava) {
-				/*
-				 * Bottom layer of the chunk: the shell cell would live in the
-				 * neighbouring chunk, so cap the lava itself with the wall (no
-				 * hole) instead of leaving an exposed cut edge.
-				 */
 				if (localY !== 0 || !underPool) {
 					continue;
 				}

@@ -43,18 +43,12 @@ function cachedHeight(wx: number, wz: number): number {
 	return getFinalTerrainHeight(wx, wz);
 }
 
-// =====================================================================
-// Configuration
-// =====================================================================
 
 export function setRenderDistance(value: number): void {
 	currentRenderDistance = value;
 	farTilesActive = isFarTilesEnabled();
 }
 
-// =====================================================================
-// SharedArrayBuffer initialization
-// =====================================================================
 
 export function initSharedBuffers(
 	positionsBuffer: SharedArrayBuffer,
@@ -100,9 +94,6 @@ export function initSharedBuffers(
 	resetTracking();
 }
 
-// =====================================================================
-// Public generation entry point
-// =====================================================================
 
 export function generate(
 	centerChunkX: number,
@@ -140,13 +131,6 @@ export function generate(
 			const absShiftX = Math.abs(shiftX);
 			const absShiftZ = Math.abs(shiftZ);
 
-			/*
-			 * Non-integer shifts indicate incompatible snapping state.
-			 * Shifts of at least rowSize have no reusable grid overlap.
-			 *
-			 * Keep the existing four-cell threshold to avoid changing the
-			 * established performance behavior for large movement jumps.
-			 */
 			const needsFullRebuild =
 				!Number.isInteger(shiftX) ||
 				!Number.isInteger(shiftZ) ||
@@ -164,15 +148,6 @@ export function generate(
 					centerChunkZ,
 				);
 			} else {
-				/*
-				 * slideArrays already performs the Z move before the X move.
-				 * Both shifts can therefore be applied together. The newly
-				 * exposed rows and columns are regenerated afterward.
-				 *
-				 * Corner vertices may be generated twice by regenerateEdges,
-				 * but this is cheaper than performing a second full typed-array
-				 * slide for diagonal movement.
-				 */
 				slideArrays(shiftX, shiftZ);
 
 				regenerateEdges(
@@ -204,9 +179,6 @@ export function generate(
 	out.centerChunkZ = centerChunkZ;
 }
 
-// =====================================================================
-// Buffer and grid helpers
-// =====================================================================
 
 function ensureBuffers(r: number, gStep: number): void {
 	const pos = positions;
@@ -266,17 +238,10 @@ function resetTracking(): void {
 	lastRenderDistance = Number.NaN;
 }
 
-/**
- * Reset grid tracking so the next generate() call performs a full rebuild.
- * Call this when the world seed changes.
- */
 export function resetCacheAndTracking(): void {
 	resetTracking();
 }
 
-// =====================================================================
-// Full generation
-// =====================================================================
 
 function fullGenerate(
 	gcx: number,
@@ -293,9 +258,6 @@ function fullGenerate(
 	}
 }
 
-// =====================================================================
-// Sliding-window copy
-// =====================================================================
 
 function slideArrays(shiftX: number, shiftZ: number): void {
 	const size = rowSize;
@@ -355,9 +317,6 @@ function slideArrays(shiftX: number, shiftZ: number): void {
 	}
 }
 
-// =====================================================================
-// Regenerate newly exposed border vertices
-// =====================================================================
 
 function regenerateEdges(
 	shiftX: number,
@@ -369,10 +328,6 @@ function regenerateEdges(
 ): void {
 	const size = rowSize;
 
-	/*
-	 * Call generateVertex directly instead of allocating an arrow-function
-	 * closure on every regenerateEdges invocation.
-	 */
 	if (shiftZ > 0) {
 		const firstZ = size - shiftZ;
 
@@ -410,9 +365,6 @@ function regenerateEdges(
 	}
 }
 
-// =====================================================================
-// Rewrite local X/Z after sliding or center movement
-// =====================================================================
 
 function rewriteLocalXZ(
 	ccx: number,
@@ -449,9 +401,6 @@ function rewriteLocalXZ(
 	}
 }
 
-// =====================================================================
-// Single vertex generation
-// =====================================================================
 
 function generateVertex(
 	x: number,
@@ -496,10 +445,6 @@ function generateVertex(
 		}
 	}
 
-	/*
-	 * These lookups are retained even for clipped vertices because they
-	 * affect the generated normals in the original implementation.
-	 */
 	const hRight = cachedHeight(worldX + 1, worldZ);
 	const hDown = cachedHeight(worldX, worldZ + 1);
 

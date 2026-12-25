@@ -1,9 +1,3 @@
-/**
- * Babylon Lite (native) port of the LOD2 chunk shader.
- * Repacked attributes (see OpaqueShaderLite.ts). `tintLUT[6]` is supplied as a
- * read-only storage buffer (not a supported uniform type). `faceShade` is
- * reconstructed from the baked face normal in the fragment.
- */
 import {
 	createShaderMaterial,
 	createStorageBuffer,
@@ -19,7 +13,7 @@ import {
 import { registerPackedMaterial } from "../Chunk/Meshing/PackedChunkMesh.js";
 import { buildPackedVertexWGSL } from "./PackedChunkShaderWGSL.js";
 
-const lod2OpaqueFragmentWGSL = /* wgsl */ `
+const lod2OpaqueFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -72,13 +66,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/**
- * Alpha-tested cutout — the LOD2 analogue of OpaqueShaderLite's
- * `cutoutChunkFragmentWGSL`. Discard is retained here (it is the whole point
- * of the bucket) but the pass is back-face culled and writes alpha 1.0, so it
- * rasterises once into the opaque target instead of blending twice.
- */
-const lod2CutoutFragmentWGSL = /* wgsl */ `
+const lod2CutoutFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -132,7 +120,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-const lod2TransparentFragmentWGSL = /* wgsl */ `
+const lod2TransparentFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -195,12 +183,8 @@ export interface Lod2MaterialOptions {
 	engine: EngineContext;
 	scene: SceneContext;
 	diffuseTexture: Texture2D | null;
-	/**
-	 * Cutout atlas (leaves/glass). Falls back to `diffuseTexture` when the
-	 * build only ships one atlas.
-	 */
 	cutoutTexture?: Texture2D | null;
-	tintLUT: Float32Array; // 6 * vec4 = 24 floats
+	tintLUT: Float32Array;
 	atlasTileSize: number;
 	atlasMaxTiles: number;
 	faceArenaCount: number;
@@ -242,16 +226,6 @@ interface PackedVertexOptions {
 	boundaryFlag?: boolean;
 }
 
-/**
- * Shared builder for every LOD2 material.
- *
- * PERF: the cutout bucket used to reuse the TRANSPARENT material from LOD2
- * outward, which made all distant foliage/glass alpha-BLENDED, double-sided
- * and depth-writing. Blending costs a read-modify-write per fragment against
- * a (multisampled) attachment and `backFaceCulling:false` roughly doubles
- * raster work, while the bucket only needs an alpha TEST. Cutout now gets its
- * own alpha-tested material (see createLod2CutoutMaterial).
- */
 function createLod2Material(
 	name: string,
 	opts: Lod2MaterialOptions,
@@ -273,9 +247,6 @@ function createLod2Material(
 		faceStorageBuffers.push({ name: `faceData${i}`, type: "array<u32>" });
 	}
 	const uniforms: ShaderUniformOption[] = [...baseUniforms()];
-	// Only the cutout fragment shader reads shaderSystem.alphaCutoff. The
-	// ShaderSystemUniforms struct is generated purely from the declared system
-	// uniforms, so the member only exists if declared here.
 	if (extra.needAlphaTesting) {
 		uniforms.push("alphaCutoff");
 		uniforms.push({ name: "time", type: "f32" });
@@ -367,12 +338,6 @@ export function createLod2OpaqueMaterial(
 	);
 }
 
-/**
- * Alpha-TESTED cutout for LOD2. Same atlas and mip as the opaque path but
- * samples the transparent texture and discards below the system cutoff, so
- * distant foliage/glass rasterise once into an opaque target instead of
- * twice into a blended one.
- */
 export function createLod2CutoutMaterial(
 	opts: Lod2MaterialOptions,
 ): ShaderMaterial {
@@ -401,9 +366,6 @@ export function createLod2TransparentMaterial(
 			backFaceCulling: false,
 			needAlphaBlending: true,
 			blendMode: "alpha",
-			// Water self-occlusion: unsorted blended faces otherwise let deep
-			// cave-opening sides composite over the surface (see
-			// OpaqueShaderLite transparent depthWrite).
 			depthWrite: true,
 		},
 	);

@@ -72,9 +72,6 @@ export type DynamicBlockQueryOptions = {
 
 const loadQueue: QueuedChunkRequest[] = [];
 const unloadQueueSet: Set<Chunk> = new Set();
-// PERF: plain array, not a Map — sampled on every voxel query (collision,
-// raycast, light), and providers are few (one per boat). Index iteration
-// skips Map iterator setup and symbol-key hashing in the hot path.
 const dynamicBlockProviders: DynamicBlockProviderEntry[] = [];
 
 const _queuedIdSet: Set<bigint> = new Set();
@@ -122,7 +119,6 @@ const chunkEntityRegistry = new ChunkEntityRegistry<ChunkBoundEntity>({
 
 const chunkHydration = new ChunkHydration({
 	getStoragePayload: (savedData) => ({
-		// IMPORTANT: zero-copy handoff
 		blocks: savedData.blocks,
 		palette: savedData.palette,
 		isUniform: savedData.isUniform,
@@ -136,18 +132,12 @@ const streamingController: ChunkStreamingController =
 		getLoadQueue: (): QueuedChunkRequest[] => loadQueue,
 		getUnloadQueueSet: (): Set<Chunk> => unloadQueueSet,
 
-		// Deferred closure: invoked only after processScheduler is constructed.
 		isInUnloadBatch: (chunk: Chunk): boolean =>
 			processScheduler.isChunkInUnloadBatch(chunk),
 
 		onQueueSnapshotChanged: refreshQueueDebugSnapshot,
 	});
 
-/*
- * Let the remote pump drop chunks that stopped being desired while queued.
- * Without this, a fast flight leaves thousands of live-but-unwanted Chunk
- * objects occupying the remote queue until the unload queue drains.
- */
 ChunkWorkerPool.setDesiredChunkProvider(
 	(chunk) => streamingController.getDesiredState(chunk.numericId) !== undefined,
 );
@@ -155,24 +145,9 @@ ChunkWorkerPool.setDesiredChunkProvider(
 addChunkDisposeHook((chunk) => {
 	streamingController.onChunkDisposed(chunk);
 
-	/*
-	 * Drop the residency record once the chunk object is genuinely gone.
-	 *
-	 * Without this the map only ever grows: `setChunkResidency` writes on every
-	 * unload, and nothing removed it, so a long session accumulated one entry
-	 * per coordinate ever visited. `forgetResidency` existed for exactly this and
-	 * had no callers.
-	 *
-	 * Separate from the unload QUEUE decision on purpose. A chunk queued for
-	 * unload is still recoverable, so its record must survive until the object
-	 * itself is disposed.
-	 */
 	streamingController.forgetResidency(chunk.chunkX, chunk.chunkY, chunk.chunkZ);
 });
 
-// Worker-failure re-queues are best-effort, so the pool registers the chunk
-// there. Routed through a static hook because ChunkWorkerPool cannot import the
-// streaming controller (the controller already imports the pool).
 Chunk.markOrphanCandidate = (chunk) => {
 	streamingController.markPotentialOrphan(chunk);
 };
@@ -196,8 +171,6 @@ const persistenceCoordinator = new ChunkPersistenceCoordinator({
 	},
 });
 
-// PERF: Debounce block-edit saves into a single batched save per 500 ms;
-// unloads and the periodic flush (PlayerStatePersistence) still persist chunks.
 const BLOCK_EDIT_SAVE_DEBOUNCE_MS = 500;
 const pendingBlockEditSaveIds = new Set<bigint>();
 let blockEditSaveTimer: ReturnType<typeof setTimeout> | null = null;
@@ -248,8 +221,6 @@ const processScheduler: ChunkProcessScheduler = new ChunkProcessScheduler({
 	hasChunkBoundEntities: (chunk): boolean =>
 		chunkEntityRegistry.hasChunkBoundEntities(chunk),
 
-	// In remote mode the apply stage discards every stored blob, so reading
-	// them from the local chunk store is pure I/O waste — skip the stage.
 	storageReadsEnabled: (): boolean =>
 		!ChunkWorkerPool.getInstance().isRemoteGenerationEnabled(),
 
@@ -285,17 +256,10 @@ const processScheduler: ChunkProcessScheduler = new ChunkProcessScheduler({
 	},
 });
 
-// After each processQueues continuation slice, pump remote generation.
 processScheduler.onContinuationSlice = () => {
 	ChunkWorkerPool.getInstance().pumpRemoteGeneration();
 };
 
-/**
- * Observer that reports the exact internal state when streaming stops making
- * progress despite having work queued. See StreamingWatchdog — every form of
- * this bug looks identical from the outside, so the only reliable way to tell
- * them apart is to capture the pipeline's own counters at the moment it stalls.
- */
 const streamingWatchdog = new StreamingWatchdog();
 
 function collectStreamingSnapshot(): StreamingSnapshot {
@@ -336,12 +300,10 @@ function collectStreamingSnapshot(): StreamingSnapshot {
 
 streamingWatchdog.attach(collectStreamingSnapshot);
 
-/** Number of storage awaits abandoned because they never settled. See scheduler. */
 export function getChunkIoTimeoutCount(): number {
 	return processScheduler.getIoTimeoutCount();
 }
 
-/** Force a streaming diagnostic dump to the console (bound to a debug key). */
 export function dumpStreamingDiagnostics(): void {
 	const snapshot = streamingWatchdog.lastSnapshot ?? collectStreamingSnapshot();
 	streamingWatchdog.report(snapshot);
@@ -361,7 +323,6 @@ function getEntityChunkId(entity: ChunkBoundEntity): bigint | null {
 	const chunkY = worldToChunkCoord(worldPos.y);
 	const chunkZ = worldToChunkCoord(worldPos.z);
 
-	// PERF: prefer the existing chunk's id over a fresh BigInt packCoords.
 	const chunk = getChunkFast(chunkX, chunkY, chunkZ);
 	return chunk ? chunk.id : packCoords(chunkX, chunkY, chunkZ);
 }
@@ -486,11 +447,6 @@ export function validateChunksAround(
 	for (let y = startY; y <= endY; y++) {
 		for (let x = startX; x <= endX; x++) {
 			for (let z = startZ; z <= endZ; z++) {
-				/*
-				 * getDesiredState() accepts a numeric chunk ID. Therefore
-				 * desired-state validation is only possible after resolving
-				 * an existing Chunk instance.
-				 */
 				const chunk = getChunkFast(x, y, z);
 
 				if (!chunk || unloadQueueSet.has(chunk)) {
@@ -531,7 +487,6 @@ export function validateChunksAround(
 					});
 
 					if (!isTracked) {
-						// untracked may not exist yet on this path.
 						// biome-ignore lint/suspicious/noAssignInExpressions: <explanation>
 						(untracked ??= []).push({
 							chunkX: x,
@@ -609,7 +564,6 @@ function pumpRemoteGenerationDeferred(): void {
 
 	setTimeout(() => {
 		remoteGenerationPumpScheduled = false;
-		// setTimeout macrotask — off-frame work against the same budget.
 		frameProfiler.measureOffFrame("remotePump", () => {
 			ChunkWorkerPool.getInstance().pumpRemoteGeneration();
 		});
@@ -623,10 +577,6 @@ export async function processFrameBudgetedStreamingWork(
 ): Promise<void> {
 	const sliceStart = performance.now();
 
-	// Safety net for chunks that want to load but lost their request. Runs
-	// every frame but is internally throttled to ORPHAN_SWEEP_INTERVAL_MS and
-	// capped per pass, so this is a single cheap timestamp comparison in the
-	// common case.
 	streamingController.sweepOrphanedChunks();
 
 	streamingController.processLoadedRefreshQueue(
@@ -654,8 +604,6 @@ export async function processFrameBudgetedStreamingWork(
 		return;
 	}
 
-	// If a deferred pump already exists, let it perform the work rather than
-	// pumping now and then immediately pumping again from the queued callback.
 	if (!remoteGenerationPumpScheduled) {
 		pool.pumpRemoteGeneration();
 	}
@@ -800,7 +748,6 @@ export function updateChunksAround(
 ): void {
 	ensureChunkLoadedHook();
 
-	// ChunkStreamingController.updateChunksAround is synchronous; no promise.
 	streamingController.updateChunksAround(
 		chunkX,
 		chunkY,
@@ -888,16 +835,6 @@ function applyLoadedChunkFromSavedData(
 	const chunk = request.chunk;
 	const targetLod = request.desiredLod;
 
-	// Multiplayer: a local save is at best a copy of an older server
-	// snapshot — another player may have edited this chunk since it was
-	// saved (even while it was unloaded). Never apply stored voxel data
-	// without the server's confirmation. This covers BOTH loading stages:
-	// near chunks (which would skip generation entirely once loaded) and
-	// far chunks (which would otherwise feed stale voxel data through the
-	// hydration stage — ApplyHydration applies the saved data without any
-	// server request). Route to generation instead, which in remote mode
-	// sends the chunk's version to the server so it can confirm the local
-	// copy (ChunkUnchanged) or return the authoritative data.
 	if (ChunkWorkerPool.getInstance().isRemoteGenerationEnabled()) {
 		if (!chunk.isLoaded && !state.chunksToGenerateIds.has(chunk.numericId)) {
 			chunk.isTerrainScheduled = true;
@@ -991,8 +928,6 @@ export function getBlockStateByWorldCoords(
 		: getBlockStateFromMutations(worldX, worldY, worldZ);
 }
 
-// PERF: Allocation-free combined lookup. Writes into a reusable out object
-// to avoid per-call object allocation in hot paths (collision, raycasting).
 export type BlockAndStateOut = { blockId: number; blockState: number };
 
 export function getBlockAndStateByWorldCoordsInto(
@@ -1008,9 +943,6 @@ export function getBlockAndStateByWorldCoordsInto(
 		out.blockState = sample.blockState;
 		return out;
 	}
-	// PERF: single resolveCoords for both fields (was two: one for the block
-	// id, one for the state), avoiding a redundant BigInt packCoords getChunkFast
-	// on every chunk-boundary crossing.
 	worldMutations.getBlockAndStateAtWorldCoordsInto(worldX, worldY, worldZ, out);
 	return out;
 }
@@ -1022,19 +954,6 @@ export type ResolvedBlock = {
 	unloaded: boolean;
 };
 
-// PERF: single-resolve collidable-block lookup for the collision samplers.
-// Resolves the chunk once (cached) and reports whether it is unloaded so the
-// caller can treat it as solid terrain — replacing the old
-// isChunkLoadedAtWorldCoords() + getBlockAndStateByWorldCoords() pair, which
-// resolved the chunk twice per voxel.
-//
-// CORRECTNESS: this writes into a caller-supplied `out`. The previous shape
-// returned a module-level singleton, so two calls' results aliased each other.
-// Several call sites held `below`/`head`/`head2` from three consecutive
-// lookups and compared them as if they were distinct cells; they were the same
-// object, so each guard silently collapsed to a single-cell test. The allocating
-// wrapper below makes that mistake impossible. Per-voxel callers that must not
-// allocate own an `out` and call this directly.
 export function resolveBlockAtWorldCoordsInto(
 	worldX: number,
 	worldY: number,
@@ -1055,14 +974,6 @@ export function resolveBlockAtWorldCoordsInto(
 	return out;
 }
 
-/**
- * Allocating convenience wrapper.
- *
- * Returns a fresh object per call, so holding several results across
- * intervening lookups is safe. Hot paths (collision sweeps, raycast steps,
- * column scans) should call {@link resolveBlockAtWorldCoordsInto} with their
- * own scratch instead — this allocates one small object per voxel.
- */
 export function resolveBlockAtWorldCoords(
 	worldX: number,
 	worldY: number,
@@ -1078,10 +989,6 @@ export function resolveBlockAtWorldCoords(
 	);
 }
 
-/**
- * Allocating convenience wrapper — see {@link resolveBlockAtWorldCoords}.
- * Per-voxel callers should use {@link getBlockAndStateByWorldCoordsInto}.
- */
 export function getBlockAndStateByWorldCoords(
 	worldX: number,
 	worldY: number,
@@ -1111,20 +1018,12 @@ export function getLightByWorldCoords(
 	const chunkX = worldToChunkCoord(worldX);
 	const chunkY = worldToChunkCoord(worldY);
 	const chunkZ = worldToChunkCoord(worldZ);
-	// PERF: cached chunk lookup avoids the BigInt packCoords getChunkFast on the
-	// common (same/recent chunk) case.
 	const chunk = getChunkFast(chunkX, chunkY, chunkZ);
 
 	if (!chunk?.isLoaded) {
 		return 15 << Chunk.SKY_LIGHT_SHIFT;
 	}
 
-	// PERF: read straight from the chunk resolved above.  Delegating to
-	// worldMutations.getLightByWorldCoords threw this resolution away and
-	// repeated it — three more worldToChunkCoord/worldToBlockCoord pairs plus a
-	// second ring-cache probe, for every light sample.  Particles, HUD, mob
-	// lighting and arrow trails all sample light per entity per frame, so the
-	// duplicate work is not amortised by anything.
 	return chunk.getLight(
 		worldToBlockCoord(worldX),
 		worldToBlockCoord(worldY),

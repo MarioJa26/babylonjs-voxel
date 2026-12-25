@@ -15,9 +15,6 @@ export class RiverGenerator {
 	private readonly TUNNEL_RADIUS = 4;
 	private readonly TUNNEL_CENTER_Y: number;
 
-	// Instance state: the terrain-height module and SurfaceGenerator each own
-	// a RiverGenerator, and static fields used to let the last constructor
-	// silently overwrite the other's seed.
 	private readonly riverNoise: (x: number, z: number) => number;
 	private readonly riverNoiseInst: NoiseInstance;
 	private readonly wallSeed: number;
@@ -54,14 +51,8 @@ export class RiverGenerator {
 		]);
 	}
 
-	/**
-	 * False while `isRiver` is the stubbed-out `return false` below. Callers on
-	 * the per-voxel surface path check this once outside their loops instead of
-	 * paying a property load + call + guaranteed-false branch per voxel.
-	 */
 	public readonly isEnabled = false;
 
-	/** Allocated only if the (currently stubbed-out) river-wall path runs. */
 	private getWallNoise(): (x: number, y: number, z: number) => number {
 		if (this.wallNoiseFn === null) {
 			this.wallNoiseFn = createFastNoise3D({
@@ -78,21 +69,10 @@ export class RiverGenerator {
 		worldZ: number,
 		riverNoise: number,
 	): boolean {
-		//TODO
-		/*
-    const radiusAtLocation = this.riverSpline.getValue(Math.abs(riverNoise));
 
-    if (radiusAtLocation <= 0) return false;
-    const dy = worldY - this.TUNNEL_CENTER_Y;
 
-    // Optimization: Early exit if outside max possible radius (radius + max noise margin)
-    if (Math.abs(dy) > radiusAtLocation + 2) return false;
 
-    const noise = this.getWallNoise()(worldX, worldY, worldZ);
 
-    if (Math.abs(dy) <= radiusAtLocation + noise) {
-      return true;
-    }*/
 		return false;
 	}
 

@@ -13,9 +13,22 @@ type OnComment = (c: Comment) => void;
 const DIRECTIVE_RE =
 	/biome-ignore|eslint-(disable|enable)|@ts-(ignore|expect-error|nocheck|check)|@deprecated\b|@license\b|@author\b/;
 
-function isDirectiveComment(c: Comment): boolean {
+function isDirectiveComment(c: Comment, src?: string): boolean {
 	if (c.kind === "block" && c.text.startsWith("/*!")) return true;
+	// Triple-slash directives (/// <reference ... />, /// <amd-module ... />)
+	// are load-bearing to tsc, not prose. Only at the start of a line.
+	if (c.kind === "line" && c.text.startsWith("///") && isLineStart(c, src)) return true;
 	return DIRECTIVE_RE.test(c.text);
+}
+
+function isLineStart(c: Comment, src?: string): boolean {
+	if (src === undefined) return true;
+	for (let k = c.start - 1; k >= 0; k--) {
+		const ch = src[k];
+		if (ch === "\n") return true;
+		if (!/\s/.test(ch)) return false;
+	}
+	return true;
 }
 
 function isLabelComment(c: Comment): boolean {
@@ -189,7 +202,7 @@ function scanComments(src: string, onComment: OnComment): void {
 function stripComments(src: string): { code: string; removed: number } {
 	const comments: Comment[] = [];
 	scanComments(src, (c) => comments.push(c));
-	const del = comments.filter((c) => !isDirectiveComment(c));
+	const del = comments.filter((c) => !isDirectiveComment(c, src));
 
 	const lines = src.split("\n");
 	let out = "";
@@ -252,7 +265,7 @@ function collectFiles(root: string): string[] {
 function checkSource(src: string): Array<{ line: number; text: string; flagged: boolean }> {
 	const comments: Comment[] = [];
 	scanComments(src, (c) => comments.push(c));
-	const bad = comments.filter((c) => !isDirectiveComment(c) && !isLabelComment(c));
+	const bad = comments.filter((c) => !isDirectiveComment(c, src) && !isLabelComment(c));
 	return bad.map((c) => ({
 		line: src.slice(0, c.start).split("\n").length,
 		text: c.text.replace(/\s+/g, " ").slice(0, 80),
@@ -365,6 +378,16 @@ function selftest(): number {
 		"function f() {}\n",
 	);
 	expectStrip("regex untouched", "let r = /a\\/b/; // real\n", "let r = /a\\/b/;\n");
+	expectStrip(
+		"triple-slash reference kept",
+		'/// <reference lib="webworker" />\nlet a = 1; // hi\n',
+		'/// <reference lib="webworker" />\nlet a = 1;\n',
+	);
+	expectStrip(
+		"inline triple-slash stripped",
+		"let a = 1; /// not a directive\n",
+		"let a = 1;\n",
+	);
 
 	console.log(failed === 0 ? "selftest: OK" : `selftest: ${failed} FAILED`);
 	return failed === 0 ? 0 : 1;

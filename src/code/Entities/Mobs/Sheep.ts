@@ -29,10 +29,6 @@ const SHEEP_WANDER_SPEED = SHEEP_STATS.speed;
 
 const WOOL_DROP_BLOCK_ID = 1;
 
-// Sheep anatomy: wool body + wool head + four legs. The whole herd renders
-// through this ONE shared thin-instanced mesh (1 draw call total); wool color
-// comes from the per-instance color buffer. UVs reference the editable skin
-// layout in MobSkin.ts (each leg has its own region).
 const SHEEP_PARTS: readonly MobPartSpec[] = [
 	{
 		width: 0.7,
@@ -94,10 +90,6 @@ const SHEEP_PARTS: readonly MobPartSpec[] = [
 	},
 ];
 
-// Collider spans the whole animal so feet rest exactly on the ground.
-// Arrow hit box matches the WOOL BODY only (±0.325 vertically, centered on
-// the body) — not the full model extent, so arrows flying over the back or
-// under the belly don't register.
 export const SHEEP_HIT_HALF = { x: 0.36, y: 0.325, z: 0.52 };
 const SHEEP_BODY_HALF_SIZE = vec3(
 	SHEEP_HIT_HALF.x,
@@ -112,8 +104,6 @@ export const SHEEP_COLORS = [
 	{ name: "pink", color: new Color3(0.9, 0.5, 0.6) },
 ] as const;
 
-// Hip pivot Y: legs span y ∈ [-0.555, -0.105]; the body underside is at
-// y = -0.325, so the leg-body joint (rotation pivot) sits at y = -0.1.
 const SHEEP_HIP_PIVOT_Y = -0.1;
 const SHEEP_WALK_AMP = 0.6;
 
@@ -131,8 +121,6 @@ function getBodyPool(): MobInstancePool {
 	return bodyPool;
 }
 
-/** Shared instance pool — remote (server-authoritative) sheep render through
- * the same textured instanced mesh as local ones. */
 export function getSheepInstancePool(): MobInstancePool {
 	return getBodyPool();
 }
@@ -163,9 +151,6 @@ export class Sheep extends NeutralMob {
 	static #chunkLoaderRegistered = false;
 	static #chunkReloadScene: SceneContext | null = null;
 
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 	#color: Color3;
 
@@ -188,12 +173,8 @@ export class Sheep extends NeutralMob {
 
 		this.setPosition(x, y, z);
 
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
-			// Wool color in RGB; alpha channel carries the walk phase (start at 0).
 			getBodyPool().writeColor(
 				this.#bodySlot,
 				this.#color.r,
@@ -265,12 +246,10 @@ export class Sheep extends NeutralMob {
 		return SHEEP_WANDER_SPEED;
 	}
 
-	// Sheep don't panic from player proximity — only when damaged.
 	protected override getPanicRadiusSq(): number {
 		return 0;
 	}
 
-	// When hit, flee for 4 seconds.
 	protected override onDamaged(): void {
 		this.triggerPanic(4);
 	}
@@ -292,8 +271,6 @@ export class Sheep extends NeutralMob {
 
 		item.stackSize = 1;
 
-		// Pass the local player so the drop routes through ItemDrop in
-		// multiplayer instead of spawning a server-unaware local item.
 		dropWorldItem(
 			item,
 			pos.x,
@@ -308,7 +285,6 @@ export class Sheep extends NeutralMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		super.dispose();

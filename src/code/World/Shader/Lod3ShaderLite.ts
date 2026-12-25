@@ -1,8 +1,3 @@
-/**
- * Babylon Lite (native) port of the LOD3 chunk shader (farthest LOD).
- * Repacked attributes (see OpaqueShaderLite.ts). `tintLUT[6]` via storage buffer.
- * LOD3 uses the baked face normal directly (no TBN).
- */
 import {
 	createShaderMaterial,
 	createStorageBuffer,
@@ -18,7 +13,7 @@ import {
 import { registerPackedMaterial } from "../Chunk/Meshing/PackedChunkMesh.js";
 import { buildPackedVertexWGSL } from "./PackedChunkShaderWGSL.js";
 
-const lod3OpaqueFragmentWGSL = /* wgsl */ `
+const lod3OpaqueFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -60,12 +55,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-/**
- * Alpha-tested cutout — the LOD3 analogue of OpaqueShaderLite's
- * `cutoutChunkFragmentWGSL`. The cutout bucket no longer borrows the blended
- * transparent material from LOD2 outward (see createLod2CutoutMaterial).
- */
-const lod3CutoutFragmentWGSL = /* wgsl */ `
+const lod3CutoutFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -116,7 +106,7 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-const lod3TransparentFragmentWGSL = /* wgsl */ `
+const lod3TransparentFragmentWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vUV : vec2<f32>,
@@ -179,10 +169,6 @@ export interface Lod3MaterialOptions {
 	engine: EngineContext;
 	scene: SceneContext;
 	diffuseTexture: Texture2D | null;
-	/**
-	 * Cutout atlas (leaves/glass). Falls back to `diffuseTexture` when the
-	 * build only ships one atlas.
-	 */
 	cutoutTexture?: Texture2D | null;
 	tintLUT: Float32Array;
 	atlasTileSize: number;
@@ -219,7 +205,6 @@ const LOD3_OPAQUE_VERTEX_OPTIONS: Lod3VertexOptions = {
 const LOD3_CUTOUT_VERTEX_OPTIONS: Lod3VertexOptions = {
 	tangent: false,
 	worldPosition: false,
-	// The cutout fragment shader never reads vMeta.
 	meta: false,
 	tint: true,
 	fog: true,
@@ -232,7 +217,6 @@ const LOD3_CUTOUT_VERTEX_OPTIONS: Lod3VertexOptions = {
 const LOD3_TRANSPARENT_VERTEX_OPTIONS: Lod3VertexOptions = {
 	tangent: false,
 	worldPosition: false,
-	// Transparent faces inspect the water bit in vMeta.
 	meta: true,
 	tint: true,
 	fog: true,
@@ -266,26 +250,12 @@ function createLod3Material(
 	lutLabel: string,
 	renderOptions: Lod3MaterialRenderOptions,
 ): ShaderMaterial {
-	/*
-	 * Clamp invalid arena counts to one. Math.trunc avoids the signed 32-bit
-	 * wrap performed by "| 0" for unexpectedly large values.
-	 */
 	const requestedArenaCount = Number.isFinite(opts.faceArenaCount)
 		? Math.trunc(opts.faceArenaCount)
 		: 1;
 
 	const arenaCount = requestedArenaCount > 0 ? requestedArenaCount : 1;
 
-	/*
-	 * Allocate the complete declaration array once instead of creating a
-	 * growable faceStorageBuffers array and then spreading it into another
-	 * array.
-	 *
-	 * Layout:
-	 * 0 tintLUT
-	 * 1..arenaCount faceDataN
-	 * arenaCount + 1 chunkOffsets
-	 */
 	const storageBuffers: StorageBufferDeclaration[] = new Array(arenaCount + 2);
 
 	storageBuffers[0] = {
@@ -325,9 +295,6 @@ function createLod3Material(
 		{ name: "fogColor", type: "vec3<f32>" },
 	];
 
-	// Only the cutout fragment shader reads shaderSystem.alphaCutoff. The
-	// ShaderSystemUniforms struct is generated purely from the declared system
-	// uniforms, so the member only exists if declared here.
 	if (renderOptions.needAlphaTesting) {
 		uniforms.push("alphaCutoff");
 		uniforms.push({ name: "time", type: "f32" });
@@ -391,7 +358,6 @@ export function createLod3OpaqueMaterial(
 	);
 }
 
-/** Alpha-tested cutout for LOD3 (see createLod2CutoutMaterial). */
 export function createLod3CutoutMaterial(
 	opts: Lod3MaterialOptions,
 ): ShaderMaterial {
@@ -420,9 +386,6 @@ export function createLod3TransparentMaterial(
 			backFaceCulling: false,
 			needAlphaBlending: true,
 			blendMode: "alpha",
-			// Water self-occlusion: unsorted blended faces otherwise let deep
-			// cave-opening sides composite over the surface (see
-			// OpaqueShaderLite transparent depthWrite).
 			depthWrite: true,
 		},
 	);

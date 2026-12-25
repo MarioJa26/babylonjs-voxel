@@ -43,7 +43,6 @@ export type BoatChunkBlock = {
 	lightLevel?: number;
 };
 
-/** A machine record saved with the boat, in boat-local coordinates. */
 export type BoatMachineSnapshot = {
 	x: number;
 	y: number;
@@ -88,8 +87,6 @@ export class BoatChunk implements MachineHost {
 	#centerChunk: Chunk;
 	#scratchWorldMatrix = new Matrix();
 	#scratchLocal = vec3Zero();
-	// PERF: reusable input for localToWorldCenterToRef — it used to allocate a
-	// fresh vec3 per call despite being the ToRef (allocation-free) variant.
 	#scratchLocalInput = vec3Zero();
 	#scratchBounds: BoatChunkBounds = {
 		minX: 0,
@@ -104,10 +101,6 @@ export class BoatChunk implements MachineHost {
 	#attachedTransparentMesh: Mesh | null = null;
 	#attachedCutoutMesh: Mesh | null = null;
 	#blockChangeListeners = new Set<BoatChunkBlockChangeListener>();
-	/**
-	 * Factory machines on this boat, by "x,y,z" local block key. The boat owns
-	 * them (they move with it) and saves them in its snapshot.
-	 */
 	#machineRecords = new Map<string, MachineRecord>();
 
 	constructor(blocks: BoatChunkBlock[], center: Vec3) {
@@ -132,8 +125,6 @@ export class BoatChunk implements MachineHost {
 
 		this.createNeighborChunks(chunkCoords);
 
-		// Important: neighbor chunks must exist and be populated first so the center
-		// chunk can derive correct skylight from its surroundings.
 		this.populateNeighborChunks();
 		this.populateCenterChunk(blocks);
 		this.initializeCenterChunkLighting(blocks);
@@ -141,14 +132,8 @@ export class BoatChunk implements MachineHost {
 		this.remesh();
 	}
 	private initializeCenterChunkLighting(blocks: BoatChunkBlock[]): void {
-		// Rebuild skylight properly using the actual boat blocks plus the already
-		// populated empty neighbor chunks around it.  initializeSunlight now
-		// posts its BFS seed queue to the worker pool.
 		this.#centerChunk.initializeSunlight();
 
-		// Collect all emission / explicit light sources so we can dispatch a
-		// single batched LightAddEmission message per block instead of
-		// running an inline BFS per cell.
 		const emissions: Array<{
 			x: number;
 			y: number;
@@ -212,7 +197,6 @@ export class BoatChunk implements MachineHost {
 			}
 		}
 
-		// Initial setup should not mark the boat chunk as modified.
 		this.#centerChunk.isModified = false;
 	}
 
@@ -309,7 +293,6 @@ export class BoatChunk implements MachineHost {
 			blockArray[index] = packed;
 		}
 
-		// Start dark; skylight/block light are initialized in initializeCenterChunkLighting().
 		this.#centerChunk.loadFromStorage(
 			blockArray,
 			null,
@@ -330,8 +313,6 @@ export class BoatChunk implements MachineHost {
 		mesh.rotation.set(0, 0, 0);
 		mesh.scaling.set(1, 1, 1);
 		mesh.pickable = true;
-		// Keep transparent and opaque boat chunk meshes in the same rendering group
-		// so depth from opaque is preserved for transparent pass.
 		mesh.renderOrder = 1;
 		mesh.metadata = this.#visualRoot.metadata;
 	}
@@ -462,7 +443,6 @@ export class BoatChunk implements MachineHost {
 		const source = this.#visualRoot.worldMatrix;
 		const target = this.#scratchWorldMatrix.m;
 
-		// Convert the lite mesh matrix into the local Matrix representation.
 		for (let i = 0; i < 16; i++) {
 			target[i] = source[i];
 		}
@@ -472,14 +452,12 @@ export class BoatChunk implements MachineHost {
 			this.#scratchInverseWorldMatrix,
 		);
 
-		// World position -> visualRoot-local position.
 		transformCoordinatesVec3ToRef(
 			worldPosition,
 			this.#scratchInverseWorldMatrix,
 			ref,
 		);
 
-		// visualRoot-local position -> BoatChunk voxel coordinates.
 		ref.x += this.#center.x;
 		ref.y += this.#center.y;
 		ref.z += this.#center.z;
@@ -546,7 +524,6 @@ export class BoatChunk implements MachineHost {
 		return { minX, minY, minZ, maxX, maxY, maxZ };
 	}
 
-	/** Zero-alloc variant — writes into `out` (or internal scratch if omitted). */
 	public getOccupiedBoundsLocalToRef(
 		out: BoatChunkBounds = this.#scratchBounds,
 	): BoatChunkBounds | null {
@@ -590,7 +567,6 @@ export class BoatChunk implements MachineHost {
 		};
 	}
 
-	/** MachineHost: block edits without the chunk argument. */
 	public subscribeBlockChanges(
 		listener: (
 			localX: number,
@@ -606,7 +582,6 @@ export class BoatChunk implements MachineHost {
 		);
 	}
 
-	/** MachineHost: the boat owns its machine records. */
 	public getHostMachineRecord(
 		x: number,
 		y: number,
@@ -634,7 +609,6 @@ export class BoatChunk implements MachineHost {
 		this.#machineRecords.delete(`${x},${y},${z}`);
 	}
 
-	/** Machine records to save with the boat. */
 	public getMachineRecordsSnapshot(): BoatMachineSnapshot[] {
 		const result: BoatMachineSnapshot[] = [];
 		for (const [k, record] of this.#machineRecords) {

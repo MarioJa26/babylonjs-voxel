@@ -37,11 +37,10 @@ type PackedThinInstances = {
 
 export type InstanceSlotHandle = {
 	pool: ArrowInstancePool;
-	/** Active lane, or -1 once released. */
 	index: number;
 };
 
-const ARROW_VERTEX_WGSL = /* wgsl */ `
+const ARROW_VERTEX_WGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vNormal : vec3<f32>,
@@ -70,7 +69,7 @@ fn mainVertex(input : VertexInput) -> VSOut {
 }
 `;
 
-const ARROW_FRAGMENT_WGSL = /* wgsl */ `
+const ARROW_FRAGMENT_WGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
   @location(0) vNormal : vec3<f32>,
@@ -173,7 +172,6 @@ export class ArrowInstancePool {
 
 		if (typeof buildGroup === "function") {
 			void buildGroup(Map1.mainScene, [mesh]).catch(() => {
-				// Preserve the existing non-fatal deferred build behavior.
 			});
 		}
 	}
@@ -219,10 +217,6 @@ export class ArrowInstancePool {
 		const slot = holder.index;
 		const count = this.#count;
 
-		/*
-		 * Checking lane ownership makes release idempotent and protects against
-		 * stale or forged handles releasing another instance's lane.
-		 */
 		if (slot < 0 || slot >= count || this.#laneHolders[slot] !== holder) {
 			return;
 		}
@@ -234,10 +228,6 @@ export class ArrowInstancePool {
 
 			const movedHolder = this.#laneHolders[last];
 
-			/*
-			 * An active lane should always have a holder. Keeping the null guard
-			 * avoids corrupting state if that invariant is broken elsewhere.
-			 */
 			if (movedHolder !== null) {
 				movedHolder.index = slot;
 				this.#laneHolders[slot] = movedHolder;
@@ -248,10 +238,6 @@ export class ArrowInstancePool {
 		holder.index = -1;
 		this.#count = last;
 
-		/*
-		 * A count-only change still requires synchronization, even when no lane
-		 * was copied.
-		 */
 		this.#needsSync = true;
 	}
 
@@ -271,10 +257,6 @@ export class ArrowInstancePool {
 
 		const index = holder.index;
 
-		/*
-		 * The identity check prevents a stale or externally constructed handle
-		 * from writing into a lane now owned by another instance.
-		 */
 		if (
 			index < 0 ||
 			index >= this.#count ||
@@ -312,11 +294,6 @@ export class ArrowInstancePool {
 		const offset = index * MAT4_FLOATS;
 		const matrices = this.#matrices;
 
-		/*
-		 * Affine matrices always contain the same values in indices
-		 * 3, 7, 11, and 15. Testing only the twelve variable elements keeps
-		 * unchanged transforms out of the dirty range.
-		 */
 		if (
 			matrices[offset] === m00 &&
 			matrices[offset + 1] === m01 &&
@@ -334,25 +311,21 @@ export class ArrowInstancePool {
 			return;
 		}
 
-		// Column 0
 		matrices[offset] = m00;
 		matrices[offset + 1] = m01;
 		matrices[offset + 2] = m02;
 		matrices[offset + 3] = 0;
 
-		// Column 1
 		matrices[offset + 4] = m10;
 		matrices[offset + 5] = m11;
 		matrices[offset + 6] = m12;
 		matrices[offset + 7] = 0;
 
-		// Column 2
 		matrices[offset + 8] = m20;
 		matrices[offset + 9] = m21;
 		matrices[offset + 10] = m22;
 		matrices[offset + 11] = 0;
 
-		// Column 3
 		matrices[offset + 12] = px;
 		matrices[offset + 13] = py;
 		matrices[offset + 14] = pz;
@@ -412,10 +385,6 @@ export class ArrowInstancePool {
 			| undefined;
 
 		if (!thinInstances) {
-			/*
-			 * Keep the sync pending in case the thin-instance object becomes
-			 * available on a later frame.
-			 */
 			return;
 		}
 
@@ -465,10 +434,6 @@ export class ArrowInstancePool {
 			this.#colorDirtyMax = Number.NEGATIVE_INFINITY;
 		}
 
-		/*
-		 * Update count last so copied data and buffer versions are visible
-		 * before the mesh is rendered with the new active range.
-		 */
 		thinInstances.count = count;
 	}
 
@@ -499,10 +464,6 @@ export class ArrowInstancePool {
 		newColors.set(this.#colors);
 		this.#colors = newColors;
 
-		/*
-		 * Avoid Array.splice(...largeArray), which materializes arguments and
-		 * can eventually hit an engine's maximum argument count.
-		 */
 		const newLaneHolders = new Array<InstanceSlotHandle | null>(
 			newCapacity,
 		).fill(null);
@@ -576,7 +537,6 @@ export class ArrowInstancePool {
 
 let arrowPool: ArrowInstancePool | null = null;
 
-/** Lazily creates and reuses the shared arrow instance pool. */
 export function getArrowInstancePool(): ArrowInstancePool {
 	arrowPool ??= new ArrowInstancePool();
 	return arrowPool;

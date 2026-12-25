@@ -1,13 +1,5 @@
 import type { NetClient } from "./NetClient";
 
-/**
- * Shared single-open broker for RemoteContainerManager / RemoteStationManager.
- *
- * Both request a server snapshot and wait for the matching State message.
- * Only one open is tracked at a time: a new request supersedes the previous
- * one, and supersede/disconnect/timeout/dispose all reject the waiters so
- * panels never hang.
- */
 export class PendingOpenBroker<TState> {
 	private pending: {
 		key: string;
@@ -16,12 +8,6 @@ export class PendingOpenBroker<TState> {
 		timer: ReturnType<typeof setTimeout>;
 	} | null = null;
 
-	/**
-	 * Begin an open request. Creation order mirrors the original managers:
-	 * any previous open is failed as "superseded" first (callers own their
-	 * connected checks), then the timer + entry are registered before the
-	 * request is sent.
-	 */
 	begin(
 		label: string,
 		key: string,
@@ -40,10 +26,6 @@ export class PendingOpenBroker<TState> {
 		});
 	}
 
-	/**
-	 * Match a message key against the pending open. Fetching consumes the
-	 * entry (field cleared, timer cleared) so resolve/reject never double-fires.
-	 */
 	takeIfKey(key: string): {
 		resolve: (state: TState) => void;
 		reject: (error: Error) => void;
@@ -64,11 +46,6 @@ export class PendingOpenBroker<TState> {
 	}
 }
 
-/**
- * Register/remove the binary message + disconnect handlers every remote
- * manager needs, in one place. `onDisconnect` receives each manager's own
- * reconnect-reset behavior (e.g. clearing a version cache).
- */
 export class ClientHandlerBinding {
 	readonly handler: (data: Uint8Array) => void;
 	readonly onDisconnected: () => void;

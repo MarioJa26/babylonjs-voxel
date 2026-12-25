@@ -4,44 +4,17 @@ import { CursorStack } from "./CursorStack";
 import { Item } from "./Item";
 import { PlayerInventory } from "./PlayerInventory";
 
-/**
- * The source slot of the current native HTML drag operation.
- *
- * Only one native drag can be active at a time, so module-level state avoids
- * attaching additional metadata to the DataTransfer payload.
- */
 let draggedItem: ItemSlot | null = null;
 
-/**
- * One press-drag-release gesture with the cursor stack.
- *
- * `slots` collects every slot the pointer entered while the button was held,
- * so a drag can distribute the stack across all of them on release. `pickedUp`
- * is the slot the stack came from, if the gesture started with an empty cursor.
- */
 interface CursorSession {
 	button: number;
 	slots: ItemSlot[];
-	/**
-	 * Slot the carried stack was picked up from (null when the gesture
-	 * started with a stack already on the cursor). The move hit-test skips
-	 * it: a tap always jitters a few pixels, and re-entering the origin would
-	 * put the stack straight back on release.
-	 */
 	origin: ItemSlot | null;
 }
 
 export class ItemSlot implements EventListenerObject {
 	static #session: CursorSession | null = null;
 
-	/**
-	 * Element → slot lookup used while a gesture is active.
-	 *
-	 * A touch pointer is implicitly captured by the element it started on, so
-	 * pointerover never fires on the slots the finger crosses. The session's
-	 * pointermove handler resolves the slot under the finger geometrically via
-	 * document.elementFromPoint instead.
-	 */
 	static #slotsByElement = new Map<HTMLElement, ItemSlot>();
 
 	#item: Item | null = null;
@@ -49,45 +22,17 @@ export class ItemSlot implements EventListenerObject {
 	#destroysDroppedItems = false;
 	#initialized = false;
 
-	/**
-	 * Called after a drop where this slot was the drag source.
-	 *
-	 * The creative palette uses this callback to refill its infinite source
-	 * item after the drop operation.
-	 */
 	onDraggedOut?: (slot: ItemSlot) => void;
 
-	/**
-	 * Called whenever this slot's contents change through a set, clear, swap,
-	 * or in-place stack merge.
-	 *
-	 * The crate UI uses this callback to publish live inventory deltas.
-	 */
 	onChanged?: (slot: ItemSlot) => void;
 
 	row: number;
 	col: number;
 
-	/**
-	 * Equipment slots live outside the normal inventory-grid address space.
-	 *
-	 * They also must not become PlayerInventory.currentlyHoveredSlot because
-	 * that static value is used by shift-move and Q-drop handling.
-	 */
 	isEquipmentSlot = false;
 
-	/**
-	 * Optional constraint controlling which items this slot accepts.
-	 *
-	 * Null means every item is accepted.
-	 */
 	acceptsItem: ((item: Item) => boolean) | null = null;
 
-	/**
-	 * Stable identifier for equipment slots such as "head" or "ring7".
-	 *
-	 * Normal inventory-grid slots leave this as null.
-	 */
 	equipmentSlotId: string | null = null;
 
 	constructor(row: number, col: number) {
@@ -101,19 +46,10 @@ export class ItemSlot implements EventListenerObject {
 		this.initialize();
 	}
 
-	/**
-	 * Returns whether the supplied item may be placed in this slot.
-	 */
 	public canAccept(item: Item | null): boolean {
 		return item === null || this.acceptsItem === null || this.acceptsItem(item);
 	}
 
-	/**
-	 * Swaps or merges this slot with another slot.
-	 *
-	 * The operation is atomic with respect to slot constraints. If either
-	 * slot rejects the item it would receive, neither slot is modified.
-	 */
 	public swapSlots(slot: ItemSlot): void {
 		if (slot === this) return;
 
@@ -135,11 +71,6 @@ export class ItemSlot implements EventListenerObject {
 				slot.#item = null;
 			}
 
-			/*
-			 * stackItemAtoB mutates Item instances in place. Re-render both
-			 * slots even when their Item references remain unchanged so stack
-			 * counts cannot remain visually stale.
-			 */
 			this.#render();
 			slot.#render();
 
@@ -166,9 +97,6 @@ export class ItemSlot implements EventListenerObject {
 		return this.#divItemSlot;
 	}
 
-	/**
-	 * When true, an item dropped onto this slot is destroyed.
-	 */
 	public get destroysDroppedItems(): boolean {
 		return this.#destroysDroppedItems;
 	}
@@ -177,10 +105,6 @@ export class ItemSlot implements EventListenerObject {
 		this.#destroysDroppedItems = value;
 	}
 
-	/**
-	 * Replaces the slot's DOM container while preserving its contents and
-	 * event behavior.
-	 */
 	public set divItemSlot(div: HTMLDivElement) {
 		if (div === this.#divItemSlot) {
 			return;
@@ -195,12 +119,6 @@ export class ItemSlot implements EventListenerObject {
 		this.#render();
 	}
 
-	/**
-	 * Replaces this slot's item and publishes the change.
-	 *
-	 * Assigning the same Item reference still refreshes the slot because the
-	 * Item may have been mutated in place.
-	 */
 	public set item(item: Item | null) {
 		this.#item = item;
 
@@ -213,9 +131,6 @@ export class ItemSlot implements EventListenerObject {
 		return this.#item;
 	}
 
-	/**
-	 * Clears the slot and publishes the change.
-	 */
 	public clearItemSlots(): void {
 		this.#item = null;
 
@@ -232,12 +147,6 @@ export class ItemSlot implements EventListenerObject {
 		}
 	}
 
-	/**
-	 * Attaches this slot's event listeners.
-	 *
-	 * The initialization guard prevents duplicate listener registration when
-	 * initialize() is called repeatedly for the same element.
-	 */
 	public initialize(): void {
 		if (this.#initialized) return;
 
@@ -249,13 +158,8 @@ export class ItemSlot implements EventListenerObject {
 		div.addEventListener("drop", this);
 		div.addEventListener("mouseover", this);
 		div.addEventListener("mouseout", this);
-		// Pointer (not mouse) events so the same press-drag-release gesture
-		// works for a finger: touch clicks are synthesized compat events and
-		// arrive too late / too coarsely for dragging across slots.
 		div.addEventListener("pointerdown", this);
 		div.addEventListener("contextmenu", this);
-		// Non-passive: with Shift/CapsLock held the wheel moves one item
-		// instead of scrolling the inventory pane.
 		div.addEventListener("wheel", this, { passive: false });
 
 		ItemSlot.#slotsByElement.set(div, this);
@@ -263,9 +167,6 @@ export class ItemSlot implements EventListenerObject {
 		this.#initialized = true;
 	}
 
-	/**
-	 * Removes this slot's DOM listeners and releases global references to it.
-	 */
 	public dispose(): void {
 		this.#removeEventListeners();
 
@@ -320,21 +221,11 @@ export class ItemSlot implements EventListenerObject {
 	}
 
 	#handleDragStart(event: DragEvent): void {
-		/*
-		 * While a cursor gesture is active the press-drag-release logic owns
-		 * the interaction. Cancelling here stops the browser's native drag
-		 * from taking over mid-gesture.
-		 */
 		if (ItemSlot.#session !== null) {
 			event.preventDefault();
 			return;
 		}
 
-		/*
-		 * Empty slots cannot be meaningful drag sources. Preventing the drag
-		 * also clears any stale source reference left by an interrupted native
-		 * drag operation.
-		 */
 		if (this.#item === null) {
 			draggedItem = null;
 			event.preventDefault();
@@ -346,10 +237,6 @@ export class ItemSlot implements EventListenerObject {
 		const dataTransfer = event.dataTransfer;
 
 		if (dataTransfer !== null) {
-			/*
-			 * Firefox may require data to be present before it starts a native
-			 * drag operation. The value is not used for inventory transfer.
-			 */
 			dataTransfer.setData("text/plain", "inventory-item");
 
 			dataTransfer.effectAllowed = "move";
@@ -369,10 +256,6 @@ export class ItemSlot implements EventListenerObject {
 			return;
 		}
 
-		/*
-		 * Trash slots accept any active source item. Normal slots advertise a
-		 * valid drop only when both sides satisfy their slot constraints.
-		 */
 		const validDrop =
 			this.#destroysDroppedItems ||
 			(this.canAccept(source.#item) && source.canAccept(this.#item));
@@ -389,10 +272,6 @@ export class ItemSlot implements EventListenerObject {
 	#handleDrop(event: DragEvent): void {
 		const source = draggedItem;
 
-		/*
-		 * Clear global drag state before performing mutations or callbacks.
-		 * Callbacks may synchronously clear, replace, or dispose either slot.
-		 */
 		draggedItem = null;
 
 		if (source === null || source === this) {
@@ -419,11 +298,6 @@ export class ItemSlot implements EventListenerObject {
 	}
 
 	#handleMouseOver(event: MouseEvent): void {
-		/*
-		 * mouseover bubbles when the pointer moves between descendants. Ignore
-		 * those events so entering an item's child elements does not repeatedly
-		 * recreate the tooltip.
-		 */
 		if (this.#isInternalPointerTransition(event.relatedTarget)) {
 			return;
 		}
@@ -443,10 +317,6 @@ export class ItemSlot implements EventListenerObject {
 	}
 
 	#handleMouseOut(event: MouseEvent): void {
-		/*
-		 * Ignore movement between the slot and its descendants. The pointer is
-		 * still inside the same logical slot, so the tooltip should remain.
-		 */
 		if (this.#isInternalPointerTransition(event.relatedTarget)) {
 			return;
 		}
@@ -458,23 +328,12 @@ export class ItemSlot implements EventListenerObject {
 		PlayerHud.hideItemTooltip();
 	}
 
-	// ─── Mouse-driven item movement (Minecraft-style cursor stack) ──────────
 
-	/**
-	 * Starts a press-drag-release gesture.
-	 *
-	 * With an empty cursor the stack under the pointer is picked up (whole on
-	 * left, half on right). With a carried stack the pressed slot becomes the
-	 * first destination. Everything is resolved on mouse-up so a single click
-	 * and a drag across many slots share one code path.
-	 */
 	#beginCursorSession(event: MouseEvent): void {
 		if (ItemSlot.#session !== null) return;
 		if (!isUiOpen()) return;
 		if (event.shiftKey) return;
 		if (event.button !== 0 && event.button !== 2) return;
-		// The creative palette keeps its own infinite-source drag/double-click
-		// behavior; putting it on the cursor would duplicate stacks.
 		if (this.#destroysDroppedItems) return;
 
 		const cursor = CursorStack.item;
@@ -516,7 +375,6 @@ export class ItemSlot implements EventListenerObject {
 		window.addEventListener("blur", ItemSlot.#cancelSession);
 	}
 
-	/** Moves `amount` items from this slot onto the cursor. */
 	#takeIntoCursor(amount: number): void {
 		const item = this.#item;
 		if (item === null) return;
@@ -532,7 +390,6 @@ export class ItemSlot implements EventListenerObject {
 
 			const copy = Item.clone(item, take);
 			if (copy === null) {
-				// Could not split: restore the remainder rather than lose it.
 				item.stackSize += take;
 				this.item = item;
 				return;
@@ -543,13 +400,6 @@ export class ItemSlot implements EventListenerObject {
 		this.onDraggedOut?.(this);
 	}
 
-	/**
-	 * Shift/CapsLock + wheel moves exactly one item.
-	 *
-	 * Scroll up takes one item from the slot onto the cursor; scroll down puts
-	 * one item from the cursor into the slot. Without the modifier the wheel
-	 * keeps its normal scrolling behavior for the inventory pane.
-	 */
 	#handleWheel(event: WheelEvent): void {
 		if (!isUiOpen()) return;
 		if (this.#destroysDroppedItems) return;
@@ -566,7 +416,6 @@ export class ItemSlot implements EventListenerObject {
 		if (changed) CursorStack.commit();
 	}
 
-	/** Takes a single item from this slot onto the cursor. */
 	#takeOneFromSlot(): boolean {
 		const item = this.#item;
 		if (item === null) return false;
@@ -609,7 +458,6 @@ export class ItemSlot implements EventListenerObject {
 		return true;
 	}
 
-	/** Adds this slot to the active drag once the pointer enters it. */
 	#registerSessionSlot(): void {
 		const session = ItemSlot.#session;
 		if (session === null) return;
@@ -617,12 +465,6 @@ export class ItemSlot implements EventListenerObject {
 		session.slots.push(this);
 	}
 
-	/**
-	 * Moves up to `amount` items from the cursor into this slot.
-	 *
-	 * Returns how many items were actually placed. Handles empty slots (move or
-	 * split) and same-item stacks (merge up to the slot's max stack).
-	 */
 	#placeFromCursor(amount: number): number {
 		const cursor = CursorStack.item;
 		if (cursor === null || amount <= 0) return 0;
@@ -665,7 +507,6 @@ export class ItemSlot implements EventListenerObject {
 		return move;
 	}
 
-	/** Single-slot left click: place, merge, or swap. */
 	#applyLeftClick(): void {
 		const cursor = CursorStack.item;
 		if (cursor === null) return;
@@ -681,7 +522,6 @@ export class ItemSlot implements EventListenerObject {
 		this.#swapWithCursor();
 	}
 
-	/** Exchanges the cursor stack with this slot's contents. */
 	#swapWithCursor(): void {
 		const cursor = CursorStack.item;
 		if (cursor === null) return;
@@ -709,17 +549,11 @@ export class ItemSlot implements EventListenerObject {
 			}
 		}
 
-		// Touch has no hover-out, so the tooltip a tap opened would stick.
 		if (event.pointerType !== "mouse") PlayerHud.hideItemTooltip();
 
 		CursorStack.commit();
 	};
 
-	/**
-	 * Keeps the carried stack under the finger and registers every slot the
-	 * gesture crosses. On touch the pointer is captured by the origin element,
-	 * so this hit-test is the only way to know what the finger is over.
-	 */
 	static #onSessionPointerMove = (event: PointerEvent): void => {
 		if (ItemSlot.#session === null) return;
 
@@ -763,10 +597,6 @@ export class ItemSlot implements EventListenerObject {
 		CursorStack.commit();
 	};
 
-	/**
-	 * Left release: one slot behaves like a click (place / merge / swap);
-	 * several slots split the carried stack as evenly as their capacity allows.
-	 */
 	static #applyLeftDrag(session: CursorSession): void {
 		const cursor = CursorStack.item;
 		if (cursor === null) return;
@@ -794,7 +624,6 @@ export class ItemSlot implements EventListenerObject {
 		}
 	}
 
-	/** Right release: place exactly one item into every entered slot. */
 	static #applyRightDrag(session: CursorSession): void {
 		for (const slot of session.slots) {
 			const cursor = CursorStack.item;
@@ -809,18 +638,12 @@ export class ItemSlot implements EventListenerObject {
 		}
 	}
 
-	/**
-	 * Returns true when a pointer transition remains inside this slot.
-	 */
 	#isInternalPointerTransition(relatedTarget: EventTarget | null): boolean {
 		return (
 			relatedTarget instanceof Node && this.#divItemSlot.contains(relatedTarget)
 		);
 	}
 
-	/**
-	 * Updates the contained item's inventory coordinates.
-	 */
 	#syncItemCoordinates(): void {
 		const item = this.#item;
 
@@ -866,11 +689,6 @@ export class ItemSlot implements EventListenerObject {
 			return;
 		}
 
-		/*
-		 * Avoid detaching and reattaching the same Item element. Item is
-		 * responsible for updating the presentation inside its own element
-		 * when its stack quantity changes.
-		 */
 		if (div.childNodes.length === 1 && div.firstChild === item.div) {
 			return;
 		}

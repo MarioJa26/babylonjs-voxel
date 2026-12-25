@@ -18,11 +18,6 @@ const TROPICAL_BIOMES = new Set([
 	BIOME_ID.CLOUD_FOREST,
 ]);
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const TROPICAL_TEMPLE_REGION: RegionConfig = {
 	regionSize: 16,
 	magicA: 818181001,
@@ -83,7 +78,6 @@ export class TropicalTempleFeature implements IWorldFeature {
 		const b = new StructureBuilder(placeBlock, columnPrepassResolver, seed);
 		const baseY = b.footprintGround(cx, cz, hx, hz).min;
 
-		// stepped platform
 		b.box(
 			cx - hx - 1,
 			baseY,
@@ -103,7 +97,6 @@ export class TropicalTempleFeature implements IWorldFeature {
 			BlockType.RedSandstoneWall,
 		);
 
-		// hall: corner columns + roof
 		for (const [dx, dz] of [
 			[-hx, -hz],
 			[hx, -hz],
@@ -121,7 +114,6 @@ export class TropicalTempleFeature implements IWorldFeature {
 			cz + hz,
 			BlockType.RoofSlates02,
 		);
-		// doorway pillars
 		b.shell(
 			cx - 1,
 			baseY + 2,

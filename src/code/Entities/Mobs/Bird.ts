@@ -26,9 +26,6 @@ const BIRD_STATS = getMobStats(MobTypeId.Bird);
 const BIRD_DEFAULT_HP = BIRD_STATS.hp;
 const BIRD_WANDER_SPEED = BIRD_STATS.speed;
 
-// Bird anatomy: plump body + head + beak + tail + two flapping wings
-// (partIds 5/6, Z-axis flap in the mob shader) + tiny dangling legs.
-// Every bird renders through this ONE shared thin-instanced mesh.
 const BIRD_PARTS: readonly MobPartSpec[] = [
 	{
 		width: 0.3,
@@ -115,23 +112,18 @@ const BIRD_BODY_HALF_SIZE = vec3(
 	BIRD_HIT_HALF.z,
 );
 
-// Wing roots sit at the wing boxes' inner edge height; legs dangle below.
 const BIRD_SHOULDER_PIVOT_Y = 0.06;
 const BIRD_HIP_PIVOT_Y = -0.11;
 const BIRD_WALK_AMP = 0.9;
 
-/** Shared flock route: one waypoint + heading flown by every member. */
 interface BirdFlock {
 	waypoint: { x: number; y: number; z: number };
 	heading: number;
 	baseY: number;
 }
 
-/** Distance a flock leg covers before the route turns. */
 const FLOCK_LEG_LENGTH = 25;
-/** Vertical wander of the flock waypoint around its base altitude. */
 const FLOCK_ALTITUDE_WANDER = 3;
-/** Solo birds (spawn eggs) wander this far per leg instead of flocking. */
 const SOLO_LEG_MIN = 10;
 const SOLO_LEG_MAX = 20;
 
@@ -150,8 +142,6 @@ function getBodyPool(): MobInstancePool {
 	return bodyPool;
 }
 
-/** Shared instance pool — remote (server-authoritative) birds render
- * through the same textured instanced mesh as local ones. */
 export function getBirdInstancePool(): MobInstancePool {
 	return getBodyPool();
 }
@@ -159,16 +149,12 @@ export function getBirdInstancePool(): MobInstancePool {
 export class Bird extends FlyingMob {
 	readonly mobType = BIRD_MOB_TYPE;
 
-	// Flock membership. Egg-spawned loners keep flockId null and wander solo.
 	static #nextFlockId = 1;
 	static readonly #flocks = new Map<number, BirdFlock>();
 
 	#flockId: number | null = null;
 	readonly #offset = { x: 0, y: 0, z: 0 };
 
-	// Null until the instance slot is acquired; the null state is what
-	// makes constructor rollback (catch { dispose(); throw }) safe when
-	// acquisition itself throws.
 	#bodySlot: InstanceSlotHandle | null = null;
 
 	constructor(
@@ -187,9 +173,6 @@ export class Bird extends FlyingMob {
 
 		this.setPosition(x, y, z);
 
-		// Rollback-safe initialization: if any step below throws, dispose()
-		// releases whatever was acquired so far (it is idempotent and
-		// null-safe) and the error propagates to the caller.
 		try {
 			this.#bodySlot = getBodyPool().acquire(this);
 			getBodyPool().writeColor(this.#bodySlot, 1, 1, 1, 0);
@@ -208,11 +191,6 @@ export class Bird extends FlyingMob {
 		}
 	}
 
-	/**
-	 * Spawn a whole flock at once: members share one route object so the
-	 * formation holds instead of scattering. Each member is registered so
-	 * caps, lighting, and chunk binding all behave like solo spawns.
-	 */
 	static createFlock(
 		x: number,
 		y: number,
@@ -221,11 +199,6 @@ export class Bird extends FlyingMob {
 		count: number,
 		registry: MobRegistry,
 	): Bird[] {
-		/*
-		 * Preserve the previous no-member result without allocating a flock entry.
-		 * Math.max(1, count) previously meant zero and negative counts returned an
-		 * empty array but still leaked an unreachable entry in Bird.#flocks.
-		 */
 		const memberCount = Math.max(0, Math.trunc(count));
 
 		if (memberCount === 0) {
@@ -245,10 +218,6 @@ export class Bird extends FlyingMob {
 
 		const members = new Array<Bird>(memberCount);
 
-		/*
-		 * Compute the angular step once rather than dividing and multiplying for
-		 * every member.
-		 */
 		const angleStep = (Math.PI * 2) / memberCount;
 
 		let createdCount = 0;
@@ -257,10 +226,6 @@ export class Bird extends FlyingMob {
 			for (let i = 0; i < memberCount; i++) {
 				const bird = new Bird(x, y, z, scene);
 
-				/*
-				 * Assign flock ownership immediately after construction so rollback
-				 * cleanup can remove the shared flock when registration fails.
-				 */
 				bird.#flockId = flockId;
 
 				const slotAngle = i * angleStep;
@@ -270,11 +235,6 @@ export class Bird extends FlyingMob {
 				bird.#offset.y = (i & 1) * 1.2;
 				bird.#offset.z = Math.sin(slotAngle) * slotRadius;
 
-				/*
-				 * Store the member before registry registration. If addMob throws
-				 * after partially registering it, the rollback path still owns and
-				 * disposes the bird.
-				 */
 				members[createdCount] = bird;
 				createdCount++;
 
@@ -283,27 +243,16 @@ export class Bird extends FlyingMob {
 
 			return members;
 		} catch (error) {
-			/*
-			 * Dispose in reverse construction order. Bird.dispose() is idempotent,
-			 * so this is safe even when registry.addMob() partially registered a
-			 * bird before throwing.
-			 */
 			for (let i = createdCount - 1; i >= 0; i--) {
 				members[i].dispose();
 			}
 
-			/*
-			 * dispose() normally prunes the flock through Map1.mobRegistry, but the
-			 * supplied registry is not guaranteed to be that global registry and
-			 * construction may fail before any member is registered.
-			 */
 			Bird.#flocks.delete(flockId);
 
 			throw error;
 		}
 	}
 
-	/** Drop empty flocks so the map never grows across a long session. */
 	static #pruneFlock(flockId: number, registry: MobRegistry | null): void {
 		if (!registry) return;
 		for (const mob of registry.getAllMobs()) {
@@ -333,7 +282,6 @@ export class Bird extends FlyingMob {
 		const flock =
 			this.#flockId !== null ? Bird.#flocks.get(this.#flockId) : undefined;
 		if (!flock) {
-			// Loner (spawn egg or pruned flock): wander a solo leg.
 			const angle = Math.random() * Math.PI * 2;
 			const dist = SOLO_LEG_MIN + Math.random() * (SOLO_LEG_MAX - SOLO_LEG_MIN);
 			return vec3(
@@ -350,8 +298,6 @@ export class Bird extends FlyingMob {
 	}
 
 	protected override onWaypointReached(): void {
-		// First member to arrive turns the shared route; the rest follow
-		// the new waypoint instead of scattering.
 		if (this.#flockId === null) return;
 		const flock = Bird.#flocks.get(this.#flockId);
 		if (!flock) return;
@@ -372,7 +318,6 @@ export class Bird extends FlyingMob {
 
 	dispose(): void {
 		if (this.isDisposed) return;
-		// Ordered release (lighting before slot) via the shared helper.
 		releaseMobRenderSlot(this.#bodySlot);
 		this.#bodySlot = null;
 		const flockId = this.#flockId;

@@ -1,13 +1,3 @@
-// ---------------------------------------------------------------------------
-// BackgroundLodScanner: background LOD2/3 precompute scheduling.
-//
-// Sweeps loaded chunks in radius, scores candidates by distance, and enqueues
-// the top-N missing LOD meshes.
-//
-// Candidate storage is bounded to the per-update enqueue cap. This avoids
-// collecting and sorting every eligible chunk when only a small number can
-// actually be scheduled.
-// ---------------------------------------------------------------------------
 
 import { SETTING_PARAMS } from "../../Settings/SETTINGS_PARAMS";
 import { Chunk } from "../Chunk";
@@ -23,23 +13,11 @@ export type LodScanHost = {
 export class BackgroundLodScanner {
 	private lastScheduleTs = 0;
 
-	/**
-	 * Sorted, bounded candidate buffers.
-	 *
-	 * Entries are kept in ascending score order. Their length never exceeds
-	 * LOD_PRECOMPUTE_MAX_ENQUEUE_PER_UPDATE.
-	 *
-	 * Candidate keys are retained with each entry so dispatch does not need to
-	 * repack the chunk ID and LOD.
-	 */
 	private readonly candidateChunks: Chunk[] = [];
 	private readonly candidateLods: number[] = [];
 	private readonly candidateKeys: number[] = [];
 	private readonly candidateScores: number[] = [];
 
-	/**
-	 * Reused spatial-query output.
-	 */
 	private readonly queryScratch: Chunk[] = [];
 
 	scan(
@@ -65,12 +43,6 @@ export class BackgroundLodScanner {
 			SETTING_PARAMS.LOD_PRECOMPUTE_MAX_ENQUEUE_PER_UPDATE | 0,
 		);
 
-		/*
-		 * Avoid the full spatial query while enough work is already queued to
-		 * keep the background precompute pipeline occupied.
-		 *
-		 * Division avoids possible overflow from maxEnqueue * 2.
-		 */
 		if (host.queuedCount() >= maxEnqueue * 2) {
 			return;
 		}
@@ -135,12 +107,6 @@ export class BackgroundLodScanner {
 				continue;
 			}
 
-			/*
-			 * The distance component is shared by both LOD candidates.
-			 * Lower scores have higher scheduling priority.
-			 *
-			 * LOD 2 sorts immediately before LOD 3 for the same chunk.
-			 */
 			const distanceScore = horizontalDistance * 100 + verticalDistance * 10;
 
 			this.considerCandidate(host, chunk, 2, distanceScore + 2, maxEnqueue);
@@ -148,10 +114,6 @@ export class BackgroundLodScanner {
 			this.considerCandidate(host, chunk, 3, distanceScore + 3, maxEnqueue);
 		}
 
-		/*
-		 * Release query references immediately. Candidate buffers retain only
-		 * the bounded set that may be dispatched.
-		 */
 		queryScratch.length = 0;
 
 		const candidateCount = candidateChunks.length;
@@ -165,10 +127,6 @@ export class BackgroundLodScanner {
 		for (let i = 0; i < candidateCount; i++) {
 			const key = candidateKeys[i];
 
-			/*
-			 * Recheck because host state may have changed through another
-			 * scheduling path since candidate selection.
-			 */
 			if (host.hasQueued(key)) {
 				continue;
 			}
@@ -177,9 +135,6 @@ export class BackgroundLodScanner {
 			added++;
 		}
 
-		/*
-		 * Do not retain chunk references between scans.
-		 */
 		candidateChunks.length = 0;
 		candidateLods.length = 0;
 		candidateKeys.length = 0;
@@ -190,12 +145,6 @@ export class BackgroundLodScanner {
 		}
 	}
 
-	/**
-	 * Adds an eligible candidate to the bounded, score-sorted list.
-	 *
-	 * Equal scores retain discovery order. Storage never grows beyond
-	 * `capacity`.
-	 */
 	private considerCandidate(
 		host: LodScanHost,
 		chunk: Chunk,
@@ -216,18 +165,10 @@ export class BackgroundLodScanner {
 		const scores = this.candidateScores;
 		const candidateCount = scores.length;
 
-		/*
-		 * When full, candidates equal to or worse than the current last entry
-		 * cannot enter the stable top-N set.
-		 */
 		if (candidateCount === capacity && score >= scores[candidateCount - 1]) {
 			return;
 		}
 
-		/*
-		 * Upper-bound binary search: insert after existing equal scores to
-		 * preserve discovery order.
-		 */
 		let low = 0;
 		let high = candidateCount;
 
@@ -247,10 +188,6 @@ export class BackgroundLodScanner {
 		const keys = this.candidateKeys;
 
 		if (candidateCount < capacity) {
-			/*
-			 * Extend the arrays once before shifting entries right.
-			 * Placeholder values are overwritten below.
-			 */
 			chunks.length = candidateCount + 1;
 			lods.length = candidateCount + 1;
 			keys.length = candidateCount + 1;

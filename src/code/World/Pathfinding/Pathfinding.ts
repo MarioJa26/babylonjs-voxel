@@ -30,7 +30,6 @@ const DIRS: [number, number][] = [
 	[0, -1],
 ];
 
-// --- Headroom clearance check ---
 
 function hasClearance(
 	x: number,
@@ -51,7 +50,6 @@ function hasClearance(
 	return true;
 }
 
-// --- Water surface detection ---
 
 function findWaterSurface(
 	x: number,
@@ -77,17 +75,6 @@ function findWaterSurface(
 	return null;
 }
 
-// --- Surface scanning ---
-//
-// NOTE: a (x,z)-keyed memo was tried here and reverted. A surface result is a
-// function of ALL of startGroundY/stepUp/stepDown/headroom/allowWater plus
-// current terrain, and the A* expansion loop varies stepUp/stepDown per node
-// kind (PathNodeKind.Water widens the window). A cache keyed only on the
-// column therefore returned a fabricated `cost: 1, kind: Land` for water
-// queries, corrupting A* move costs and saturating NODE_CAPACITY. It also
-// dropped the caller's `result` scratch, allocating per expansion — the exact
-// opposite of the intent. Any future cache must key on every parameter and be
-// invalidated on block edits.
 
 export function findSurface(
 	x: number,
@@ -122,7 +109,6 @@ export function findSurface(
 	return findWaterSurface(x, z, startGroundY, stepUp + 4, stepDown + 8, out);
 }
 
-// --- Land surface lookup (for shore targeting) ---
 
 export function findLandSurface(
 	x: number,
@@ -152,22 +138,8 @@ export function isLandAt(
 	return findLandSurface(x, z, startY, headroom, LAND_SCRATCH) !== null;
 }
 
-// --- A* storage (flat SoA arrays) ---
-//
-// Node records live in parallel typed arrays addressed by node index; the
-// heap stores indices and compares nodeF directly — no pointer-chasing, no
-// per-node objects, nothing to pool or release. The closed set is an
-// open-addressed table whose entries are node indices compared by FULL
-// identity (x, z, groundY, kind), so distinct nodes can never alias through
-// a hash collision (the old FNV-hash-keyed Map compared hashes only).
-//
-// Worst case: one start node + 4 neighbors per expansion. With the global
-// expansion budget (PATHFINDING_EXPANSION_BUDGET) capping expansions per
-// window, NODE_CAPACITY covers any single search with wide margin; hitting
-// it aborts the search cleanly (caller retries next tick, same as budget
-// exhaustion).
 const NODE_CAPACITY = 8192;
-const TABLE_CAPACITY = 16384; // power of two
+const TABLE_CAPACITY = 16384;
 const TABLE_MASK = TABLE_CAPACITY - 1;
 
 const nodeX = new Int32Array(NODE_CAPACITY);
@@ -181,7 +153,7 @@ const nodeParent = new Int32Array(NODE_CAPACITY);
 const heapItems = new Int32Array(NODE_CAPACITY);
 let heapSize = 0;
 
-const closedTable = new Int32Array(TABLE_CAPACITY); // nodeId + 1, 0 = empty
+const closedTable = new Int32Array(TABLE_CAPACITY);
 
 function hashIdentity(
 	x: number,
@@ -201,7 +173,6 @@ function hashIdentity(
 	return h >>> 0;
 }
 
-/** Append a node record; returns its index. Caller guards NODE_CAPACITY. */
 function allocNodeIndex(
 	x: number,
 	z: number,
@@ -265,11 +236,6 @@ function heapPop(): number {
 	return top;
 }
 
-/**
- * Insert `node` into the closed table. If an entry with the same identity
- * already exists it is REPOINTED to the newer record — matching the old
- * Map.set(key, tentativeG) overwrite-on-better-g semantics.
- */
 function closedUpsert(node: number): void {
 	const x = nodeX[node];
 	const z = nodeZ[node];
@@ -296,7 +262,6 @@ function closedUpsert(node: number): void {
 	}
 }
 
-/** Best recorded g for this exact identity, or -1 when absent. */
 function closedLookupG(
 	x: number,
 	z: number,
@@ -320,17 +285,11 @@ function closedLookupG(
 	}
 }
 
-// PERF: Global per-window expansion budget for A* so mob wander/shore searches
-// (up to 2×250 + 6×700 expansions) can't eat the whole main thread when many
-// mobs search around the same time. The window is time-based so consecutive
-// findPathInto calls within the same frame share one budget, and it resets
-// automatically ~2 frames later.
 export const PATHFINDING_EXPANSION_BUDGET = 1500;
 const PATHFINDING_BUDGET_WINDOW_MS = 40;
 let _budgetWindowStartMs = 0;
 let _budgetExpansionsUsed = 0;
 
-/** True while expansions remain within the current budget window. */
 function hasPathfindingBudget(): boolean {
 	const now = performance.now();
 	if (now - _budgetWindowStartMs >= PATHFINDING_BUDGET_WINDOW_MS) {
@@ -345,8 +304,6 @@ function consumePathfindingBudget(): void {
 	_budgetExpansionsUsed++;
 }
 
-// Scratch results for findSurface/findLandSurface — reused across the A*
-// expansion loop. Not reentrant (same rule as findPathInto).
 const SURFACE_SCRATCH: SurfaceResult = {
 	groundY: 0,
 	cost: 0,
@@ -354,7 +311,6 @@ const SURFACE_SCRATCH: SurfaceResult = {
 };
 const LAND_SCRATCH: { groundY: number } = { groundY: 0 };
 
-/** Writes a flat-land fallback into the scratch and returns it (no allocation). */
 function fallbackSurface(out: SurfaceResult, groundY: number): SurfaceResult {
 	out.groundY = groundY;
 	out.cost = 1;
@@ -362,7 +318,6 @@ function fallbackSurface(out: SurfaceResult, groundY: number): SurfaceResult {
 	return out;
 }
 
-// --- Path reconstruction (no reverse/slice/shift) ---
 
 function buildPathInto(outPath: PathWaypoint[], endIndex: number): void {
 	let count = 0;
@@ -393,9 +348,6 @@ function buildPathInto(outPath: PathWaypoint[], endIndex: number): void {
 	}
 }
 
-// --- findPathInto (replaces findPath) ---
-// Not reentrant. Uses shared temporary state; must not be called
-// concurrently or recursively.
 
 export function findPathInto(
 	outPath: PathWaypoint[],
@@ -437,8 +389,6 @@ export function findPathInto(
 			SURFACE_SCRATCH,
 		) ?? fallbackSurface(SURFACE_SCRATCH, startGroundY);
 
-	// Reset the shared SoA search state. The closed-table fill is 16k words —
-	// cheaper than generation-stamp bookkeeping and runs once per search.
 	heapSize = 0;
 	_nodeCursor = 0;
 	closedTable.fill(0);
@@ -461,8 +411,6 @@ export function findPathInto(
 		let expansions = 0;
 		while (heapSize > 0 && expansions < maxExpansions) {
 			if (!hasPathfindingBudget()) {
-				// Budget window exhausted — bail out cleanly this tick; the
-				// caller retries on its next wander/shore search.
 				break;
 			}
 			consumePathfindingBudget();
@@ -543,8 +491,6 @@ export function findPathInto(
 
 		return false;
 	} finally {
-		// The next search fills closedTable at entry, so clearing it here would
-		// only repeat 128 KB of writes per search.
 		heapSize = 0;
 		_nodeCursor = 0;
 		if (!success) {

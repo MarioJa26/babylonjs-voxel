@@ -82,35 +82,20 @@ export const UNDERGROUND_BIOMES: UndergroundBiome[] = [
 
 const DEFAULT_BIOME = UNDERGROUND_BIOMES[0];
 
-// Depth bands (world Y)
 const UPPER_MIN = -256;
 const DEEP_MIN = -512;
 
-// ---------------------------------------------------------------------------
-// Flat biome band tables — avoids per-call array allocation.
-// Each "band" is just a slice of a shared typed array (two uint8 IDs max).
-// We encode choices as pairs in a Uint8Array: [id0, id1, id0, id1, ...]
-// A length-1 band stores the same id twice so `hash % 2` always resolves.
-// ---------------------------------------------------------------------------
 const BAND_DATA = new Uint8Array([
-	// shallow, noise > 0.3  → [1, 2]  indices 0-1
 	1, 2,
-	// shallow, else         → [0, 0]  indices 2-3
 	0, 0,
-	// mid, noise > 0.4      → [3, 5]  indices 4-5
 	3, 5,
-	// mid, noise > 0.1      → [2, 6]  indices 6-7
 	2, 6,
-	// mid, else             → [0, 0]  indices 8-9
 	0, 0,
-	// deep, noise > 0.2     → [4, 4]  indices 10-11
 	4, 4,
-	// deep, else            → [3, 3]  indices 12-13
 	3, 3,
 ]);
 
 export class UndergroundBiomeSelector {
-	// Flatten to primitives — V8 stores as Smi/double slots.
 	private readonly biomeNoise: (x: number, z: number) => number;
 	private readonly seedAsInt: number;
 
@@ -134,12 +119,6 @@ export class UndergroundBiomeSelector {
 		);
 	}
 
-	/**
-	 * The band noise is a pure function of (worldX, worldZ) — independent of
-	 * depth — so callers iterating many Y layers over the same columns can
-	 * sample it once per column and resolve each layer through this method
-	 * instead of paying a scalar wasm crossing per (y, z) cell.
-	 */
 	public sampleBiomeNoise(worldX: number, worldZ: number): number {
 		return this.biomeNoise(worldX, worldZ);
 	}
@@ -152,7 +131,6 @@ export class UndergroundBiomeSelector {
 	): UndergroundBiome {
 		if (worldY >= 0) return DEFAULT_BIOME;
 
-		// Resolve the offset into BAND_DATA without allocating an array.
 		let offset: number;
 		if (worldY > UPPER_MIN) {
 			offset = noiseVal > 0.3 ? 0 : 2;
@@ -162,7 +140,6 @@ export class UndergroundBiomeSelector {
 			offset = noiseVal > 0.2 ? 10 : 12;
 		}
 
-		// Squirrel3 hash — same logic as before, no change in output.
 		const hash = Math.abs(
 			getPRNGBySeed(
 				(worldX * 374761393 + worldY * 668265263 + worldZ * 955191817) | 0,
@@ -174,7 +151,6 @@ export class UndergroundBiomeSelector {
 		return UNDERGROUND_BIOMES[biomeIndex] ?? DEFAULT_BIOME;
 	}
 
-	// Inlined: only two possible source block IDs, so a branch is cheapest.
 	public getStoneReplacement(blockId: number, biome: UndergroundBiome): number {
 		return blockId === 1 || blockId === 29 ? biome.stoneBlock : blockId;
 	}

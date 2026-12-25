@@ -13,9 +13,6 @@ export class PlayerBodyControlState {
 	public isSneaking = false;
 
 	public reset(): void {
-		// Zero in place: WalkingControls/CustomBoatControls cache this exact
-		// object reference, and the motor reads it live. Replacing it would
-		// orphan every cached reference and silently kill keyboard movement.
 		setVec3(this.inputDirection, 0, 0, 0);
 		this.wantJump = 0;
 		this.isSprinting = false;

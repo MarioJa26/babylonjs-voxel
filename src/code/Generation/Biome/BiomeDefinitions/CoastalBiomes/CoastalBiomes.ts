@@ -1,22 +1,20 @@
-// CoastalBiomes.ts
 import { GenerationParams } from "../../../NoiseAndParameters/GenerationParams";
 import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
 import { OAK_TREE } from "../TemperateBiomes/TemperateTrees";
 import { PALM_TREE } from "../TropicalBiomes/TropicalTrees";
 
-// ── Existing ──────────────────────────────────────────────────────────────────
 
 export const OCEAN: Biome = {
 	id: BIOME_ID.OCEAN,
 	name: "Ocean",
-	topBlock: 15, // grass (unused, ocean floor)
-	undergroundBlock: 46, // gravel
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.1,
 	grassDensity: 0.33,
-	beachBlock: 3, // sand
-	seafloorBlock: 46, // gravel seafloor
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE,
 	persistence: 0.2,
@@ -35,14 +33,14 @@ export const OCEAN: Biome = {
 export const RIVER: Biome = {
 	id: BIOME_ID.RIVER,
 	name: "River",
-	topBlock: 8, // gravel / wet stone
-	undergroundBlock: 8, // gravel
-	stoneBlock: 1, // stone
+	topBlock: 8,
+	undergroundBlock: 8,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.5, // reeds along the bank
-	beachBlock: 8, // gravel bank
-	seafloorBlock: 8, // gravel riverbed
+	grassDensity: 0.5,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.7,
 	persistence: 0.16,
@@ -58,14 +56,14 @@ export const RIVER: Biome = {
 export const SANDY_SHORE: Biome = {
 	id: BIOME_ID.SANDY_SHORE,
 	name: "Sandy_Shore",
-	topBlock: 3, // sand
-	undergroundBlock: 3, // sand
-	stoneBlock: 59, // stone
+	topBlock: 3,
+	undergroundBlock: 3,
+	stoneBlock: 59,
 	canSpawnTrees: true,
 	treeDensity: 0.12,
-	grassDensity: 0.05, // sparse beach grass
-	beachBlock: 3, // sandstone
-	seafloorBlock: 3, // sandstone
+	grassDensity: 0.05,
+	beachBlock: 3,
+	seafloorBlock: 3,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.7,
 	persistence: 0.16,
@@ -82,14 +80,14 @@ export const SANDY_SHORE: Biome = {
 export const ROCKY_SHORE: Biome = {
 	id: BIOME_ID.ROCKY_SHORE,
 	name: "Rocky_Shore",
-	topBlock: 8, // gravel / wet rock
-	undergroundBlock: 8, // gravel
-	stoneBlock: 1, // stone
+	topBlock: 8,
+	undergroundBlock: 8,
+	stoneBlock: 1,
 	canSpawnTrees: true,
 	treeDensity: 0.0,
-	grassDensity: 0.05, // sparse sea grass
-	beachBlock: 8, // gravel
-	seafloorBlock: 8, // gravel
+	grassDensity: 0.05,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.55,
 	persistence: 0.22,
@@ -104,25 +102,23 @@ export const ROCKY_SHORE: Biome = {
 	},
 };
 
-// ── New ───────────────────────────────────────────────────────────────────────
-//TODO add blocks
 export const CORAL_REEF: Biome = {
 	id: BIOME_ID.CORAL_REEF,
 	name: "Coral_Reef",
-	topBlock: 3, // sand
-	undergroundBlock: 3, // sand (reef base)
-	stoneBlock: 1, // stone
+	topBlock: 3,
+	undergroundBlock: 3,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.3, // dense sea grass and coral plants
-	beachBlock: 3, // sand
-	seafloorBlock: 84, // coral seafloor
+	grassDensity: 0.3,
+	beachBlock: 3,
+	seafloorBlock: 84,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.8,
 	persistence: 0.21,
 	heightExponent: 0.06,
 	terrainHeightBase: 0,
-	terrainHeightAmplitude: 0.4, // shallow underwater structures
+	terrainHeightAmplitude: 0.4,
 
 	getTreeForBlock(): TreeDefinition | null {
 		return null;
@@ -132,14 +128,14 @@ export const CORAL_REEF: Biome = {
 export const KELP_FOREST: Biome = {
 	id: BIOME_ID.KELP_FOREST,
 	name: "Kelp_Forest",
-	topBlock: 71, // MossyCobble
+	topBlock: 71,
 	undergroundBlock: 46,
-	stoneBlock: 1, // stone
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.7, // dense kelp columns rising from the floor
-	beachBlock: 8, // rocky shore meeting kelp water
-	seafloorBlock: 8, // gravel
+	grassDensity: 0.7,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.85,
 	persistence: 0.18,
@@ -155,20 +151,20 @@ export const KELP_FOREST: Biome = {
 export const TIDAL_FLATS: Biome = {
 	id: BIOME_ID.TIDAL_FLATS,
 	name: "Tidal_Flats",
-	topBlock: 8, // wet gravel / tidal mud
-	undergroundBlock: 8, // gravel
-	stoneBlock: 1, // stone
+	topBlock: 8,
+	undergroundBlock: 8,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.15, // sparse sea grass and barnacles
-	beachBlock: 8, // gravel
-	seafloorBlock: 8, // gravel tidal floor
+	grassDensity: 0.15,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.9,
 	persistence: 0.13,
 	heightExponent: 1.02,
 	terrainHeightBase: GenerationParams.SEA_LEVEL,
-	terrainHeightAmplitude: 3, // nearly flat, right at sea level
+	terrainHeightAmplitude: 3,
 
 	getTreeForBlock(): TreeDefinition | null {
 		return null;
@@ -178,18 +174,18 @@ export const TIDAL_FLATS: Biome = {
 export const ARCHIPELAGO: Biome = {
 	id: BIOME_ID.ARCHIPELAGO,
 	name: "Archipelago",
-	topBlock: 15, // grass
-	undergroundBlock: 46, // dirt
-	stoneBlock: 1, // stone
+	topBlock: 15,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: true,
-	treeDensity: 0.1, // small scattered trees on island tops
+	treeDensity: 0.1,
 	grassDensity: 0.35,
-	beachBlock: 2, // sand beach around each islet
-	seafloorBlock: 2, // sandy shallow between islands
+	beachBlock: 2,
+	seafloorBlock: 2,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE * 0.6,
 	persistence: 0.28,
-	heightExponent: 1.6, // sharp peaks poking out of the ocean
+	heightExponent: 1.6,
 	terrainHeightBase: GenerationParams.SEA_LEVEL - 10,
 	terrainHeightAmplitude: 45,
 
@@ -202,20 +198,20 @@ export const ARCHIPELAGO: Biome = {
 export const DEEP_OCEAN_TRENCH: Biome = {
 	id: BIOME_ID.DEEP_OCEAN_TRENCH,
 	name: "Deep_Ocean_Trench",
-	topBlock: 8, // GrayRocks
-	undergroundBlock: 1, // stone
-	stoneBlock: 1, // stone
+	topBlock: 8,
+	undergroundBlock: 1,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.1, // sparse deep-sea plants
-	beachBlock: 8, // gray rocks
-	seafloorBlock: 8, // gray rocks
+	grassDensity: 0.1,
+	beachBlock: 8,
+	seafloorBlock: 8,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE,
 	persistence: 0.3,
 	heightExponent: 0.03,
 	terrainHeightBase: 0,
-	terrainHeightAmplitude: 0.2, // flat trench floor
+	terrainHeightAmplitude: 0.2,
 	pvNoiseScale: 0.05,
 	erosionNoiseScale: 0.1,
 
@@ -227,20 +223,20 @@ export const DEEP_OCEAN_TRENCH: Biome = {
 export const BIOLUMINESCENT_BAY: Biome = {
 	id: BIOME_ID.BIOLUMINESCENT_BAY,
 	name: "Bioluminescent_Bay",
-	topBlock: 30, // Water surface with bioluminescence
-	undergroundBlock: 46, // gravel bay floor
-	stoneBlock: 1, // stone
+	topBlock: 30,
+	undergroundBlock: 46,
+	stoneBlock: 1,
 	canSpawnTrees: false,
 	treeDensity: 0.0,
-	grassDensity: 0.5, // bioluminescent sea grass
-	beachBlock: 3, // sand shoreline
-	seafloorBlock: 46, // gravel bay floor
+	grassDensity: 0.5,
+	beachBlock: 3,
+	seafloorBlock: 46,
 
 	terrainScale: GenerationParams.TERRAIN_SCALE,
 	persistence: 0.15,
 	heightExponent: 0.05,
 	terrainHeightBase: 0,
-	terrainHeightAmplitude: 0.3, // shallow calm bay
+	terrainHeightAmplitude: 0.3,
 	pvNoiseScale: 0.1,
 	erosionNoiseScale: 0.15,
 

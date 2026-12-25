@@ -9,8 +9,8 @@ type OreDefinition = {
 	maxY: number;
 	veinRadius: number;
 	blocksPerVein: number;
-	spawnChance: number; // out of 100 per attempt
-	attempts: number; // vein attempts per chunk (Minecraft-like density)
+	spawnChance: number;
+	attempts: number;
 	biomeIds?: ReadonlySet<BIOME_ID>;
 };
 
@@ -91,9 +91,6 @@ const ORE_TYPES: OreDefinition[] = [
 		attempts: 6,
 	},
 	{
-		// Bronze is the first alloy and the first reason to build a furnace, so
-		// tin sits high and is the rarest of the shallow metals. Without it the
-		// whole T3 tier is unreachable.
 		id: BlockType.TinOre,
 		name: "Tin",
 		maxY: 64,
@@ -179,7 +176,6 @@ const ORE_TYPES: OreDefinition[] = [
 	},
 ];
 
-// PERF (#5): direct id comparison instead of Set.has() in the per-voxel vein loop.
 const isStoneBlock = (id: number, hostBlockId: number): boolean =>
 	id === 1 || id === 29 || id === hostBlockId;
 
@@ -212,9 +208,6 @@ export class OreGenerator {
 		const chunkWorldZ = chunkZ * CHUNK_SIZE;
 		const chunkSizeSq = CHUNK_SIZE * CHUNK_SIZE;
 
-		// PERF: skip air/water-only chunks entirely — a single linear scan
-		// with early exit on first stone is far cheaper than 36 vein
-		// attempts × sphere loops × scalar noise FFI each.
 		let hasStone = false;
 		for (let i = 0; i < blocks.length; i++) {
 			if (isStoneBlock(blocks[i]!, hostBlockId)) {
@@ -232,9 +225,6 @@ export class OreGenerator {
 			const chunkCenterY = chunkWorldY + CHUNK_SIZE / 2;
 			if (chunkCenterY > ore.maxY) continue;
 
-			// Minecraft-style: several independent vein attempts per chunk instead
-			// of a single one, so ore density scales with chunk rather than being
-			// an all-or-nothing per-ore roll.
 			for (let attempt = 0; attempt < ore.attempts; attempt++) {
 				const hash = getPRNGBySeed(
 					chunkX * 374761393 +
@@ -266,7 +256,6 @@ export class OreGenerator {
 					dx <= radius && placed < ore.blocksPerVein;
 					dx++
 				) {
-					// wx depends only on dx — hoist the noise X coordinate.
 					const sx = (veinCenterX + dx) * 0.1;
 					for (
 						let dy = -radius;
@@ -303,7 +292,6 @@ export class OreGenerator {
 							const idx = lx + ly * CHUNK_SIZE + lz * chunkSizeSq;
 							if (!isStoneBlock(blocks[idx]!, hostBlockId)) continue;
 
-							// Shape the vein with 3D noise
 							const density = this.oreNoise(sx, sy, (veinCenterZ + dz) * 0.1);
 							const threshold = 0.3 + distSq * thresholdScale;
 

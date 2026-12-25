@@ -1,4 +1,3 @@
-// Lib/FrameProfiler.ts
 
 const MAX_SECTION_NAME_LEN = 24;
 const DEFAULT_REFRESH_MS = 1000 / 60;
@@ -21,10 +20,8 @@ interface MetricStat {
 }
 
 export class FrameProfiler {
-	/** Ring-buffer capacity in frames, approximately 10 seconds at 60 Hz. */
 	public static readonly CAPACITY = 600;
 
-	/** Frame deltas above this are suspension/debugger outliers, not frames. */
 	public static readonly OUTLIER_FRAME_MS = 5000;
 
 	private static readonly REFRESH_SAMPLES = 61;
@@ -35,25 +32,21 @@ export class FrameProfiler {
 	private readonly sectionIndex: Map<string, number>;
 	private readonly sectionCount: number;
 
-	/** Index of the asynchronous gpuLag section, or -1. */
 	private readonly gpuLagIndex: number;
 
 	private readonly offFrameNames: string[];
 	private readonly offFrameIndex: Map<string, number>;
 	private readonly offFrameCount: number;
 
-	// Frame ring buffers.
 	private readonly frameMs: Float64Array;
 	private readonly frameCpuMs: Float64Array;
 	private readonly busyRatio: Float64Array;
 	private readonly unaccountedMs: Float64Array;
 	private readonly frameTimes: Float64Array;
 
-	// Section-major storage: section * capacity + frame slot.
 	private readonly sectionMs: Float64Array;
 	private readonly offFrameMs: Float64Array;
 
-	// Scratch for the frame currently being recorded.
 	private readonly currentSections: Float64Array;
 	private readonly currentOffFrame: Float64Array;
 
@@ -64,16 +57,12 @@ export class FrameProfiler {
 	private recordedFrames = 0;
 	private droppedOutliers = 0;
 
-	// Refresh-period estimator.
 	private readonly recentDeltas: Float64Array;
 	private recentDeltaCount = 0;
 	private recentDeltaIdx = 0;
 
-	// Reused report scratch. Reporting still creates the returned objects,
-	// but it does not create a sample array for every metric.
 	private readonly statScratch: number[] = [];
 
-	// Reused by estimatedRefreshMs(), avoiding Array.prototype.slice.call().
 	private readonly refreshScratch: number[] = [];
 
 	private readonly unknownSections = new Set<string>();
@@ -150,7 +139,6 @@ export class FrameProfiler {
 		);
 	}
 
-	/** Begin an in-frame named section. Nested/overlapping calls are ignored. */
 	public begin(name: string): void {
 		if (!this.enabled || this.currentOpenIdx !== -1) return;
 
@@ -165,7 +153,6 @@ export class FrameProfiler {
 		this.currentOpenStart = performance.now();
 	}
 
-	/** End the currently open in-frame section. */
 	public end(name?: string): void {
 		if (!this.enabled) return;
 
@@ -180,7 +167,6 @@ export class FrameProfiler {
 		this.currentOpenIdx = -1;
 	}
 
-	/** Inject a directly measured in-frame section value. */
 	public noteSectionValue(name: string, ms: number): void {
 		if (!this.enabled || this.currentOpenIdx !== -1) return;
 
@@ -194,7 +180,6 @@ export class FrameProfiler {
 		this.currentSections[idx] += ms;
 	}
 
-	/** Record work executed between animation-frame callbacks. */
 	public noteOffFrameValue(name: string, ms: number): void {
 		if (!this.enabled) return;
 
@@ -208,7 +193,6 @@ export class FrameProfiler {
 		this.currentOffFrame[idx] += ms;
 	}
 
-	/** Time a synchronous off-frame operation. */
 	public measureOffFrame<T>(name: string, fn: () => T): T {
 		if (!this.enabled) return fn();
 
@@ -221,7 +205,6 @@ export class FrameProfiler {
 		}
 	}
 
-	/** Commit the frame currently being recorded. */
 	public endFrame(frameDeltaMs: number, frameCpuMs: number): void {
 		if (!this.enabled) return;
 
@@ -243,7 +226,6 @@ export class FrameProfiler {
 			return;
 		}
 
-		// Avoid allowing invalid input to poison every aggregate containing it.
 		if (!Number.isFinite(frameCpuMs) || frameCpuMs < 0) {
 			this.abortFrame();
 			return;
@@ -280,8 +262,6 @@ export class FrameProfiler {
 			this.offFrameMs[o * capacity + slot] = this.currentOffFrame[o];
 		}
 
-		// Native typed-array clearing is generally faster than separate JS
-		// loops and keeps the reset logic independent of the storage loops.
 		this.currentSections.fill(0);
 		this.currentOffFrame.fill(0);
 
@@ -302,10 +282,6 @@ export class FrameProfiler {
 		}
 	}
 
-	/**
-	 * Estimate the display refresh period from the median of recent frame
-	 * deltas. Reuses scratch storage instead of allocating with slice().
-	 */
 	public estimatedRefreshMs(): number {
 		const n = this.recentDeltaCount;
 
@@ -325,7 +301,6 @@ export class FrameProfiler {
 		return Math.max(1, samples[n >>> 1]);
 	}
 
-	/** Discard all measurements belonging to the frame in progress. */
 	public abortFrame(): void {
 		this.currentOpenIdx = -1;
 		this.currentOpenStart = 0;
@@ -341,12 +316,6 @@ export class FrameProfiler {
 		return rank;
 	}
 
-	/**
-	 * Build statistics directly from a ring-buffer metric.
-	 *
-	 * `baseOffset` selects a section in section-major storage. For ordinary
-	 * frame metrics it is zero.
-	 */
 	private buildArrayStats(
 		name: string,
 		values: Float64Array,
@@ -385,13 +354,6 @@ export class FrameProfiler {
 		};
 	}
 
-	/**
-	 * Build a structured report over the most recent `windowFrames`.
-	 *
-	 * The returned arrays and objects necessarily allocate because ownership
-	 * is transferred to the caller. Sample collection and sorting reuse
-	 * internal scratch storage.
-	 */
 	public report(windowFrames = this.capacity): {
 		frames: number;
 		droppedOutliers: number;
@@ -449,7 +411,6 @@ export class FrameProfiler {
 		};
 	}
 
-	/** Formatted console report used by the F5 dump. */
 	public logReport(windowFrames?: number): void {
 		const report = this.report(windowFrames);
 
@@ -504,7 +465,6 @@ export class FrameProfiler {
 		console.groupEnd();
 	}
 
-	/** One-line summary for the debug panel. */
 	public summaryLine(): string {
 		const report = this.report(300);
 
@@ -512,8 +472,6 @@ export class FrameProfiler {
 			return "no samples";
 		}
 
-		// Reports contain fresh result objects, so sorting these arrays cannot
-		// mutate the profiler's internal state.
 		const offFrame = report.offFrame
 			.filter((section) => section.avg > 0.005)
 			.sort((a, b) => b.p95 - a.p95)

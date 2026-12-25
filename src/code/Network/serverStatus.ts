@@ -1,12 +1,3 @@
-// ---------------------------------------------------------------------------
-// serverStatus — query a b102 server's public status (MOTD, player count,
-// version) without joining a room.
-//
-// The server exposes `GET /api/status` (see server/src/index.ts) returning
-// `{ name, motd, version, maxPlayers, players }`. We measure the round-trip
-// time as an approximate ping. Uses fetch (browser) with a timeout so an
-// unreachable server degrades gracefully instead of hanging the menu.
-// ---------------------------------------------------------------------------
 
 export interface ServerStatus {
 	online: boolean;
@@ -15,25 +6,18 @@ export interface ServerStatus {
 	version: string;
 	maxPlayers: number;
 	players: number;
-	/** Round-trip time in ms (-1 if unreachable / timed out). */
 	pingMs: number;
 	error?: string;
 }
 
-/**
- * Normalize a saved server URL (ws:// / wss:// / raw host:port) into the
- * http(s) URL of its status endpoint.
- */
 export function statusUrlFor(serverUrl: string): string {
 	const url = serverUrl.trim();
 	if (!url) return "";
 
-	// Already an http(s) URL (rare) — just hit /api/status.
 	if (url.startsWith("http://") || url.startsWith("https://")) {
 		return url.replace(/\/+$/, "") + "/api/status";
 	}
 
-	// Convert ws/wss → http/https.
 	let scheme = "http:";
 	let rest = url;
 	if (url.startsWith("wss://")) {
@@ -46,10 +30,6 @@ export function statusUrlFor(serverUrl: string): string {
 	return `${scheme}//${rest}/api/status`;
 }
 
-/**
- * Fetch one server's status. Never throws — on any failure returns an
- * `online: false` result with a user-facing message.
- */
 export async function fetchServerStatus(
 	serverUrl: string,
 	timeoutMs = 3000,
@@ -113,10 +93,6 @@ export async function fetchServerStatus(
 	}
 }
 
-/**
- * Fetch statuses for many servers concurrently. Failures are isolated so one
- * dead server doesn't block the others.
- */
 export async function fetchAllStatuses(
 	servers: ReadonlyArray<{ url: string }>,
 ): Promise<ServerStatus[]> {

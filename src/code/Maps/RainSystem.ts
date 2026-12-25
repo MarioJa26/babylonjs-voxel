@@ -23,9 +23,6 @@ import { isCollidableBlock } from "../World/Texture/BlockType";
 import { getEyeLiquid } from "./UnderWaterEffect";
 import { WorldEnvironment } from "./WorldEnvironment";
 
-// ---------------------------------------------------------------------------
-// Tunables
-// ---------------------------------------------------------------------------
 
 const MAX_DROPS = 1600;
 
@@ -52,9 +49,6 @@ const DROP_RGB_R = 0.5;
 const DROP_RGB_G = 0.64;
 const DROP_RGB_B = 0.78;
 
-// ---------------------------------------------------------------------------
-// Derived constants
-// ---------------------------------------------------------------------------
 
 const MS_TO_SECONDS = 0.001;
 
@@ -79,9 +73,6 @@ const INVERSE_TEX_CELL_PX = 1 / TEX_CELL_PX;
 
 const RANDOM_SCALE = 1 / 4294967296;
 
-// ---------------------------------------------------------------------------
-// Drop pool
-// ---------------------------------------------------------------------------
 
 const px = new Float32Array(MAX_DROPS);
 const py = new Float32Array(MAX_DROPS);
@@ -94,10 +85,6 @@ const plife = new Float32Array(MAX_DROPS);
 const pframe = new Uint8Array(MAX_DROPS);
 const pexposed = new Uint8Array(MAX_DROPS);
 
-/**
- * Drops do not move horizontally, so their voxel X/Z coordinates only need
- * to be calculated when they respawn rather than every simulation frame.
- */
 const pblockX = new Int32Array(MAX_DROPS);
 const pblockZ = new Int32Array(MAX_DROPS);
 
@@ -112,9 +99,6 @@ let wasRaining = false;
 let billboard: AxisLockedBillboardSpriteSystem | null = null;
 let sceneRef: SceneContext | null = null;
 
-// ---------------------------------------------------------------------------
-// Reusable billboard data
-// ---------------------------------------------------------------------------
 
 const scratchPos: [number, number, number] = [0, 0, 0];
 const scratchSize: [number, number] = [DROP_WIDTH, DROP_LENGTH];
@@ -128,9 +112,6 @@ const scratchProps = {
 	frame: 0,
 };
 
-// ---------------------------------------------------------------------------
-// Random generator
-// ---------------------------------------------------------------------------
 
 let rngState = 0x1a2b3c4d;
 
@@ -148,9 +129,6 @@ function nextRandom(): number {
 	return x * RANDOM_SCALE;
 }
 
-// ---------------------------------------------------------------------------
-// Streak texture
-// ---------------------------------------------------------------------------
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
 	const t = (value - edge0) / (edge1 - edge0);
@@ -161,12 +139,6 @@ function smoothstep(edge0: number, edge1: number, value: number): number {
 	return t * t * (3 - 2 * t);
 }
 
-/**
- * Build the generated 2x2 rain-streak atlas.
- *
- * Horizontal and vertical profiles are calculated once per variant/coordinate
- * rather than once per pixel.
- */
 function buildRainTexture(): Uint8Array {
 	const data = new Uint8Array(TEX_SIZE_PX * TEX_SIZE_PX * TEX_CHANNELS);
 
@@ -219,9 +191,6 @@ function buildRainTexture(): Uint8Array {
 	return data;
 }
 
-// ---------------------------------------------------------------------------
-// Lifecycle
-// ---------------------------------------------------------------------------
 
 export function initRain(engine: EngineContext, scene: SceneContext): void {
 	sceneRef = scene;
@@ -278,9 +247,6 @@ export function disposeRain(): void {
 	disposeRainAudio();
 }
 
-// ---------------------------------------------------------------------------
-// Sky visibility
-// ---------------------------------------------------------------------------
 
 function getSkyLightByBlock(
 	blockX: number,
@@ -294,9 +260,6 @@ function getSkyLight(x: number, y: number, z: number): number {
 	return getSkyLightByBlock(Math.floor(x), Math.floor(y), Math.floor(z));
 }
 
-// ---------------------------------------------------------------------------
-// Simulation
-// ---------------------------------------------------------------------------
 
 function respawnDrop(index: number): void {
 	const speed =
@@ -350,9 +313,6 @@ function stopVisibleRain(
 	}
 }
 
-/**
- * Advance the rain simulation and rebuild the single instanced draw.
- */
 export function updateRain(deltaMs: number): void {
 	const system = billboard;
 
@@ -370,10 +330,6 @@ export function updateRain(deltaMs: number): void {
 	const dt = Math.min(MAX_DT, deltaMs * MS_TO_SECONDS);
 	const pauseMenuOpen = isUiOpen(UiFocus.pauseMenu);
 
-	/*
-	 * Inventory is a non-blocking overlay. Only query its state when the
-	 * pause menu is actually open, avoiding a second UI lookup normally.
-	 */
 	if (
 		dt <= 0 ||
 		visibleBudget === 0 ||
@@ -431,7 +387,6 @@ export function updateRain(deltaMs: number): void {
 	clearBillboardSprites(system);
 	system.visible = true;
 
-	// Cache typed arrays and reusable billboard structures for the hot loop.
 	const positionsX = px;
 	const positionsY = py;
 	const positionsZ = pz;
@@ -474,10 +429,6 @@ export function updateRain(deltaMs: number): void {
 
 		const blockY = Math.floor(y);
 
-		/*
-		 * Collision processing is retained even after the rendering budget
-		 * has been reached so hidden drops remain correctly simulated.
-		 */
 		if (
 			y < lowerBoundary ||
 			isCollidableBlock(

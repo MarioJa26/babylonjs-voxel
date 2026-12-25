@@ -55,7 +55,6 @@ export class AdvancedBoat implements IUsable {
 	#angularVelocity = vec3(0, 0, 0);
 	#voxelCollider!: VoxelAabbCollider;
 
-	// Scratch vectors for per-frame physics (avoids allocation)
 	readonly #_worldPt = vec3(0, 0, 0);
 	readonly #_buoyVec = vec3(0, 0, 0);
 	readonly #_accel = vec3(0, 0, 0);
@@ -97,7 +96,6 @@ export class AdvancedBoat implements IUsable {
 		position: Vec3 | undefined,
 		waterLevel: number,
 	): void {
-		// AABB collision hull used by the physics body.
 		const size =
 			((this.#collisionHalfExtents.x +
 				this.#collisionHalfExtents.y +
@@ -127,9 +125,6 @@ export class AdvancedBoat implements IUsable {
 			this.#collisionHalfExtents,
 			createVoxelColliderBlockSampler(
 				(x, y, z) => {
-					// resolveBlockAtWorldCoordsInto resolves the chunk once and reports
-					// unloaded so we can treat it as solid terrain — otherwise the
-					// boat falls through the world while chunks stream in.
 					resolveBlockAtWorldCoordsInto(x, y, z, _voxelResolveScratch);
 					if (_voxelResolveScratch.unloaded) {
 						_voxelResolveScratch.blockId = BlockType.Cobble;
@@ -137,8 +132,6 @@ export class AdvancedBoat implements IUsable {
 						return _voxelResolveScratch;
 					}
 					if (!isCollidableBlock(_voxelResolveScratch.blockId)) return null;
-					// blockState already came back from this same single resolve;
-					// it used to issue a second getBlockStateByWorldCoords per voxel.
 					return _voxelResolveScratch;
 				},
 				{
@@ -159,18 +152,17 @@ export class AdvancedBoat implements IUsable {
 	}
 
 	private setupBuoyancyPoints(): void {
-		// Keep buoyancy sample points inside the AABB hull.
 		const y = -this.#collisionHalfExtents.y - 0.3;
 		const outerX = this.#collisionHalfExtents.x * 0.85;
 		const outerZ = this.#collisionHalfExtents.z * 0.85;
 		const innerX = this.#collisionHalfExtents.x * 0.45;
 		const innerZ = this.#collisionHalfExtents.z * 0.45;
 		this.#buoyancyPoints = [
-			vec3(-outerX, y, -outerZ), // Front left
-			vec3(outerX, y, -outerZ), // Front right
-			vec3(-outerX, y, outerZ), // Back left
-			vec3(outerX, y, outerZ), // Back right
-			vec3(0, y, 0), // Center
+			vec3(-outerX, y, -outerZ),
+			vec3(outerX, y, -outerZ),
+			vec3(-outerX, y, outerZ),
+			vec3(outerX, y, outerZ),
+			vec3(0, y, 0),
 			vec3(-innerX, y, -innerZ),
 			vec3(innerX, y, -innerZ),
 			vec3(-innerX, y, innerZ),
@@ -193,13 +185,10 @@ export class AdvancedBoat implements IUsable {
 			Quaternion.ToRotationMatrixToRef(this.#_rotQuat, this.#_rotMat);
 			const rotMat = this.#_rotMat;
 
-			// Gravity is always applied, buoyancy counters it when submerged.
 			this.#linearVelocity.y += this.#gravity * dt;
 
-			// Calculate total buoyancy force needed based on player count
 			const totalBuoyancyMultiplier = this.#baseBuoyancyForce;
 
-			// Check each buoyancy point for submersion
 			const pts = this.#buoyancyPoints;
 			for (let i = 0; i < pts.length; i++) {
 				transformCoordinatesVec3ToRef(pts[i], rotMat, this.#_worldPt);
@@ -218,7 +207,6 @@ export class AdvancedBoat implements IUsable {
 				}
 			}
 
-			// Water Resistance (Drag)
 			if (this.#submergedPoints > 0) {
 				const linearDamping = 0.985 ** (dt * 60);
 				const angularDamping = 0.92 ** (dt * 60);

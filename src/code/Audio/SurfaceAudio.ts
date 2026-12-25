@@ -3,14 +3,6 @@ import { BlockType } from "@/code/World/Texture/BlockType";
 import { TextureDefinitionMap } from "@/code/World/Texture/TextureDefinitions";
 import { getAudioOutput, makeNoiseBuffer } from "./AudioManager";
 
-/**
- * Procedural footstep / mining / break sounds, one timbre per general
- * surface category. All synthesis runs through the AudioManager master
- * output (volume + mute apply); everything is a no-op without WebAudio.
- *
- * Category mapping is a pure function of the block definition (id + name +
- * texture path), so it is unit-testable without loading blocks.json.
- */
 
 export type SurfaceKind =
 	| "stone"
@@ -23,18 +15,12 @@ export type SurfaceKind =
 	| "glass"
 	| "water";
 
-/** Minimal block description for category mapping (subset of TextureDefinition). */
 export interface SurfaceBlockInfo {
 	id: number;
 	name: string;
 	path: string;
 }
 
-/**
- * Map a block to its surface category. Resolution order: explicit block ids,
- * name keywords, texture-path folder, then a stone default. Case-insensitive
- * on name and path so blocks.json casing never matters.
- */
 export function surfaceKindForDef(
 	blockId: number,
 	def: SurfaceBlockInfo | undefined,
@@ -70,7 +56,6 @@ export function surfaceKindForDef(
 	return "stone";
 }
 
-/** Category for a registered block id (stone fallback when unknown). */
 export function surfaceKindForBlock(blockId: number): SurfaceKind {
 	const def = TextureDefinitionMap.get(blockId);
 	return surfaceKindForDef(
@@ -405,23 +390,13 @@ function playTap(preset: TapPreset, intensity: number): void {
 			osc.stop(now + preset.osc.duration + 0.02);
 		}
 	} catch {
-		// Audio must never break gameplay.
 	}
 }
 
-/**
- * Shared footstep cooldown shared by stride steps and step-up steps so the
- * two sources can never overlap: at most one footstep sound every interval.
- */
 export const FOOTSTEP_MIN_INTERVAL_MS = 250;
 
 let lastFootstepPlayMs = -Infinity;
 
-/**
- * Footstep on a block. Intensity 0..1 scales with movement speed.
- * Returns true when a sound was emitted (false when throttled or silent),
- * so callers sharing the cooldown can reset their own cadence.
- */
 export function playFootstep(blockId: number, intensity = 1): boolean {
 	const now = performance.now();
 	if (now - lastFootstepPlayMs < FOOTSTEP_MIN_INTERVAL_MS) return false;
@@ -434,7 +409,6 @@ export function playFootstep(blockId: number, intensity = 1): boolean {
 let lastMineHitMs = 0;
 const MINE_HIT_MIN_INTERVAL_MS = 300;
 
-/** Pickaxe thock while mining (internally throttled — call every frame). */
 export function playMineHit(blockId: number): void {
 	const now = performance.now();
 	if (now - lastMineHitMs < MINE_HIT_MIN_INTERVAL_MS) return;
@@ -442,20 +416,14 @@ export function playMineHit(blockId: number): void {
 	playTap(KIND_TAPS[surfaceKindForBlock(blockId)].hit, 1);
 }
 
-/** Crunch when a block breaks. */
 export function playBlockBreak(blockId: number): void {
 	playTap(KIND_TAPS[surfaceKindForBlock(blockId)].break, 1);
 }
 
-/** Short thud when a block is placed. */
 export function playBlockPlace(blockId: number, intensity = 1): void {
 	playTap(KIND_TAPS[surfaceKindForBlock(blockId)].place, intensity);
 }
 
-/**
- * Landing thud on a ground block. Intensity grows with fall distance —
- * a 0.5-block hop is soft, a 6+ block drop lands at full volume.
- */
 export function playLand(blockId: number, fallDistance: number): void {
 	if (!Number.isFinite(fallDistance) || fallDistance <= 0) return;
 	const intensity = Math.min(1, 0.35 + fallDistance / 12);

@@ -1,28 +1,3 @@
-/**
- * GPU bottleneck probe — answers "which part of the GPU work is slow?"
- *
- * DevTools only shows total load, and WebGPU timestamp writes are per
- * render-pass, not per draw. This scene renders through a single automatic
- * frame-graph task ("scene"), so per-draw GPU times are not available at
- * all. The probe therefore combines three Lite-native instruments:
- *
- *   1. Whole-frame GPU execution time (`engine.gpuFrameTimeMs`, updated 1-2
- *      frames behind via async readback). This is EXECUTION time, unlike the
- *      queue-drain "GPU Lag" signal in liteGpuBuffer, which measures backlog.
- *   2. Per-task GPU times (`getRenderTaskGpuTimings`) — today a single
- *      "scene" entry; still useful as a second opinion on the frame number.
- *   3. Automated bucket bisect: hide far tiles (F6 path) / chunk meshes (F7
- *      path) one at a time and record median GPU ms per phase. The deltas
- *      attribute GPU time to each bucket without any per-draw timers.
- *   4. Overdraw replay probe (`measureRenderTaskOverdrawCost`): replays the
- *      scene task as-is vs. visible-only (perfect-prepass floor) vs.
- *      front-to-back sorted, reporting msAsIs / overdrawMs / sortGainMs.
- *
- * Everything is a no-op on devices without the `timestamp-query` feature
- * (Lite requests it opportunistically at `createEngine`; nothing to do
- * here). Enabling installs three tiny per-frame hooks inside Lite; while
- * disabled the cost is effectively zero.
- */
 import {
 	type Camera,
 	type EngineContext,
@@ -46,31 +21,22 @@ let probeEnabled = false;
 let bisectRunning = false;
 let lastBisectSummary = "F10 to run (stand still, streaming settled)";
 
-/** Whether the device can do GPU timing at all. */
 export function isGpuProbeSupported(engine: EngineContext): boolean {
 	return isGpuTimingSupported(engine);
 }
 
-/** Whether the probe is currently recording. */
 export function isGpuProbeEnabled(): boolean {
 	return probeEnabled;
 }
 
-/** Whether a bisect run is currently in flight (F10 re-press guard). */
 export function isBisectRunning(): boolean {
 	return bisectRunning;
 }
 
-/** One-line status of the last automated bisect, for the HUD. */
 export function getLastBisectSummary(): string {
 	return lastBisectSummary;
 }
 
-/**
- * Enable/disable whole-frame + per-task GPU timing. The per-task enable is
- * async (dynamic-imports the profiler chunk on first use); failures only
- * log, the frame timer keeps working.
- */
 export function setGpuProbeEnabled(
 	engine: EngineContext,
 	enabled: boolean,
@@ -92,11 +58,6 @@ export function setGpuProbeEnabled(
 	);
 }
 
-/**
- * F9 cycle: off → timings → timings+liveSort → off. The live sort needs
- * timings anyway (it is measured through them), so a single cycle key
- * keeps the diagnostic states coherent with zero key-binding conflicts.
- */
 export function cycleGpuProbe(
 	engine: EngineContext,
 	scene: SceneContext,
@@ -117,7 +78,6 @@ export function cycleGpuProbe(
 export interface GpuExecSnapshot {
 	supported: boolean;
 	enabled: boolean;
-	/** Median-agnostic latest readback; 0 until the first measured frame. */
 	frameMs: number;
 	draws: number;
 	taskStatus: string;
@@ -125,7 +85,6 @@ export interface GpuExecSnapshot {
 	droppedTasks: number;
 }
 
-/** Cheap per-frame snapshot for the HUD (no allocations beyond the row). */
 export function getGpuExecSnapshot(engine: EngineContext): GpuExecSnapshot {
 	const supported = isGpuTimingSupported(engine);
 	if (!supported) {
@@ -151,9 +110,6 @@ export function getGpuExecSnapshot(engine: EngineContext): GpuExecSnapshot {
 	};
 }
 
-// ---------------------------------------------------------------------------
-// Automated bucket bisect
-// ---------------------------------------------------------------------------
 
 export interface BucketVisibility {
 	isFarVisible: () => boolean;
@@ -164,25 +120,13 @@ export interface BucketVisibility {
 
 export interface BisectPhaseResult {
 	label: string;
-	/** Median GPU execution ms across the phase samples. */
 	gpuMs: number;
 	draws: number;
-	/**
-	 * DRAWN (not resident) faces: chunk sum skips culled groups and honors
-	 * the phase mask below; far faces are exact (never culled). Distant
-	 * clipmap / sky / mobs / particles are not counted (rest bucket).
-	 */
 	chunkFaces: number;
 	farFaces: number;
 	samples: number;
 }
 
-/**
- * Exact drawn-face census per bucket. Chunk side sums per-layer group
- * totals for non-culled groups only (frustum + BFS); far side is exact
- * because far meshes are never culled. `getAllGroups` returns a reused
- * array — consumed synchronously, never retained.
- */
 export function getDrawnBucketFaces(
 	countChunks: boolean,
 	countFar: boolean,
@@ -207,7 +151,6 @@ export function getDrawnBucketFaces(
 			}
 		}
 	} catch {
-		// Diagnostic only — never break the bisect on stats.
 	}
 	return { chunkFaces, farFaces };
 }
@@ -216,9 +159,6 @@ function sleep(ms: number): Promise<void> {
 	return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-// GPU readback lags 1-2 frames behind the commands it measures, so each
-// phase settles first, then collects wall-clock-spaced samples and reports
-// the median (robust against one-off hitches and streaming bursts).
 const PHASE_SETTLE_MS = 400;
 const PHASE_SAMPLE_MS = 120;
 const PHASE_SAMPLES = 12;
@@ -249,15 +189,6 @@ async function samplePhase(
 	};
 }
 
-/**
- * Stand-still bucket bisect. Requires the probe (enables it when off) and
- * settled streaming — run only when pending/mesh queues are drained, or the
- * upload bursts pollute every phase equally and the deltas still roughly
- * hold but the absolute numbers do not.
- *
- * Restores both visibility flags in a finally block. Re-entrant calls are
- * rejected while a run is in flight.
- */
 export async function runBucketBisect(
 	engine: EngineContext,
 	scene: SceneContext,
@@ -274,8 +205,6 @@ export async function runBucketBisect(
 	}
 	bisectRunning = true;
 	if (!probeEnabled) setGpuProbeEnabled(engine, true);
-	// Bisect measures the default (unsorted) submission order so runs stay
-	// comparable and the overdraw replay's sort-gain stays meaningful.
 	const wasSort = isLiveSortEnabled();
 	if (wasSort) setLiveSortEnabled(scene, false);
 
@@ -295,8 +224,6 @@ export async function runBucketBisect(
 		visibility.setFarVisible(false);
 		phases.push(await samplePhase(engine, "both-off", false, false));
 	} finally {
-		// Restore FIRST: the overdraw replay below skips hidden meshes, so
-		// running it while buckets are hidden would measure only the rest.
 		visibility.setFarVisible(wasFar);
 		visibility.setChunksVisible(wasChunks);
 	}
@@ -322,9 +249,6 @@ export async function runBucketBisect(
 		if (base > 0) {
 			const farDelta = phases[0].gpuMs - phases[1].gpuMs;
 			const chunkDelta = phases[0].gpuMs - phases[2].gpuMs;
-			// A toggle that changed ~0 draws cannot have its ms delta
-			// attributed to bucket work — it is depth interaction, queue
-			// backlog, or noise. Flag it instead of reporting a bogus %.
 			const flagIfNoDrawChange = (phase: BisectPhaseResult, delta: number) =>
 				phase.draws === baseDraws && Math.abs(delta) > 0.2
 					? " [Δ0 draws: noise/interaction, not bucket work]"
@@ -343,8 +267,6 @@ export async function runBucketBisect(
 		}
 	}
 
-	// Full-scene overdraw AFTER restore + one settled frame, so the replay
-	// sees every bucket. Never throws (failures are caught inside).
 	await sleep(600);
 	try {
 		lastBisectSummary += ` | ${await measureSceneOverdraw(engine, scene)}`;
@@ -356,20 +278,11 @@ export async function runBucketBisect(
 	return phases;
 }
 
-// ---------------------------------------------------------------------------
-// Overdraw replay probe
-// ---------------------------------------------------------------------------
 
 interface FrameGraphWithTasks {
 	_tasks?: { name?: string }[];
 }
 
-/**
- * Replays the scene task three ways (as-is / visible-only prepass floor /
- * front-to-back sorted) and reports where fragment time goes. Answers
- * "is overdraw the bottleneck" and "would draw sorting pay off" directly.
- * Takes a few seconds (27 full-scene replays by default); run settled.
- */
 export async function measureSceneOverdraw(
 	engine: EngineContext,
 	scene: SceneContext,
@@ -397,28 +310,6 @@ export async function measureSceneOverdraw(
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Live front-to-back sort (experimental)
-//
-// The engine draws opaque buckets in renderOrder/insertion order baked into
-// a render bundle — never front-to-back. The overdraw replay probe measures
-// what a depth sort would reclaim (~1ms here). This toggle applies that
-// ordering live to test whether the gain materializes and what it costs:
-//
-//   - WITHIN each renderOrder group only. Cross-order sorting would break
-//     load-bearing submission (far terrain 90 after chunk opaque 0 so
-//     coplanar skirts resolve toward real chunks). The measured sort-gain
-//     assumed free reordering, so live gain will be smaller — that delta
-//     itself is the answer to "is order the problem".
-//   - Opaque list: re-sorted + bundle invalidated (re-record next execute).
-//     Direct list: re-sorted array takes effect immediately (drawn live).
-//   - Transparent list untouched (engine already sorts back-to-front for
-//     blending correctness).
-//
-// Runs from an onBeforeRender hook (fires before the frame-graph records),
-// installed once per scene via a generation guard so world switches cannot
-// leave stale hooks sorting a dead scene.
-// ---------------------------------------------------------------------------
 
 interface SortableBinding {
 	renderable: {
@@ -440,10 +331,8 @@ interface SortableTask {
 let liveSortEnabled = false;
 let sortHookGeneration = 0;
 let sortReorders = 0;
-/** True once the current enable-cycle actually reordered something. */
 let sortAppliedSinceEnable = false;
 
-/** Whether the experimental live sort is active. */
 export function isLiveSortEnabled(): boolean {
 	return liveSortEnabled;
 }
@@ -460,7 +349,6 @@ function bindingDepth(
 	return 0;
 }
 
-/** renderOrder first (load-bearing), view depth second (front-to-back). */
 function compareOpaqueFrontToBack(
 	a: SortableBinding,
 	b: SortableBinding,
@@ -499,9 +387,6 @@ function sortTaskFrontToBack(scene: SceneContext): void {
 		}
 	}
 	if (changed) {
-		// Opaque draws replay from a baked bundle — drop it so the new
-		// order is re-recorded on execute. Direct draws read the array
-		// live and need nothing further.
 		if (task._ob) task._ob.length = 0;
 		sortReorders++;
 		sortAppliedSinceEnable = true;
@@ -527,11 +412,6 @@ export function setLiveSortEnabled(
 			sortTaskFrontToBack(scene);
 		});
 	} else if (sortAppliedSinceEnable) {
-		// Disabling must restore a deterministic OFF state: disabling the
-		// flag alone would leave the depth order (and its bundle) in place,
-		// silently contaminating every later "unsorted" measurement. Stable
-		// re-sort by renderOrder alone is insertion-equivalent for ordering
-		// purposes; the dropped bundle re-records it on next execute.
 		const task = getSortableSceneTask(scene);
 		if (task) {
 			for (const arr of [task._opaqueBindings, task._directBindings]) {

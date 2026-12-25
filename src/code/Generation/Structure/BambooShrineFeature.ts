@@ -21,11 +21,6 @@ const TROPICAL_BIOMES = new Set([
 
 const DOORS: DoorSide[] = ["x+", "x-", "z+", "z-"];
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const BAMBOO_SHRINE_REGION: RegionConfig = {
 	regionSize: 15,
 	magicA: 424242001,
@@ -100,7 +95,6 @@ export class BambooShrineFeature implements IWorldFeature {
 			foundation: BlockType.Cobblestone03,
 			doorSide: door,
 			extra: (bb, by) => {
-				// bamboo corner posts
 				for (const [dx, dz] of [
 					[-hx, -hz],
 					[hx, -hz],

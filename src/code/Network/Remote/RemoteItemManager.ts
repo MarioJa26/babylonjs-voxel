@@ -1,13 +1,3 @@
-/**
- * RemoteItemManager — client-side renderer for server-authoritative items.
- *
- * Registers a binary handler on the NetClient (same pattern as
- * RemoteMobManager) and turns the ItemSpawn / ItemUpdateBatch / ItemDespawn
- * messages into interpolated DroppedItem meshes. The server owns all item
- * positions and lifetimes; the client extrapolates between the ~10 Hz
- * position broadcasts using server-sent velocity and drives pickup back
- * to the server.
- */
 
 import { DroppedItem } from "../../Player/Inventory/DroppedItem";
 import { Item } from "../../Player/Inventory/Item";
@@ -21,7 +11,6 @@ import {
 } from "../protocol/encoder";
 import { ItemPickupRejectReason, MessageType } from "../protocol/messages";
 
-/** Time since last server update before we stop extrapolating (seconds). */
 const EXTRAPOLATION_WINDOW = 0.04;
 
 interface RemoteItemInstance {
@@ -32,11 +21,9 @@ interface RemoteItemInstance {
 	currentX: number;
 	currentY: number;
 	currentZ: number;
-	/** Server-sent velocity for extrapolation. */
 	velX: number;
 	velY: number;
 	velZ: number;
-	/** Timestamp (performance.now) of last position update from server. */
 	lastUpdateMs: number;
 }
 
@@ -58,9 +45,6 @@ export class RemoteItemManager {
 	private readonly binding: ClientHandlerBinding;
 
 	constructor(private readonly client: NetClient) {
-		// Drop every ghost mesh when the connection dies. The server restarts
-		// its item ids per room instance, so stale entries from a previous
-		// session would otherwise collide with recycled ids after reconnect.
 		this.binding = new ClientHandlerBinding(
 			client,
 			(data) => this.handleBinaryMessage(data),
@@ -89,7 +73,7 @@ export class RemoteItemManager {
 
 			case MessageType.ItemUpdateBatch: {
 				this.decoder.setBuffer(data);
-				this.decoder.readUint8(); // type
+				this.decoder.readUint8();
 				const count = this.decoder.readUint8();
 				const now = performance.now();
 
@@ -142,7 +126,6 @@ export class RemoteItemManager {
 		y: number,
 		z: number,
 	): void {
-		// A duplicate spawn (e.g. a re-sent join snapshot) just refreshes state.
 		const existing = this.items.get(id);
 		if (existing) {
 			if (
@@ -160,9 +143,6 @@ export class RemoteItemManager {
 				return;
 			}
 
-			// Same id but a different item identity — the server restarted and
-			// recycled ids. Rebuild from scratch instead of rendering the old
-			// item with the new one's id.
 			existing.dropped.dispose();
 			this.items.delete(id);
 		}
@@ -171,8 +151,6 @@ export class RemoteItemManager {
 		try {
 			item = Item.createById(itemId);
 		} catch {
-			// Unknown item id — the server is authoritative, but we can't
-			// render something we don't have a definition for. Skip it.
 			console.warn(`[RemoteItemManager] Unknown item id ${itemId}`);
 			return;
 		}
@@ -226,17 +204,6 @@ export class RemoteItemManager {
 		inst.dropped.dispose();
 	}
 
-	/**
-	 * Extrapolate + smooth every remote item toward its predicted server
-	 * state. Called once per frame from the game loop.
-	 *
-	 * Between server updates the client extrapolates using the server-sent
-	 * velocity (clamped to a short window so stale velocity doesn't cause
-	 * runaway drift). Downward velocity is NOT extrapolated to prevent
-	 * items from phasing through blocks between server updates. When a
-	 * fresh update arrives the exponential smoothing pulls the visual
-	 * position toward the new target.
-	 */
 	update(deltaMs: number): void {
 		if (this.items.size === 0) return;
 
@@ -245,18 +212,13 @@ export class RemoteItemManager {
 		const alpha = 1 - Math.exp(-dt * 25);
 
 		for (const inst of this.items.values()) {
-			// Time since last server update.
 			const age = (now - inst.lastUpdateMs) * 0.001;
 			const t = Math.min(age, EXTRAPOLATION_WINDOW);
 
-			// Extrapolate horizontally and upward only. Downward
-			// extrapolation causes items to phase through blocks
-			// between server position updates.
 			const extrapolatedX = inst.targetX + inst.velX * t;
 			const extrapolatedY = inst.targetY + (inst.velY > 0 ? inst.velY * t : 0);
 			const extrapolatedZ = inst.targetZ + inst.velZ * t;
 
-			// Smooth toward the extrapolated target.
 			inst.currentX += (extrapolatedX - inst.currentX) * alpha;
 			inst.currentY += (extrapolatedY - inst.currentY) * alpha;
 			inst.currentZ += (extrapolatedZ - inst.currentZ) * alpha;
@@ -268,7 +230,6 @@ export class RemoteItemManager {
 		}
 	}
 
-	/** Dispose every tracked remote item without touching the NetClient. */
 	clearAll(): void {
 		for (const inst of this.items.values()) {
 			inst.dropped.dispose();

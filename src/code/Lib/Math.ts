@@ -1,25 +1,6 @@
 import { addVec3InPlace, type Vec3, type Vec4, vec3 } from "@/code/Engine";
 
-/**
- * Pure-TypeScript math + utility library used by the Lite port.
- *
- * `@babylonjs/core` is not a dependency of this project. The handful of
- * math/utility types the gameplay code relied on (Color3/4,
- * Quaternion, Matrix, Observable) are re-implemented here.
- *
- * `Vec3` (from `@babylonjs/lite`) is a plain `{ x, y, z }` data interface
- * with NO methods — there is no `Vector3` class. All vector math here is
- * free functions operating on that plain shape, following lite's own
- * ToRef (write into `result`, zero-alloc) / InPlace (mutate `target`)
- * convention. Prefer the ToRef/InPlace variants in hot paths.
- *
- * Runtime-only: no rendering, no engine dependency.
- */
 
-// ── Vec3 free functions ──────────────────────────────────────────────────
-// Plain-data operations on lite's `Vec3` ({ x, y, z }, no methods). ToRef
-// variants write into `result` (zero-alloc); InPlace variants mutate
-// `target`; bare variants allocate and return a new Vec3 via `vec3()`.
 
 export function vec3Zero(): Vec3 {
 	return vec3(0, 0, 0);
@@ -244,8 +225,6 @@ export function transformNormalVec3ToRef(
 	);
 }
 
-/** Rotate `v` by quaternion `q`, writing the result into `result`. Safe to call
- *  with `result === v` (rotate in place). */
 export function rotateVec3ByQuaternionToRef(
 	q: Quaternion,
 	v: Vec3,
@@ -569,7 +548,6 @@ export class Quaternion {
 		if (len < 1e-8) return result.copyFromFloats(0, 0, 0, 1);
 		return result.copyFromFloats(q.x / len, q.y / len, q.z / len, q.w / len);
 	}
-	/** Rotate vector `v` by this quaternion, writing into `result`. */
 	static RotateVectorToRef(q: Quaternion, v: Vec3, result: Vec3): Vec3 {
 		return rotateVec3ByQuaternionToRef(q, v, result);
 	}
@@ -1069,11 +1047,6 @@ export class Observable<T> {
 	#observers: Array<(data: T) => void> = [];
 	#observerIds = new Map<number, (data: T) => void>();
 	#nextId = 1;
-	// Snapshot cache: notifyObservers used to call #observers.slice() on
-	// every notify. The snapshot is only re-taken when the observer list
-	// actually mutates, so the common no-change case iterates the cached
-	// copy. Semantics are unchanged: observers added/removed during a
-	// notify see the snapshot they would have seen before.
 	#notifySnapshot: Array<(data: T) => void> | null = null;
 
 	add(observer: (data: T) => void): number {

@@ -5,41 +5,29 @@ import {
 	getChunkLifecycleQueries,
 } from "./ChunkLifecycle";
 
-/**
- * Snapshot of everything needed to tell "chunk streaming is idle" apart from
- * "chunk streaming has wedged", captured in one pass.
- */
 export type StreamingSnapshot = {
-	// Demand: is there any work the streaming system believes it must do?
 	loadQueueLength: number;
 	unloadQueueLength: number;
 	terrainQueueLength: number;
 	desiredStateCount: number;
 
-	// Supply: can it actually do the work?
 	schedulerProcessing: boolean;
 	schedulerStage: string;
 	schedulerProgress: string;
 	idleWorkers: number;
 	workerCount: number;
 
-	// Population: what exists right now.
 	chunkInstances: number;
 	loadedChunks: number;
 	loadedWithVoxels: number;
 	loadedWithoutVoxels: number;
 	unloadedScheduled: number;
 
-	// Output: is work landing? These are monotonically increasing counters, so
-	// a flat reading across many samples means nothing is completing.
 	totalLoaded: number;
 	totalGenerated: number;
 	totalHydrated: number;
 	totalUnloaded: number;
 
-	// Multiplayer request pipeline. `remotePending` at or above the pool's
-	// MAX_OUTSTANDING_REMOTE cap means the pump is backpressured shut and no
-	// further chunk can be requested until pending entries settle.
 	remoteEnabled: boolean;
 	remoteTaskQueue: number;
 	remotePending: number;
@@ -75,17 +63,8 @@ const noopSource: StreamingSnapshotSource = () => ({
 	remoteParked: 0,
 });
 
-/** Milliseconds between watchdog evaluations. */
 const SAMPLE_INTERVAL_MS = 1000;
 
-/**
- * Consecutive samples with pending demand, no completed work, and no worker
- * able to accept a task, before the pipeline is declared wedged.
- *
- * Deliberately slow (5 s). Legitimate quiet periods are common: standing still
- * in a fully-loaded view has an empty queue, and a burst of unloads with slow
- * disk produces gaps in completions that resolve themselves.
- */
 const STALL_SAMPLE_THRESHOLD = 5;
 
 function hasPendingDemand(s: StreamingSnapshot): boolean {
@@ -94,8 +73,6 @@ function hasPendingDemand(s: StreamingSnapshot): boolean {
 		s.unloadQueueLength > 0 ||
 		s.terrainQueueLength > 0 ||
 		s.unloadedScheduled > 0 ||
-		// Multiplayer: chunks waiting on the server are pending work even though
-		// they never enter loadQueue or the local worker pool.
 		(s.remoteEnabled && (s.remoteTaskQueue > 0 || s.remotePending > 0))
 	);
 }
@@ -115,21 +92,6 @@ function describeMemory(): string {
 	return `${mib(mem.usedJSHeapSize)}/${mib(mem.jsHeapSizeLimit)} MiB`;
 }
 
-/**
- * Watches the streaming pipeline and reports the moment it stops making
- * progress despite having work queued.
- *
- * Why this exists: every "chunks stopped loading" failure mode looked like the
- * same symptom from the outside — spawn is fine, then a while later nothing
- * new appears — and they have completely different root causes (parked
- * scheduler await, drained worker pool, orphan chunks, culling). Guessing from
- * the symptom is unreliable; this captures the actual internal state at the
- * moment of the stall and prints it, so the cause is identifiable from one
- * report.
- *
- * It is a pure observer: it reads counters and logs, and never mutates
- * streaming state.
- */
 export class StreamingWatchdog {
 	private source: StreamingSnapshotSource = noopSource;
 	private lastSampleMs = -Infinity;
@@ -137,23 +99,19 @@ export class StreamingWatchdog {
 	private stallSamples = 0;
 	private reportedForStreak = false;
 
-	/** Set to false to mute (e.g. while intentionally paused). */
 	public enabled = true;
 
-	/** Last captured snapshot, retained for the HUD and manual dumps. */
 	public lastSnapshot: StreamingSnapshot | null = null;
 
 	public attach(source: StreamingSnapshotSource): void {
 		this.source = source;
 	}
 
-	/** Call once per frame from the streaming tick. Cost is one timestamp compare. */
 	public tick(nowMs: number): void {
 		if (!this.enabled) return;
 
 		if (nowMs - this.lastSampleMs < SAMPLE_INTERVAL_MS) return;
 
-		// Skip the first sample so the counters have a previous value to differ from.
 		if (this.lastSnapshot === null) {
 			this.lastSampleMs = nowMs;
 			this.lastSnapshot = this.source();
@@ -170,8 +128,6 @@ export class StreamingWatchdog {
 		const madeProgress = done !== this.lastCompletedWork;
 		this.lastCompletedWork = done;
 
-		// A parked scheduler with pending work is the loudest signal: the pump
-		// itself is stuck rather than merely idle.
 		const schedulerWedged =
 			snapshot.schedulerProcessing && hasPendingDemand(snapshot);
 
@@ -181,9 +137,6 @@ export class StreamingWatchdog {
 			return;
 		}
 
-		// Nothing completed while work is queued AND workers are available.
-		// (If idleWorkers were 0 the workers would be the bottleneck, which the
-		// dump below makes obvious.)
 		this.stallSamples++;
 
 		if (
@@ -195,7 +148,6 @@ export class StreamingWatchdog {
 		}
 	}
 
-	/** Log a full dump immediately, regardless of stall state. */
 	public report(snapshot: StreamingSnapshot, elapsedSeconds?: number): void {
 		const s = snapshot;
 
@@ -269,7 +221,6 @@ export class StreamingWatchdog {
 	}
 }
 
-/** Count every chunk-state shape the stall report needs, in one pass. */
 export function surveyChunkStates(): {
 	chunkInstances: number;
 	loadedChunks: number;
@@ -294,13 +245,6 @@ export function surveyChunkStates(): {
 			if (chunk.hasVoxelData) loadedWithVoxels++;
 			else loadedWithoutVoxels++;
 		} else if (chunk.isTerrainScheduled) {
-			/*
-			 * Precise when the ChunkLifecycle queries are wired: the owner's
-			 * invariant checker flags only chunks that are scheduled, unloaded,
-			 * AND accounted for by no queue — the true orphan shape. Falls back
-			 * to a coarse upper bound (scheduled + not generation-queued) before
-			 * the host is wired.
-			 */
 			if (queries) {
 				if (findResidencyInvariantViolation(chunk, queries) !== null) {
 					unloadedScheduled++;
@@ -320,7 +264,6 @@ export function surveyChunkStates(): {
 	};
 }
 
-/** Worker-pool counts used by the stall report. */
 export function surveyWorkerPool(): {
 	idleWorkers: number;
 	workerCount: number;

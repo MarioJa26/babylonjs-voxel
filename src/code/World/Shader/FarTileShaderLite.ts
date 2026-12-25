@@ -10,11 +10,8 @@ import {
 	type Texture2D,
 } from "@/code/Engine";
 
-// ---------------------------------------------------------------------------
-// Shared fog and sky functions
-// ---------------------------------------------------------------------------
 
-const FOG_HELPER_WGSL = /* wgsl */ `
+const FOG_HELPER_WGSL = `
 fn ftAtmosphereColor(heightFactor : f32) -> vec3<f32> {
     let sun = shaderUniforms.sunLightIntensity;
 	return mix(
@@ -58,11 +55,8 @@ fn ftSkyboxColor(
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Packed face decoding
-// ---------------------------------------------------------------------------
 
-const FACE_EXPAND_WGSL = /* wgsl */ `
+const FACE_EXPAND_WGSL = `
 const FAR_TILE_Y_OFFSET : f32 = 1024.0;
 
 struct TerrainFace {
@@ -170,11 +164,8 @@ fn axisBases(axis : u32) -> AxisBasis {
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Frustum culling
-// ---------------------------------------------------------------------------
 
-const FRUSTUM_CULL_WGSL = /* wgsl */ `
+const FRUSTUM_CULL_WGSL = `
 fn ftFrustumCulled(
     center : vec3<f32>,
     radius : f32
@@ -219,11 +210,8 @@ fn ftFrustumCulled(
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Terrain shaders
-// ---------------------------------------------------------------------------
 
-const terrainVertexWGSL = /* wgsl */ `
+const terrainVertexWGSL = `
 ${FACE_EXPAND_WGSL}
 ${FOG_HELPER_WGSL}
 ${FRUSTUM_CULL_WGSL}
@@ -378,7 +366,7 @@ fn mainVertex(
 }
 `;
 
-const terrainFragmentWGSL = /* wgsl */ `
+const terrainFragmentWGSL = `
 struct VSOut {
     @builtin(position) pos : vec4<f32>,
     @location(0) vUV : vec2<f32>,
@@ -445,11 +433,8 @@ fn mainFragment(
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Water shaders
-// ---------------------------------------------------------------------------
 
-const waterVertexWGSL = /* wgsl */ `
+const waterVertexWGSL = `
 ${FACE_EXPAND_WGSL}
 ${FOG_HELPER_WGSL}
 ${FRUSTUM_CULL_WGSL}
@@ -579,7 +564,7 @@ fn mainVertex(
 }
 `;
 
-const waterFragmentWGSL = /* wgsl */ `
+const waterFragmentWGSL = `
 struct VSOut {
     @builtin(position) pos : vec4<f32>,
     @location(0) vPositionW : vec3<f32>,
@@ -668,9 +653,6 @@ fn mainFragment(
 }
 `;
 
-// ---------------------------------------------------------------------------
-// Material descriptors
-// ---------------------------------------------------------------------------
 
 const TERRAIN_UNIFORMS = [
 	{ name: "world", type: "mat4x4<f32>" },
@@ -717,9 +699,6 @@ const DEFAULT_FOG_COLOR: readonly [number, number, number] = [0.6, 0.7, 0.9];
 
 const DEFAULT_FOG_INV_RANGE = 1 / 1000;
 
-// ---------------------------------------------------------------------------
-// Public API
-// ---------------------------------------------------------------------------
 
 export interface FarTileMaterialOptions {
 	engine: EngineContext;

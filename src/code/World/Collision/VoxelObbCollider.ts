@@ -1,4 +1,3 @@
-// VoxelObbCollider.ts
 
 import {
 	addToScene,
@@ -23,12 +22,6 @@ type VoxelObbDebugOptions = {
 	renderOrder?: number;
 };
 
-/**
- * A yaw-only OBB collider meant for boats.
- * The OBB rotates around Y but keeps axis-aligned Y extents (flat hull assumption).
- *
- * Fully compatible with VoxelAabbCollider's moveAxis() interface.
- */
 export class VoxelObbCollider {
 	#halfExtents = vec3(0, 0, 0);
 	#centerOffset = vec3(0, 0, 0);
@@ -38,17 +31,14 @@ export class VoxelObbCollider {
 
 	#yaw = 0;
 
-	// Rotated local axes in world space.
 	#rotX = vec3(1, 0, 0);
 	#rotZ = vec3(0, 0, 1);
 
-	// Cached absolute axis components.
 	#absRotXX = 1;
 	#absRotXZ = 0;
 	#absRotZX = 0;
 	#absRotZZ = 1;
 
-	// Cached SAT radii.
 	#voxelRadiusOnObbX = 0.5;
 	#voxelRadiusOnObbZ = 0.5;
 	#obbRadiusOnWorldX = 0;
@@ -86,7 +76,6 @@ export class VoxelObbCollider {
 		}
 	}
 
-	/** Set yaw in radians. */
 	public setYaw(yaw: number): void {
 		if (yaw === this.#yaw) {
 			return;
@@ -123,7 +112,6 @@ export class VoxelObbCollider {
 		const cosine = Math.cos(this.#yaw);
 		const sine = Math.sin(this.#yaw);
 
-		// Matches Matrix.RotationY().
 		setVec3(this.#rotX, cosine, 0, -sine);
 		setVec3(this.#rotZ, sine, 0, cosine);
 
@@ -191,7 +179,6 @@ export class VoxelObbCollider {
 		}
 	}
 
-	/** Test whether the OBB intersects any solid voxel. */
 	public overlaps(position: Vec3): boolean {
 		const halfExtents = this.#halfExtents;
 		const centerOffset = this.#centerOffset;
@@ -211,10 +198,6 @@ export class VoxelObbCollider {
 
 		const pz = position.z + centerOffset.x * rotXZ + centerOffset.z * rotZZ;
 
-		/*
-		 * These are also the OBB projection radii onto the world X/Z axes,
-		 * already cached for the SAT tests.
-		 */
 		const extX = this.#obbRadiusOnWorldX;
 		const extZ = this.#obbRadiusOnWorldZ;
 		const epsilon = this.#epsilon;
@@ -241,10 +224,6 @@ export class VoxelObbCollider {
 		for (let y = y0; y <= y1; y++) {
 			const relativeY = y + 0.5 - py;
 
-			/*
-			 * Normally guaranteed by the coarse bounds, but retaining this
-			 * check preserves the SAT behavior around epsilon boundaries.
-			 */
 			if (Math.abs(relativeY) > maxYDistance) {
 				continue;
 			}
@@ -291,7 +270,6 @@ export class VoxelObbCollider {
 		return false;
 	}
 
-	/** Same API as VoxelAabbCollider, used by boat physics. */
 	public moveAxis(
 		position: Vec3,
 		velocity: Vec3,
@@ -303,10 +281,6 @@ export class VoxelObbCollider {
 			return;
 		}
 
-		/*
-		 * Prevent a non-terminating loop if a caller accidentally supplies
-		 * zero or a negative step size.
-		 */
 		if (!(stepSize > 0)) {
 			throw new RangeError(
 				"VoxelObbCollider.moveAxis: stepSize must be greater than zero",
@@ -385,10 +359,6 @@ export class VoxelObbCollider {
 				centerOffset.z * this.#rotZ.z,
 		);
 
-		/*
-		 * setYaw() already updates the quaternion. Recalculating it here on
-		 * every debug synchronization is unnecessary.
-		 */
 	}
 
 	public dispose(): void {

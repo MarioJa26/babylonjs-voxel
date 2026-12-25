@@ -10,11 +10,6 @@ import {
 	type RegionConfig,
 } from "./RegionFeature";
 
-/**
- * Region grid for this feature's placement, hoisted so /locate can resolve
- * it without duplicating these constants. A structure exists in region
- * `floor(chunk / regionSize)` when the hash passes the spawn chance.
- */
 export const FOSSIL_BED_REGION: RegionConfig = {
 	regionSize: 10,
 	magicA: 8989012345,
@@ -82,7 +77,6 @@ export class FossilBedFeature implements IWorldFeature {
 					? BlockType.SaltBlock
 					: BlockType.Cobblestone03;
 
-			// spine
 			for (let l = 0; l < len; l++) {
 				placeBlock(
 					sx + (dir === 0 ? l : 0),
@@ -92,13 +86,11 @@ export class FossilBedFeature implements IWorldFeature {
 					true,
 				);
 			}
-			// skull at the head end
 			const hx = sx + (dir === 0 ? len : 0);
 			const hz = sz + (dir === 1 ? len : 0);
 			placeBlock(hx, fossilY, hz, BlockType.Cobblestone03, true);
 			placeBlock(hx, fossilY + 1, hz, BlockType.Cobblestone03, true);
 
-			// rib cage: symmetric arches along the spine
 			const ribs = 2 + (Math.abs(getPRNGBySeed(i * 37, seed)) % 3);
 			for (let r = 0; r < ribs; r++) {
 				const off = 1 + (Math.abs(getPRNGBySeed(i * 41 + r, seed)) % (len - 1));
@@ -114,7 +106,6 @@ export class FossilBedFeature implements IWorldFeature {
 			}
 		}
 
-		// scattered loose bones in the sediment
 		for (let dx = -4; dx <= 4; dx++) {
 			for (let dz = -4; dz <= 4; dz++) {
 				if (

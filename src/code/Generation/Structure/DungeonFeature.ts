@@ -12,7 +12,6 @@ type PlaceBlockFn = (
 ) => void;
 
 export class DungeonFeature implements IWorldFeature {
-	// dungeonY = 15 + random % 20, so 15..34 absolute.
 	public readonly verticalBounds = {
 		minWorldY: 15,
 		maxWorldY: 34,

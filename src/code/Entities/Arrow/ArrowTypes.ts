@@ -1,13 +1,5 @@
 import { Color3 } from "@/code/Lib/Math";
 
-/**
- * Arrow material types.
- *
- * Each type has its own inventory icon (from public/texture/items/item/arrow/)
- * and combat stats: direct hit damage, how long it stays embedded in a mob
- * (stick time), and how much bleed damage it deals per second while stuck.
- * The in-flight mesh remains a colored box (tint = color) — icons use textures.
- */
 export type ArrowTypeName =
 	| "wood"
 	| "iron"
@@ -18,26 +10,14 @@ export type ArrowTypeName =
 	| "tnt";
 
 export interface ArrowTypeDef {
-	/** Stable identifier (also the item's arrowType key). */
 	type: ArrowTypeName;
-	/** Item id of the matching ammunition item. */
 	itemId: number;
-	/** Tint applied to the box arrow mesh. */
 	color: Color3;
-	/** Inventory icon path (under /public). */
 	icon: string;
-	/** Texture path for potential future textured mesh (under /public). */
 	texture: string;
-	/** Damage dealt on a direct hit. */
 	damage: number;
-	/** Seconds the arrow remains embedded in a mob before dropping. */
 	stickTime: number;
-	/** Damage per second applied to a mob while the arrow is stuck. */
 	bleedPerSecond: number;
-	/**
-	 * Blast radius when this arrow impacts. Set only on explosive arrows
-	 * (TNT) — undefined means a normal embed/stick/bleed arrow.
-	 */
 	blastRadius?: number;
 }
 
@@ -123,7 +103,6 @@ for (let i = 0; i < ARROW_TYPES.length; i++) {
 	ITEM_ID_TO_TYPE_INDEX.set(ARROW_TYPES[i]?.itemId, i);
 }
 
-/** Map an ammunition item id to its arrow-type index (defaults to wood). */
 export function getArrowTypeIndexByItemId(itemId: number): number {
 	const index = ITEM_ID_TO_TYPE_INDEX.get(itemId);
 	return index === undefined ? 0 : index;
@@ -133,7 +112,6 @@ export function getArrowTypeDef(typeIndex: number): ArrowTypeDef {
 	return ARROW_TYPES[typeIndex] ?? ARROW_TYPES[0]!;
 }
 
-/** Multi-line stat block for an arrow's item tooltip, or null if not an arrow. */
 export function getArrowTooltipStats(itemId: number): string | null {
 	const index = ITEM_ID_TO_TYPE_INDEX.get(itemId);
 	if (index === undefined) return null;

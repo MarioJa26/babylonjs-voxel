@@ -5,115 +5,23 @@ export interface VertexShaderOptions {
 	tangent?: boolean;
 	worldPosition?: boolean;
 	viewDir?: boolean;
-	/**
-	 * For normal-mapped lighting.
-	 * Emits light/view direction in tangent space so the fragment shader can use
-	 * the sampled normal map directly.
-	 */
 	tangentSpaceLighting?: boolean;
-	/**
-	 * Hoists N·L to the vertex stage. Exact for flat faces (greedy quads have
-	 * constant normals) and removes a per-pixel dot+max from the fragment.
-	 */
 	vertexDiffuse?: boolean;
-	/**
-	 * Raw-units variant for downsampled LOD4+ builds. Faces are emitted by
-	 * QuadBuffer.emitQuadRawUnits: positions/dimensions are WHOLE BLOCKS
-	 * written verbatim (no ×8 POS_SCALE), the meta byte is guaranteed zero,
-	 * diagonal faces cannot exist, and chunk-boundary planes encode exactly —
-	 * so this strips the INV_POS scaling, the posOff corrections, the
-	 * materialType==3 boundary restore, the rawDimensions selects, the flip
-	 * bit, the diagonal branch and the fractional UV offsets entirely.
-	 */
 	rawUnits?: boolean;
-	/**
-	 * Emit the materialType==3 chunk-boundary plane restore (+INV_POS along
-	 * the face axis). Water faces carry META_WATER in meta bit 2, which IS
-	 * the high bit of the 2-bit materialType field, so ((metaByte >> 1) & 3)
-	 * decodes as 3 for EVERY water face — materials whose buckets hold only
-	 * water (chunkTransparentLite, lod2/lod3 transparent) MUST pass false or
-	 * every water quad is displaced one position unit (1/8 block) along its
-	 * axis. Opaque/cutout buckets never receive META_WATER faces, so they
-	 * keep the default and genuine boundary cubes keep working.
-	 */
 	boundarySentinel?: boolean;
-	/**
-	 * Restore liquid quads whose packed coordinate is the exact positive
-	 * chunk boundary. This is separate from boundarySentinel because water
-	 * uses META_WATER, which makes the material sentinel decode as 3 for every
-	 * water face.
-	 */
 	boundaryFlag?: boolean;
-	/**
-	 * Emit the ambient-occlusion varying. Downsampled builds (lodStep > 1)
-	 * run with session.disableAO=true, which zeroes every face's packed AO
-	 * word — pass false there to drop the byte decode, the per-corner
-	 * shift/mask and the varying itself. The fragment stage MUST agree:
-	 * remove the matching VSOut field when this is false.
-	 */
 	ao?: boolean;
-	/**
-	 * Bake every per-quad lighting term into ONE flat vec3 varying
-	 * (`vShade` @15): wetness/brightness × (1 + N·L·sun·sky) × lightMix ×
-	 * faceShade. The uniform-only factors (`shadeSunScale`, `shadeWetBright`)
-	 * are precomputed on the CPU once per lighting change. Drops the vNormal
-	 * (@5) and vLight (@7) varyings entirely.
-	 * The paired fragment stage MUST drop those VSOut fields and reduce to
-	 * `diffuse.rgb * in.vShade` (+ tint/fog).
-	 */
 	bakeShade?: boolean;
-	/**
-	 * Player-facing brightness multiplier, applied once per vertex so the
-	 * fragment stage never reads the uniform. With `bakeShade` it is folded
-	 * straight into `vShade` (zero fragment cost); otherwise it travels as
-	 * one flat `vBrightness` varying and costs a single multiply per pixel.
-	 * The paired fragment stage MUST declare `vBrightness` when bakeShade is
-	 * false.
-	 */
 	brightness?: boolean;
-	/**
-	 * Emit the flat world-space face normal varying (`vNormal` @5). Defaults to
-	 * true (the historical behaviour: emitted whenever bakeShade is off), so
-	 * existing fragment stages keep working. Fragment stages that never read
-	 * `in.vNormal` (the chunk opaque/water/cutout shaders) should pass false:
-	 * Tint does not link-strip unused outputs, so the normal would otherwise be
-	 * computed and exported for nothing. Ignored (always false) with bakeShade.
-	 */
 	normal?: boolean;
-	/**
-	 * Indirect-draw variant. The per-draw constants (arena, chunk-offset base)
-	 * arrive through the `position` vertex stream instead of thin-instance
-	 * metadata, and the face is selected by `@builtin(instance_index)`, which
-	 * WebGPU starts at the draw's `firstInstance`. Pair with
-	 * `setMeshIndexedIndirect`, whose argument buffer carries `firstInstance`.
-	 *
-	 * The mesh geometry must be created from storage buffers and its position
-	 * stream must contain, per vertex, `(arena, offsetBase, 0)`.
-	 */
 	vertexParams?: boolean;
 }
 
 type ResolvedVertexShaderOptions = Required<VertexShaderOptions>;
-// Varying locations (stable across all variants):
-//   0: vUV          (always)
-//   1: vTileLayer   (always)
-//   2: vWorldPosition (optional)
-//   3: vTangent     (optional)
-//   4: vBrightness  (optional, flat, only without bakeShade)
-//   5: vNormal      (optional, flat, only without bakeShade, see `normal`)
-//   6: vAO          (optional)
-//   7: vLight       (always unless bakeShade)
-//   9: vMeta        (optional)
-//  10: vFogFactor   (optional)
-//  11: vFogColor    (optional)
-//  12: vTint        (optional)
-//  13: vViewDir / vViewDirTS (optional)
-//  14: vLightDirTS   (optional, tangent-space lighting only, normalized)
-//  15: vShade / vDiffuse (optional, flat)
 
 function fogWGSL(enabled: boolean): string {
 	if (!enabled) return "";
-	return /* wgsl */ `
+	return `
 const LIGHT_BLUE = vec3<f32>(0.6, 0.75, 0.95);
 const DEEP_BLUE = vec3<f32>(0.1, 0.2, 0.4);
 const MID_SKY = vec3<f32>(0.5, 0.7, 0.9);
@@ -171,23 +79,10 @@ function vsOutFields(opts: ResolvedVertexShaderOptions): string {
 	return f.join("\n");
 }
 
-/**
- * Axis frame of the face. The face axis is 0..2 and the in-plane axes are the
- * cyclic successors: U = (axis + 1) % 3, V = (axis + 2) % 3. For the one-hot
- * axis vector eA that is exactly eU = eA.zxy and eV = eA.yzx, so no U_AXIS /
- * V_AXIS / AXIS_BASIS tables (dynamically indexed const arrays, which many
- * drivers spill to scratch memory) and no compare chains are needed.
- */
 const AXIS_FRAME_WGSL = ` let eA = axisVec(axis);
  let eU = eA.zxy;
  let eV = eA.yzx;`;
 
-/**
- * Atlas corner → (u, v) bit lookup. Replaces ATLAS_CORNER_LUT plus the
- * per-vertex `(c ^ (c >> 1)) & 1` / `c >> 1` decode: each (face, corner) entry
- * is stored directly as two bits (u | v << 1). Faces 0..3 live in
- * ATLAS_PACK_LO (8 bits per face), faces 4..5 in ATLAS_PACK_HI.
- */
 const ATLAS_DECODE_WGSL = ` let atlasWord = select(ATLAS_PACK_HI, ATLAS_PACK_LO, axisFace < 4u);
  let atlasBits = (atlasWord >> (((axisFace & 3u) << 3u) | (corner << 1u))) & 3u;
  let atlasU = atlasBits & 1u;
@@ -233,9 +128,6 @@ function buildPackedNormalBlock(
 	lines.push(" let faceSign = 1.0 - 2.0 * f32(isBackFace);");
 	lines.push(" let isDiag = diagonalEnabled != 0u;");
 
-	// Always needed: the diagonal branch of the position block positions its
-	// corners along the diagonal tangent (DIAGONAL, 0, diagonalZ). The shared
-	// (axis/diagonal) tangent is only built when something actually consumes it.
 	lines.push(
 		" let diagonalZ = select(-DIAGONAL, DIAGONAL, diagonalVariant == 0u);",
 	);
@@ -266,7 +158,7 @@ function buildPackedNormalBlock(
 }
 
 function buildRawUnitsPositionBlock(): string {
-	return /* wgsl */ ` let pu = cuF * faceWidth;
+	return ` let pu = cuF * faceWidth;
  let pv = cvF * faceHeight;
 
  position =
@@ -297,7 +189,7 @@ ${ATLAS_DECODE_WGSL}
 }
 
 function buildPackedPositionBlock(): string {
-	return /* wgsl */ ` if (isDiag) {
+	return ` if (isDiag) {
  let diagonalOffset = (cuF - 0.5) * faceWidth;
 
  position = vec3<f32>(
@@ -366,15 +258,8 @@ function buildWorldAndCameraBlock(
 	return lines.join("\n");
 }
 
-/**
- * Sun/wetness/brightness terms are folded on the CPU once per lighting change
- * into `shadeSunScale` / `shadeWetBright` and uploaded as uniforms. Both were
- * recomputed in every vertex even though neither varies across a draw call
- * (or across frames — the sun is quantized). bakeShade materials always enable
- * brightness, so `shadeWetBright` already includes it.
- */
 function buildGeneralShadeAssignment(): string {
-	return /* wgsl */ ` let sunI = shaderUniforms.sunLightIntensity;
+	return ` let sunI = shaderUniforms.sunLightIntensity;
  let skyScale = skyLight * shaderUniforms.shadeSunScale;
 
  let lightMix = clamp(
@@ -404,7 +289,7 @@ function buildGeneralShadeAssignment(): string {
 }
 
 function buildRawUnitsShadeAssignment(): string {
-	return /* wgsl */ ` let sunI = shaderUniforms.sunLightIntensity;
+	return ` let sunI = shaderUniforms.sunLightIntensity;
  let skyScale = skyLight * shaderUniforms.shadeSunScale;
 
  let lightMix = clamp(
@@ -548,18 +433,14 @@ export function buildPackedVertexWGSL(
 		tangent: opts.tangent ?? true,
 		worldPosition: opts.worldPosition ?? true,
 
-		// Tangent-space lighting already exports the view vector in tangent
-		// space. Do not also emit the world-space view direction.
 		viewDir: !tangentSpaceLighting && (opts.viewDir ?? true),
 
 		tangentSpaceLighting,
 
-		// bakeShade replaces both vNormal/vLight and vertexDiffuse.
 		vertexDiffuse: !bakeShade && (opts.vertexDiffuse ?? false),
 
 		rawUnits,
 
-		// Neither boundary correction applies to raw-units geometry.
 		boundarySentinel: !rawUnits && (opts.boundarySentinel ?? true),
 
 		boundaryFlag: !rawUnits && (opts.boundaryFlag ?? false),
@@ -568,36 +449,15 @@ export function buildPackedVertexWGSL(
 		bakeShade,
 		brightness: opts.brightness ?? false,
 
-		// bakeShade replaces vNormal as well.
 		normal: !bakeShade && (opts.normal ?? true),
 
-		// Every packed chunk mesh now draws through the indirect path, so this
-		// is the default. A legacy thin-instance consumer must opt out.
 		vertexParams: opts.vertexParams ?? true,
 	};
 
-	/*
-	 * Dependency analysis
-	 * -------------------
-	 * Camera vector:
-	 *   fog                 -> distance + view direction Y
-	 *   viewDir             -> normalized world-space view direction
-	 *   tangentSpaceLighting -> tangent-space view direction
-	 */
 	const needsCameraVector = o.fog || o.viewDir || o.tangentSpaceLighting;
 
-	/*
-	 * worldPos is required either as an output or as the source of the
-	 * camera vector.
-	 */
 	const needsWorldPosition = o.worldPosition || needsCameraVector;
 
-	/*
-	 * sharedNormal is consumed by: the vNormal varying, the exported tangent
-	 * frame, tangent-space lighting, the hoisted N·L, and (packed only) the
-	 * general bakeShade face shading. rawUnits + bakeShade derives diffuse and
-	 * face shading directly from axis/isBackFace.
-	 */
 	const needsNormal =
 		o.normal ||
 		o.tangent ||
@@ -605,18 +465,10 @@ export function buildPackedVertexWGSL(
 		o.vertexDiffuse ||
 		(o.bakeShade && !o.rawUnits);
 
-	/*
-	 * sharedTangent is only needed when it is exported or feeds tangent-space
-	 * lighting. The packed diagonal position uses its own diagonalTangent.
-	 */
 	const needsTangent = o.tangent || o.tangentSpaceLighting;
 
 	const needsBitangent = o.tangentSpaceLighting;
 
-	/*
-	 * Generate a static arena switch. Each generated shader therefore has a
-	 * fixed number of storage buffers and no generic arena loop.
-	 */
 	const loadFaceBody =
 		arenas === 1
 			? ` return vec3<u32>(
@@ -644,11 +496,6 @@ ${Array.from(
  }
 }`;
 
-	/*
-	 * This block is omitted completely for pipelines that cannot contain
-	 * either boundary representation. Branchless: the face axis one-hot eA
-	 * selects which coordinate moves.
-	 */
 	const boundaryRestoreBlock =
 		o.boundarySentinel || o.boundaryFlag
 			? `
@@ -663,20 +510,8 @@ ${Array.from(
 `
 			: "";
 
-	/*
-	 * Decode tint only if the fragment interface consumes vTint.
-	 */
 	const tintDecode = o.tint ? " let tintBucket = (faceX >> 27u) & 7u;" : "";
 
-	/*
-	 * rawUnits removes:
-	 *   - position scaling
-	 *   - fractional position correction
-	 *   - meta decoding
-	 *   - diagonal flags
-	 *   - raw dimension selection
-	 *   - boundary restoration
-	 */
 	const decodeBlock = o.rawUnits
 		? `
  let metaByte = 0u;
@@ -747,10 +582,6 @@ ${boundaryRestoreBlock}`;
 		? buildRawUnitsPositionBlock()
 		: buildPackedPositionBlock();
 
-	/*
-	 * AO extraction is omitted entirely when AO is disabled. This also
-	 * removes vAO from VSOut through vsOutFields().
-	 */
 	const aoDecode = o.ao ? " let packedAO = faceZ & 0xffu;" : "";
 
 	const ambientOcclusionDecode = o.ao
@@ -766,7 +597,7 @@ ${boundaryRestoreBlock}`;
 		o.fog,
 	);
 
-	return /* wgsl */ `
+	return `
 struct VSOut {
 ${vsOutFields(o)}
 };
