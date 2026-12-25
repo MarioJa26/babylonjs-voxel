@@ -102,7 +102,6 @@ function isBuriedCullable(
 	);
 }
 
-
 function undergroundDesired(
 	chunkX: number,
 	chunkY: number,
@@ -860,7 +859,6 @@ export class ChunkStreamingController {
 		this._pcy = chunkY;
 		this._pcz = chunkZ;
 
-
 		if (prevChunkX !== undefined && prevChunkZ !== undefined) {
 			const moveX = chunkX - prevChunkX;
 			const moveZ = chunkZ - prevChunkZ;
@@ -1070,7 +1068,6 @@ export class ChunkStreamingController {
 				);
 			}
 
-
 			for (const chunk of unloadQueueSet) {
 				const chunkXValue = chunk.chunkX;
 				const chunkYValue = chunk.chunkY;
@@ -1107,7 +1104,6 @@ export class ChunkStreamingController {
 					unloadQueueSet.delete(chunk);
 				}
 			}
-
 
 			let canUseDelta = false;
 
@@ -1172,7 +1168,6 @@ export class ChunkStreamingController {
 				this.verifyBandDelta(chunkX, chunkY, chunkZ, lodRuleSet);
 			this._lastBandGen = lodRuleSet.revision;
 			this._lastBandCave = caveState;
-
 
 			const unloadBuffer = SETTING_PARAMS.CHUNK_UNLOAD_DISTANCE_BUFFER + 8;
 

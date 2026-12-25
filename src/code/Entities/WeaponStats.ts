@@ -1,4 +1,3 @@
-
 import { MobTypeId } from "./Mobs/MobConfig";
 
 export const FISTS_RANGE = 2.6;

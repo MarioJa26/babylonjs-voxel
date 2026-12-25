@@ -1,4 +1,3 @@
-
 import { initServerConfig } from "../../../../server/src/config/ServerConfig";
 import {
 	createVoxelRoomClass,

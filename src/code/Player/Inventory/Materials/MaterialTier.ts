@@ -1,4 +1,3 @@
-
 export const enum MaterialTier {
 	Leather = 0,
 	Flint = 1,

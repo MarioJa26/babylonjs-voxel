@@ -169,15 +169,13 @@ function buildSeamlessNoise(context: BaseAudioContext): AudioBuffer {
 function safeDisconnect(node: AudioNode): void {
 	try {
 		node.disconnect();
-	} catch {
-	}
+	} catch {}
 }
 
 function destroyGraph(currentGraph: RainGraph): void {
 	try {
 		currentGraph.source.stop();
-	} catch {
-	}
+	} catch {}
 
 	safeDisconnect(currentGraph.source);
 	safeDisconnect(currentGraph.bodyFilter);
@@ -284,8 +282,7 @@ function createGraph(
 	} catch {
 		try {
 			source?.stop();
-		} catch {
-		}
+		} catch {}
 
 		for (const node of createdNodes) {
 			safeDisconnect(node);

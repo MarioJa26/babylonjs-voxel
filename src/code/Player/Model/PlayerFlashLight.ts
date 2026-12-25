@@ -15,13 +15,7 @@ export class PlayerFlashLight {
 			playerCamera.position.y,
 			playerCamera.position.z,
 		];
-		this.#flashlight = createSpotLight(
-			pos,
-			[0, 0, 1],
-			Math.PI / 4,
-			1.2,
-			1.5,
-		);
+		this.#flashlight = createSpotLight(pos, [0, 0, 1], Math.PI / 4, 1.2, 1.5);
 		this.#flashlight.diffuse = [1, 1, 0.5];
 		this.#flashlight.specular = [1, 1, 1];
 		this.#flashlight.range = 210;

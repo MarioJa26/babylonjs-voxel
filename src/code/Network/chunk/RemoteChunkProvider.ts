@@ -1,4 +1,3 @@
-
 import { DEBUG_ENABLED, debugLog } from "../../Lib/debugLog";
 import { FRAME_WORK_BUDGET } from "../../Lib/FrameWorkBudget";
 import { notePipelineWork } from "../../Lib/PipelineStats";

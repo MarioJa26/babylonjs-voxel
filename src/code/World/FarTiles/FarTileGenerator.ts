@@ -19,7 +19,6 @@ import {
 	getFarTileLevels,
 } from "./FarTileLadder";
 
-
 const TREE_SCAN_STRIDE = 4;
 
 const DEFAULT_TOP_TILE_X = 14;

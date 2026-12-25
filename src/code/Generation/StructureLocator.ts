@@ -40,7 +40,6 @@ import { WATCHTOWER_REGION } from "./Structure/WatchtowerFeature";
 import { WELL_REGION } from "./Structure/WellFeature";
 import { WINDMILL_REGION } from "./Structure/WindmillFeature";
 
-
 export type LocatableStructure = {
 	key: string;
 	label: string;

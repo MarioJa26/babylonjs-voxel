@@ -1249,9 +1249,7 @@ export default class FastNoiseLite {
 	}
 
 	private _SingleOpenSimplex2SR2(seed: number, x: number, y: number) {
-
 		const G2 = this.G2;
-
 
 		let i = x >= 0 ? x | 0 : (x | 0) - 1;
 		let j = y >= 0 ? y | 0 : (y | 0) - 1;

@@ -139,7 +139,6 @@ export async function deflate(bytes: Uint8Array): Promise<Uint8Array> {
 	return runCodec(new CompressionStream(FORMAT), bytes);
 }
 
-
 class CodecWorkerUnavailable extends Error {
 	constructor(message: string) {
 		super(message);
@@ -354,7 +353,6 @@ function codecWorkerBatch(
 	});
 }
 
-
 let nodeCodecPromise: Promise<Codec | null> | undefined;
 
 function getNodeCodec(): Promise<Codec | null> {
@@ -365,7 +363,6 @@ function getNodeCodec(): Promise<Codec | null> {
 
 	return nodeCodecPromise;
 }
-
 
 async function runBatch(
 	op: BlobCodecOp,
@@ -451,7 +448,6 @@ async function runInlineBatch(
 
 	return results;
 }
-
 
 type CodecTask = {
 	payload: Uint8Array;
@@ -582,7 +578,6 @@ async function runDeflateQueue(tasks: CodecTask[]): Promise<void> {
 	}
 }
 
-
 export async function inflateInto(
 	data: Uint8Array,
 	outLen: number,
@@ -636,7 +631,6 @@ function finishFrame(
 	return frameDeflated(originalLength, compressed);
 }
 
-
 export function decodeFrameSync(raw: Uint8Array): Uint8Array | null {
 	if (raw.byteLength === 0) return raw;
 
@@ -663,7 +657,6 @@ function readDeclaredLength(raw: Uint8Array): number {
 
 	return originalLength;
 }
-
 
 export async function compressBlob(bytes: Uint8Array): Promise<Uint8Array> {
 	const originalLength = bytes.byteLength;

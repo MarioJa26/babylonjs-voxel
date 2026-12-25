@@ -1,4 +1,3 @@
-
 export const HARVEST_DURABILITY_COST = 1;
 
 export const MELEE_DURABILITY_COST = 1;

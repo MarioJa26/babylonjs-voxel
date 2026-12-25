@@ -1,4 +1,3 @@
-
 import { isStaleLodMesh } from "../LOD/LodCurrency";
 
 export interface CensusMeshData {

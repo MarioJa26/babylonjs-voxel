@@ -3,7 +3,6 @@ import { BlockType } from "@/code/World/Texture/BlockType";
 import { TextureDefinitionMap } from "@/code/World/Texture/TextureDefinitions";
 import { getAudioOutput, makeNoiseBuffer } from "./AudioManager";
 
-
 export type SurfaceKind =
 	| "stone"
 	| "wood"
@@ -389,8 +388,7 @@ function playTap(preset: TapPreset, intensity: number): void {
 			osc.start();
 			osc.stop(now + preset.osc.duration + 0.02);
 		}
-	} catch {
-	}
+	} catch {}
 }
 
 export const FOOTSTEP_MIN_INTERVAL_MS = 250;

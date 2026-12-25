@@ -73,8 +73,7 @@ export class MeshResultQueue {
 		return { data, workerIndex };
 	}
 
-	compactIfNeeded(): void {
-	}
+	compactIfNeeded(): void {}
 
 	private physicalIndex(offset: number): number {
 		const index = this.head + offset;

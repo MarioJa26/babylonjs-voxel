@@ -124,8 +124,7 @@ export abstract class FlyingMob extends BaseMob {
 		return false;
 	}
 
-	override configureChunkLoader(_scene: SceneContext): void {
-	}
+	override configureChunkLoader(_scene: SceneContext): void {}
 
 	tick(dt: number, night: boolean): void {
 		if (this.isDisposed) {

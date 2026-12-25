@@ -667,7 +667,6 @@ export class MobInstancePool {
 	}
 }
 
-
 const livePools = new Set<MobInstancePool>();
 const poolByMesh = new Map<Mesh, MobInstancePool>();
 

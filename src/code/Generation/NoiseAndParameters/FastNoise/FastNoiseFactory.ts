@@ -155,7 +155,6 @@ export function createFastNoise(
 	return noise;
 }
 
-
 export function createFastNoise2D(
 	seed: number,
 	fractalType?: FractalType,
@@ -195,7 +194,6 @@ export function createFastNoise3D(
 			: createFastNoise(seedOrOptions, fractalType, frequency);
 	return (x: number, y: number, z: number) => noise.GetNoise3D(x, y, z);
 }
-
 
 export function createFastNoise2DWithInstance(
 	seedOrOptions: number | FastNoiseOptions,

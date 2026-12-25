@@ -1,4 +1,3 @@
-
 export const IntegratedTaskKind = {
 	Single: 0,
 	Batch: 1,

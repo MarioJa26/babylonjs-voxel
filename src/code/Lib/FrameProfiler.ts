@@ -1,4 +1,3 @@
-
 const MAX_SECTION_NAME_LEN = 24;
 const DEFAULT_REFRESH_MS = 1000 / 60;
 

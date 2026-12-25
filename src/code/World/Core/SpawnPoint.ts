@@ -1,4 +1,3 @@
-
 export interface SpawnPosition {
 	x: number;
 	y: number;

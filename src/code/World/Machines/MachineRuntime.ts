@@ -52,7 +52,6 @@ import {
 	syncFingerprint,
 } from "./MachineTypes";
 
-
 const SAVE_INTERVAL_SEC = 2;
 
 let beltOrder: BeltNode[] = [];

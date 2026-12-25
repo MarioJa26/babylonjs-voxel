@@ -1,7 +1,6 @@
 import { getVirtualBlockId } from "@/code/World/Texture/BlockTextures";
 import { BlockType } from "@/code/World/Texture/BlockType";
 
-
 export const TNT_BLAST_RADIUS = 4;
 
 export const TNT_HALF_BLAST_RADIUS = TNT_BLAST_RADIUS / 2;

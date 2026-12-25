@@ -1,4 +1,3 @@
-
 export type ColumnEntry = {
 	x: number;
 	z: number;

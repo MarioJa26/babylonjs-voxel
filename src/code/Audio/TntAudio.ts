@@ -1,6 +1,5 @@
 import { getAudioOutput, makeNoiseBuffer } from "./AudioManager";
 
-
 const EXPLOSION_DURATION = 0.8;
 const EXPLOSION_GAIN = 0.6;
 const EXPLOSION_FILTER_START = 1000;
@@ -112,8 +111,7 @@ export function playExplosionSound(intensity = 1): void {
 		gain.connect(output);
 
 		source.start(now);
-	} catch {
-	}
+	} catch {}
 }
 
 export function playFuseHiss(): void {
@@ -149,6 +147,5 @@ export function playFuseHiss(): void {
 		gain.connect(output);
 
 		source.start(now);
-	} catch {
-	}
+	} catch {}
 }

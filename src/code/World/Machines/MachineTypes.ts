@@ -1,4 +1,3 @@
-
 export enum MachineKind {
 	Drill,
 	Belt,
@@ -119,7 +118,6 @@ export function moveStack(
 	};
 }
 
-
 function stackSignature(value: ItemStack | null | undefined): string {
 	return value === null || value === undefined
 		? "-"
@@ -135,7 +133,6 @@ export function machineSignature(record: MachineRecord): string {
 	}
 	return `${record.facing}|${record.burnRemaining}|${record.progress}|${record.targetId}|${stackSignature(record.carried)}|${stackSignature(record.output)}|${stackSignature(record.fuel)}|${inputs}`;
 }
-
 
 export const FINGERPRINT_LENGTH = 18;
 

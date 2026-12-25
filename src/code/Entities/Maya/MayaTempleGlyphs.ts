@@ -14,7 +14,6 @@ import {
 } from "@/code/World/Chunk/ChunkLoadingSystem";
 import { BlockType } from "@/code/World/Texture/BlockType";
 
-
 const RING_SEARCH_RADIUS = 3;
 
 export type GlyphInteraction =

@@ -633,7 +633,6 @@ export class PlayerHud {
 		return this.#masonTableOpen;
 	}
 
-
 	#woodCrateKeyHandler?: (e: KeyboardEvent) => void;
 	#woodCrateClickHandler?: (e: MouseEvent) => void;
 
@@ -740,13 +739,11 @@ export class PlayerHud {
 				const { x, y, z } = this.#woodCrateBlockPos;
 				try {
 					net?.containers.sendClose(x, y, z);
-				} catch {
-				}
+				} catch {}
 			}
 			try {
 				net?.containers.setCallbacks({});
-			} catch {
-			}
+			} catch {}
 			this.#woodCrateRemote = false;
 			this.#woodCrateLoading = false;
 			this.#woodCrateLastSent = null;
@@ -837,7 +834,6 @@ export class PlayerHud {
 			}
 		}
 	}
-
 
 	private static createCrateSnapshot(
 		width: number,
@@ -2020,7 +2016,6 @@ export class PlayerHud {
 		this.updateBossBar();
 	}
 
-
 	#stationUi: StationUi | null = null;
 
 	private get stationUi(): StationUi {
@@ -2033,7 +2028,6 @@ export class PlayerHud {
 	public get isStationOpen(): boolean {
 		return this.#stationUi !== null && this.#stationUi.isOpen;
 	}
-
 
 	#beltUi: BeltUi | null = null;
 	#previewColumn!: HTMLDivElement;
@@ -2070,7 +2064,6 @@ export class PlayerHud {
 			belt.container.remove();
 		}
 	}
-
 
 	#modPanel: ModPanel | null = null;
 

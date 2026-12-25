@@ -173,8 +173,7 @@ export class CreativePalette {
 
 			entry.slot.item = item;
 			entry.item = item;
-		} catch {
-		}
+		} catch {}
 	}
 
 	#refreshDrainedSlots = (): void => {

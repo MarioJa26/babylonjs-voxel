@@ -3,7 +3,6 @@ import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIAG_X, DIAG_Z, generateSlinkyTree } from "../../TreeDefinition";
 
-
 export const JUNGLE_TREE: TreeDefinition = {
 	woodId: 33,
 	leavesId: 93,
@@ -56,7 +55,6 @@ export const JUNGLE_TREE: TreeDefinition = {
 	},
 };
 
-
 export const MANGROVE_TREE: TreeDefinition = {
 	woodId: 95,
 	leavesId: 34,
@@ -77,7 +75,6 @@ export const MANGROVE_TREE: TreeDefinition = {
 		);
 	},
 };
-
 
 export const PALM_TREE: TreeDefinition = {
 	woodId: 85,

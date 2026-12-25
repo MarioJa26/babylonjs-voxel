@@ -1,4 +1,3 @@
-
 export type { ChatMessageData } from "@b102/chat/protocol";
 
 import { CHAT_MESSAGE_TAG } from "@b102/chat/protocol";
@@ -217,7 +216,6 @@ export interface ArrowTrajectoryData {
 	vz: number;
 	arrowType: number;
 }
-
 
 export interface ItemDropData {
 	itemId: number;

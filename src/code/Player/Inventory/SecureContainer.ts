@@ -45,7 +45,6 @@ export class SecureContainer {
 		this.#onUnlockedChanged?.();
 	}
 
-
 	public getSavedState(): SavedSecureState {
 		const slots: ({ index: number } & SavedInventoryItem)[] = [];
 

@@ -602,7 +602,6 @@ export class Item implements IUsable {
 		drawCubeIcon(ctx, this.blockId);
 	}
 
-
 	public get isDurable(): boolean {
 		return this.maxDurability > 0;
 	}

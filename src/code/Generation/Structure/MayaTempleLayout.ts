@@ -1,6 +1,5 @@
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
 
-
 export const MAYA_TEMPLE_HALF_EXTENT = 48;
 
 export const MAYA_SEAL_HALF_EXTENT = MAYA_TEMPLE_HALF_EXTENT + 2;
@@ -181,7 +180,6 @@ export function computeMayaSealBox(
 
 export type GroundSampler = (worldX: number, worldZ: number) => number;
 
-
 class TempleRandom {
 	private cursor: number;
 
@@ -215,7 +213,6 @@ class TempleRandom {
 		return this.unit() < probability;
 	}
 }
-
 
 function rectCentre(rect: MayaRect): { x: number; z: number } {
 	return {
@@ -266,7 +263,6 @@ function rectDistSq(a: MayaRect, b: MayaRect): number {
 function rectContains(rect: MayaRect, x: number, z: number): boolean {
 	return x >= rect.x0 && x <= rect.x1 && z >= rect.z0 && z <= rect.z1;
 }
-
 
 function makeLevelY(plazaY: number): (level: number) => number {
 	const raw = (level: number) =>
@@ -552,7 +548,6 @@ function buildDescentRamp(
 		},
 	];
 }
-
 
 export function buildMayaTempleLayout(
 	templeId: number,

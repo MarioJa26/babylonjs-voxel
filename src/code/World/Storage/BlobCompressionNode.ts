@@ -1,4 +1,3 @@
-
 import { validateDecodedSize, validateInflatedLength } from "./BlobFormat";
 import { type Codec, toExactBytes } from "./Codec";
 

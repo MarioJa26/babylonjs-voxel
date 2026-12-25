@@ -1,4 +1,3 @@
-
 import { GLOBAL_VALUES } from "../Settings/GLOBAL_VALUES";
 
 export type SunLightState = {

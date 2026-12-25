@@ -90,7 +90,6 @@ function _handleChannelMessage(event: MessageEvent): void {
 
 let generator: WorldGenerator;
 
-
 const MAX_PALETTE_SIZE = 16;
 const BYTE_VALUE_COUNT = 256;
 
@@ -218,7 +217,6 @@ function compressBlocks(blocks: Uint8Array): {
 		packedBlocks,
 	};
 }
-
 
 const onMessageHandler = (event: MessageEvent) => {
 	const { type } = event.data;

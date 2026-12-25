@@ -171,8 +171,7 @@ export class ArrowInstancePool {
 		)._buildGroup;
 
 		if (typeof buildGroup === "function") {
-			void buildGroup(Map1.mainScene, [mesh]).catch(() => {
-			});
+			void buildGroup(Map1.mainScene, [mesh]).catch(() => {});
 		}
 	}
 

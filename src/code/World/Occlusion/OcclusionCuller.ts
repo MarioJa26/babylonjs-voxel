@@ -1,4 +1,3 @@
-
 import type { FreeCamera, Mat4 } from "@/code/Engine";
 import { getCameraPosition, getViewProjectionMatrix } from "@/code/Engine";
 import { GenerationParams } from "@/code/Generation/NoiseAndParameters/GenerationParams";
@@ -32,7 +31,6 @@ export interface OcclusionStats {
 	timeMs: number;
 }
 
-
 const NEAR_CHUNKS = 1;
 const MAX_BFS_STEPS = 32;
 
@@ -61,7 +59,6 @@ const BFS_CAP = 32768;
 const BFS_MASK = BFS_CAP - 1;
 const BFS_ORIGIN_BIT = 1 << 7;
 
-
 const FACE_PAIR_MASK_FLAT = new Int32Array(36);
 
 let _facePairTableInitialized = false;
@@ -82,7 +79,6 @@ function initFacePairTable(): void {
 	_facePairTableInitialized = true;
 }
 
-
 const _bfsChunks = new Array<Chunk | null>(BFS_CAP).fill(null);
 const _bfsEntry = new Int8Array(BFS_CAP);
 const _bfsSteps = new Uint16Array(BFS_CAP);
@@ -92,7 +88,6 @@ const _incBfsEntry = new Int8Array(BFS_CAP);
 const _incBfsSteps = new Uint16Array(BFS_CAP);
 
 const _nearbyChunksScratch: Chunk[] = [];
-
 
 const _frustumPacked = new Float32Array(24);
 const _lastVP = new Float32Array(16);
@@ -191,7 +186,6 @@ function aabbInFrustum(
 
 	return true;
 }
-
 
 function getFStep(chunk: Chunk, face: number): number {
 	const steps = face < 4 ? chunk.bfsSteps0 : chunk.bfsSteps1;
@@ -312,7 +306,6 @@ function clearChunkRing(
 		head = (head + 1) & BFS_MASK;
 	}
 }
-
 
 interface SweepScratch {
 	queryId: number;
@@ -534,7 +527,6 @@ function processGroup(group: MergedMeshGroup, hint: FrustumHint): void {
 
 	applyGroupCulled(group, !visible);
 }
-
 
 export class OcclusionCuller {
 	private _currentQueryId = 0;

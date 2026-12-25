@@ -1,6 +1,5 @@
 import { loadGameSettings, saveGameSettings } from "@/code/UI/GameSettings";
 
-
 const DEFAULT_MASTER_VOLUME = 0.8;
 const GAIN_TRANSITION_SECONDS = 0.02;
 
@@ -34,8 +33,7 @@ function loadPersistedAudio(): void {
 
 		masterVolume = clamp01(settings.masterVolume);
 		muted = Boolean(settings.muted);
-	} catch {
-	}
+	} catch {}
 }
 
 function persistAudio(): void {
@@ -50,8 +48,7 @@ function persistAudio(): void {
 		settings.muted = muted;
 
 		saveGameSettings(settings);
-	} catch {
-	}
+	} catch {}
 }
 
 function getEffectiveVolume(): number {
@@ -99,8 +96,7 @@ function ensureContext(): AudioContext | null {
 		const ctx = sharedCtx;
 
 		if (ctx.state === "suspended") {
-			void ctx.resume().catch(() => {
-			});
+			void ctx.resume().catch(() => {});
 		}
 
 		return ctx;

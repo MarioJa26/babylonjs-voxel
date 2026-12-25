@@ -293,8 +293,7 @@ export class PlayerPreview {
 
 				setShaderTexture(floorMat, "diffuseTexture", texture);
 			})
-			.catch(() => {
-			});
+			.catch(() => {});
 
 		return floor;
 	}

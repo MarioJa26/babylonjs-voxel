@@ -1452,7 +1452,6 @@ export class SurfaceGenerator {
 		);
 	}
 
-
 	private computeCaveModifier(
 		x: number,
 		y: number,

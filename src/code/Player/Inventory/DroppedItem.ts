@@ -161,7 +161,6 @@ function disposeAllPooledItemMaterials(): void {
 	spriteMaterialPool.clear();
 }
 
-
 const spriteMaterialPool = new Map<string, ShaderMaterial[]>();
 const spriteTextureCache = new Map<string, Promise<Texture2D | null>>();
 

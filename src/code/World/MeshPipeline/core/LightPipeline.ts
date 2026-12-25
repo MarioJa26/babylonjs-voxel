@@ -1,4 +1,3 @@
-
 export function quantizeNibble(v: number): number {
 	if (v >= 12) return 15;
 	if (v >= 8) return 11;

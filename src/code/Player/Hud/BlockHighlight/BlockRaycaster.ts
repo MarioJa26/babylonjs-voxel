@@ -1009,7 +1009,6 @@ function raycastSingleBoatChunk(
 	return _boatVisitState.hit;
 }
 
-
 export function pickTarget(player: Player): BlockRaycastHit | null {
 	return raycastFirstBlock(player, (_x, _y, _z, id) => isTargetableBlock(id));
 }

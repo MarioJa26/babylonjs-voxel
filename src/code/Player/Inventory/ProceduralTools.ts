@@ -2,7 +2,6 @@ import { Recipes } from "../Crafting/CraftingManager";
 import { MaterialTier, materialTierName } from "./Materials/MaterialTier";
 import type { ItemDefinition } from "./Types/InventoryTypes";
 
-
 export const TOOL_STICK_ITEM_ID = 1016;
 
 const NO_INGOT = -1;

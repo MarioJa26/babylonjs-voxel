@@ -7,7 +7,6 @@ import { quantizeByteForLOD } from "./LightPipeline";
 import type { QuadBuffer } from "./QuadBuffer";
 import type { MeshBuildSession, PaddedGrids } from "./WorkerMeshHelpers";
 
-
 const FACE_PX: FaceName = getFaceName(0, false);
 const FACE_PZ: FaceName = getFaceName(2, false);
 

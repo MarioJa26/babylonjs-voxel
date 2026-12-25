@@ -42,7 +42,6 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-
 const MOB_LIMB_VERTEX_WGSL = `
 const SWING_MAX : f32 = 0.85;
 
@@ -165,12 +164,9 @@ const BOX_INDICES = new Uint32Array([
 ]);
 
 const BOX_NORMALS = new Float32Array([
-	1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0,
-	-1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0,
-	0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0,
-	0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0,
-	0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1,
-	0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1,
+	1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 0,
+	1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, 0,
+	1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, -1, 0, 0, -1, 0, 0, -1, 0, 0, -1,
 ]);
 
 type BoxGeometry = {
@@ -423,7 +419,6 @@ export function createBoxMobMesh(
 
 	return mesh;
 }
-
 
 export type MobPartSpec = {
 	width: number;

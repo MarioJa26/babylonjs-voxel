@@ -1,7 +1,6 @@
 import { BlockType } from "@/code/World/Texture/BlockType";
 import type { ItemStack, StationKind, StationState } from "./StationTypes";
 
-
 const STORAGE_KEY = "b102.stations.v1";
 
 interface SavedStation {

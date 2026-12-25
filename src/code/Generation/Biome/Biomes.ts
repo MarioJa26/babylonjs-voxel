@@ -190,7 +190,6 @@ export function getBiomeFor(
 		return OCEAN;
 	}
 
-
 	if (continentalness < -0.2) {
 		if (temperature < 0.25) return TIDAL_FLATS;
 		if (temperature < 0.4) return ROCKY_SHORE;

@@ -597,8 +597,7 @@ export class LevelDbChunkStore implements ChunkStorage {
 			if (pending !== undefined) {
 				try {
 					await pending.promise;
-				} catch {
-				}
+				} catch {}
 
 				if (this.pendingChunks.has(nk)) {
 					continue;

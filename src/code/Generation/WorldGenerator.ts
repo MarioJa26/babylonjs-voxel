@@ -52,7 +52,6 @@ const _undergroundRowNoiseScratch = new Float32Array(
 	GenerationParams.CHUNK_SIZE,
 );
 
-
 export class WorldGenerator {
 	private static readonly DEFAULT_UNDERGROUND_STONE = 29;
 	private static readonly LIGHTING_MIN_WORLD_Y = -128;

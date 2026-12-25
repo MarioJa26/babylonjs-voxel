@@ -1,4 +1,3 @@
-
 import type { MachineKind, MachineRecord } from "./MachineTypes";
 
 export type MachinePoint = { x: number; y: number; z: number };
@@ -53,7 +52,6 @@ export type MachineAddress = {
 	ly: number;
 	lz: number;
 };
-
 
 const HOST_BASE_Y = 8000;
 const HOST_STRIDE = 32;

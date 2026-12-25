@@ -1,4 +1,3 @@
-
 import type { ResizableTypedArray } from "../../Chunk/DataStructures/ResizableTypedArray";
 import type { WorkerInternalMeshData } from "../../Chunk/DataStructures/WorkerInternalMeshData";
 import { POS_SCALE } from "../../Chunk/Worker/ChunkMesherConstants";

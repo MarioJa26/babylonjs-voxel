@@ -1,4 +1,3 @@
-
 import type { WorkerInternalMeshData as WIMD } from "../../Chunk/DataStructures/WorkerInternalMeshData";
 import type { FaceName } from "../../Texture/FaceName";
 

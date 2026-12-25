@@ -165,7 +165,6 @@ export function getLadderSignature(levels: readonly FarTileLevelDef[]): string {
 	return parts.join("");
 }
 
-
 let cachedFarDistance = Number.NaN;
 let cachedInnerRadius = Number.NaN;
 

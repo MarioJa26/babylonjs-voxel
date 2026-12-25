@@ -1,4 +1,3 @@
-
 export const ARMOR_MITIGATION_CAP = 0.6;
 
 export function mitigationForArmorValue(armorValue: number): number {

@@ -19,7 +19,6 @@ const SOUTH = 1 << 1;
 const EAST = 1 << 2;
 const WEST = 1 << 3;
 
-
 const ARM_NORTH: ShapeBox = {
 	min: [0.375, 0, 0],
 	max: [0.625, 1, 0.375],

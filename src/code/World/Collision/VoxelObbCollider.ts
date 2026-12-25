@@ -1,4 +1,3 @@
-
 import {
 	addToScene,
 	createBox,
@@ -358,7 +357,6 @@ export class VoxelObbCollider {
 				centerOffset.x * this.#rotX.z +
 				centerOffset.z * this.#rotZ.z,
 		);
-
 	}
 
 	public dispose(): void {

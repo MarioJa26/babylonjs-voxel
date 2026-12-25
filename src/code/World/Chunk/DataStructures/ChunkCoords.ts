@@ -1,4 +1,3 @@
-
 const COORD_AXIS_BITS = 21n;
 const COORD_AXIS_MASK = (1n << COORD_AXIS_BITS) - 1n;
 const COORD_AXIS_BIAS = 1n << (COORD_AXIS_BITS - 1n);

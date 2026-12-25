@@ -328,7 +328,6 @@ export class ItemSlot implements EventListenerObject {
 		PlayerHud.hideItemTooltip();
 	}
 
-
 	#beginCursorSession(event: MouseEvent): void {
 		if (ItemSlot.#session !== null) return;
 		if (!isUiOpen()) return;

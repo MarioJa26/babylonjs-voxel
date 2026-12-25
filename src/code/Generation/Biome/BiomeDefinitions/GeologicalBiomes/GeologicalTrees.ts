@@ -6,7 +6,6 @@ import type { PlaceBlockFn } from "@/code/Generation/Surface/SurfaceGenerator";
 import type { TreeDefinition } from "../../BiomeTypes";
 import { DIR_X, DIR_Z } from "../../TreeDefinition";
 
-
 function heightHash(worldX: number, worldZ: number, seedAsInt: number): number {
 	return getPositionPRNG(worldX, worldZ, seedAsInt);
 }

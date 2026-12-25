@@ -1,4 +1,3 @@
-
 export interface ServerStatus {
 	online: boolean;
 	name: string;

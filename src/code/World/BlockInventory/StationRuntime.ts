@@ -11,7 +11,6 @@ import {
 import type { StationKind, StationState } from "./StationTypes";
 import { findStationRecipe, isLit, tickStation } from "./StationTypes";
 
-
 const SCAN_RADIUS = 6;
 const SAVE_INTERVAL_SEC = 2;
 

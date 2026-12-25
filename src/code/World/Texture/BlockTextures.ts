@@ -65,7 +65,6 @@ function buildBlockTextures(
 
 	writeDirect(90, 34 & 15, 34 >> 4);
 
-
 	for (let id = 1; id <= Math.min(maxId, MAX_SHAPE_VARIANT_SOURCE_ID); id++) {
 		const atlasIndex = id - 1;
 		const col = atlasIndex & 15;

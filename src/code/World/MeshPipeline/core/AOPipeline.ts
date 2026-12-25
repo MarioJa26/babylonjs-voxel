@@ -1,4 +1,3 @@
-
 import { BLOCK_ID_BITS } from "../../Chunk/DataStructures/BlockEncoding";
 import {
 	FLAG_PARTIAL,

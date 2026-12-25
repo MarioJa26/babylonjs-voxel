@@ -1,4 +1,3 @@
-
 import { emitCustomShapes } from "./CustomShapeEmitter";
 import { VoxelGreedyAdapter } from "./VoxelGreedyAdapter";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";

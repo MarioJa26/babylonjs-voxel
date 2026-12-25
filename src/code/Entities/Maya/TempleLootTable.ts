@@ -16,7 +16,6 @@ import {
 	worldSeedFor,
 } from "@/code/World/Core/WorldContext";
 
-
 const ITEM = {
 	woodenSword: 1000,
 	woodenPickaxe: 1002,

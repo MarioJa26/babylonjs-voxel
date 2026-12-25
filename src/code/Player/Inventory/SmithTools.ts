@@ -1,4 +1,3 @@
-
 import { MaterialTier } from "@/code/Player/Inventory/Materials/MaterialTier";
 import { BlockType } from "@/code/World/Texture/BlockType";
 
@@ -83,7 +82,6 @@ export function isSmithToolBlock(blockId: number): boolean {
 export function smithToolBlocksForKind(kind: SmithToolKind): readonly number[] {
 	return BLOCKS_BY_KIND.get(kind) ?? [];
 }
-
 
 export function wearFromBlockState(blockState: number): number {
 	return blockState & TOOL_WEAR_MASK;

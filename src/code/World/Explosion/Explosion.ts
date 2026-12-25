@@ -86,8 +86,7 @@ function flashScreen(strength: number): void {
 		);
 
 		flashTimer = window.setTimeout(fadeFlashOverlay, 40);
-	} catch {
-	}
+	} catch {}
 }
 
 export function explode(

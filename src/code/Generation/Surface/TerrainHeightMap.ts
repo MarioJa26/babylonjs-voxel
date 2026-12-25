@@ -16,7 +16,6 @@ import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
 import { computeSeedAsInt } from "../WorldSeed";
 import { RiverGenerator } from "./RiverGeneration";
 
-
 const params: GenerationParamsType = GenerationParams;
 
 const CHUNK_LAST_WORLD_OFFSET = CHUNK_SIZE - 1;
@@ -286,7 +285,6 @@ const peaksAndValleysSpline = new Spline([
 	{ t: 1.0, v: 80 },
 ]);
 
-
 const cornerKeyX = new Int32Array(MAX_BIOME_CORNERS);
 const cornerKeyZ = new Int32Array(MAX_BIOME_CORNERS);
 const cornerValid = new Uint8Array(MAX_BIOME_CORNERS);
@@ -297,7 +295,6 @@ const cornerScale = new Float32Array(MAX_BIOME_CORNERS);
 const cornerExp = new Float32Array(MAX_BIOME_CORNERS);
 const cornerPvScale = new Float32Array(MAX_BIOME_CORNERS);
 const cornerErosionScale = new Float32Array(MAX_BIOME_CORNERS);
-
 
 const chunkCacheKeyX = new Int32Array(MAX_CHUNK_CACHE);
 const chunkCacheKeyZ = new Int32Array(MAX_CHUNK_CACHE);
@@ -359,7 +356,6 @@ function getChunkCacheIdx(worldX: number, worldZ: number): number {
 	return idx;
 }
 
-
 const fhcKeyX = new Int32Array(MAX_FINAL_HEIGHT_CACHE);
 const fhcKeyZ = new Int32Array(MAX_FINAL_HEIGHT_CACHE);
 const fhcValue = new Int32Array(MAX_FINAL_HEIGHT_CACHE);
@@ -368,7 +364,6 @@ const fhcValid = new Uint8Array(MAX_FINAL_HEIGHT_CACHE);
 function fhcSlot(x: number, z: number): number {
 	return hash2(x, z, FHC_MASK);
 }
-
 
 const biomeDefaultBase = params.TERRAIN_HEIGHT_BASE;
 const biomeDefaultAmplitude = params.TERRAIN_HEIGHT_AMPLITUDE;
@@ -693,7 +688,6 @@ export function getFinalTerrainHeight(x: number, z: number): number {
 	return result;
 }
 
-
 export type TerrainNoiseGrid = {
 	river: Float32Array;
 	erosion: Float32Array;
@@ -847,7 +841,6 @@ export function getTerrainNoiseDebug(
 		pv: peaksAndValleysNoise(x, z),
 	};
 }
-
 
 export function prefetchChunkCorners(
 	chunkWorldX: number,

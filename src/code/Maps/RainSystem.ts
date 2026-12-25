@@ -23,7 +23,6 @@ import { isCollidableBlock } from "../World/Texture/BlockType";
 import { getEyeLiquid } from "./UnderWaterEffect";
 import { WorldEnvironment } from "./WorldEnvironment";
 
-
 const MAX_DROPS = 1600;
 
 const DROP_WIDTH = 0.055;
@@ -49,7 +48,6 @@ const DROP_RGB_R = 0.5;
 const DROP_RGB_G = 0.64;
 const DROP_RGB_B = 0.78;
 
-
 const MS_TO_SECONDS = 0.001;
 
 const SPEED_MIN_FACTOR = 1 - SPEED_JITTER;
@@ -72,7 +70,6 @@ const TEX_CELL_STRIDE = TEX_CELL_PX * TEX_CHANNELS;
 const INVERSE_TEX_CELL_PX = 1 / TEX_CELL_PX;
 
 const RANDOM_SCALE = 1 / 4294967296;
-
 
 const px = new Float32Array(MAX_DROPS);
 const py = new Float32Array(MAX_DROPS);
@@ -99,7 +96,6 @@ let wasRaining = false;
 let billboard: AxisLockedBillboardSpriteSystem | null = null;
 let sceneRef: SceneContext | null = null;
 
-
 const scratchPos: [number, number, number] = [0, 0, 0];
 const scratchSize: [number, number] = [DROP_WIDTH, DROP_LENGTH];
 const scratchColor: [number, number, number, number] = [0, 0, 0, 0];
@@ -111,7 +107,6 @@ const scratchProps = {
 	color: scratchColor,
 	frame: 0,
 };
-
 
 let rngState = 0x1a2b3c4d;
 
@@ -128,7 +123,6 @@ function nextRandom(): number {
 
 	return x * RANDOM_SCALE;
 }
-
 
 function smoothstep(edge0: number, edge1: number, value: number): number {
 	const t = (value - edge0) / (edge1 - edge0);
@@ -191,7 +185,6 @@ function buildRainTexture(): Uint8Array {
 	return data;
 }
 
-
 export function initRain(engine: EngineContext, scene: SceneContext): void {
 	sceneRef = scene;
 
@@ -247,7 +240,6 @@ export function disposeRain(): void {
 	disposeRainAudio();
 }
 
-
 function getSkyLightByBlock(
 	blockX: number,
 	blockY: number,
@@ -259,7 +251,6 @@ function getSkyLightByBlock(
 function getSkyLight(x: number, y: number, z: number): number {
 	return getSkyLightByBlock(Math.floor(x), Math.floor(y), Math.floor(z));
 }
-
 
 function respawnDrop(index: number): void {
 	const speed =

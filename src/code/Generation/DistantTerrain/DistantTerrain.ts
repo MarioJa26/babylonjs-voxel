@@ -81,7 +81,6 @@ function setUniformBoth(name: string, value: number | Float32Array): void {
 	setShaderUniform(waterMaterial, name, value);
 }
 
-
 function effectiveClipRadius(): number {
 	return (
 		SETTING_PARAMS.RENDER_DISTANCE +
@@ -202,30 +201,7 @@ function createDistantWaterMesh(): Mesh {
 	}
 
 	const indices = new Uint32Array([
-		0,
-		1,
-		2,
-		1,
-		3,
-		2,
-		4,
-		5,
-		6,
-		5,
-		7,
-		6,
-		2,
-		8,
-		4,
-		8,
-		9,
-		4,
-		10,
-		3,
-		11,
-		3,
-		5,
-		11,
+		0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6, 2, 8, 4, 8, 9, 4, 10, 3, 11, 3, 5, 11,
 	]);
 
 	const m = createMeshFromData(
@@ -293,7 +269,6 @@ function createEmptyGridMesh(engine: EngineContext, name: string): Mesh {
 	m.pickable = false;
 	return m;
 }
-
 
 const lightDirScratch = new Float32Array(3);
 const fogInfosScratch = new Float32Array(4);
@@ -430,7 +405,6 @@ function updateUniforms() {
 	}
 }
 
-
 function applyTerrainData(
 	pos: Float32Array,
 	nrm: Float32Array,
@@ -469,7 +443,6 @@ function applyTerrainData(
 		gridResolution,
 	);
 }
-
 
 export async function initDistantTerrain(): Promise<void> {
 	if (initialized) return;

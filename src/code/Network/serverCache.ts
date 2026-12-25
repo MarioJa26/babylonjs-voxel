@@ -1,4 +1,3 @@
-
 import { mpCacheNameForServer } from "../World/Core/WorldContext";
 
 const IDB_WORLD_PREFIX = "b102:worlds:";
@@ -140,8 +139,7 @@ function readStoreStats(
 			const abort = (): void => {
 				try {
 					transaction.abort();
-				} catch {
-				}
+				} catch {}
 			};
 
 			if (signal.aborted) abort();

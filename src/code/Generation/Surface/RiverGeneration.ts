@@ -69,10 +69,6 @@ export class RiverGenerator {
 		worldZ: number,
 		riverNoise: number,
 	): boolean {
-
-
-
-
 		return false;
 	}
 

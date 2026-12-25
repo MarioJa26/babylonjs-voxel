@@ -1,4 +1,3 @@
-
 export const WORLD_ROUTE_PREFIX = "/world/";
 
 export const SERVER_ROUTE_PREFIX = "/server/";

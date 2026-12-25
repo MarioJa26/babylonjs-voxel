@@ -1,4 +1,3 @@
-
 import {
 	CHUNK_SIZE,
 	CHUNK_SIZE2,
@@ -25,7 +24,6 @@ import {
 	OIL_BLOCK_ID,
 	WATER_BLOCK_ID,
 } from "./ChunkMesherConstants";
-
 
 export class DirtySlotSet {
 	private readonly stamps = new Uint8Array(MAX_HEADER_SLOTS);
@@ -76,7 +74,6 @@ export class DirtySlotSet {
 
 const _dirtySlotsScratch = new DirtySlotSet();
 
-
 export const LIGHT_CHUNK_SIZE = CHUNK_SIZE;
 export const LIGHT_CHUNK_SIZE2 = CHUNK_SIZE2;
 export const LIGHT_CHUNK_SIZE3 = CHUNK_SIZE3;
@@ -93,14 +90,12 @@ const RECONCILE_FACES = [
 export const LIGHT_SKY_SHIFT = SKY_LIGHT_SHIFT;
 export const LIGHT_BLOCK_MASK = LIGHT_NIBBLE_MASK;
 
-
 const LIGHT_DIRS_FLAT = new Int8Array([
 	1, 0, 0, 0, 1, 0, -1, 0, 0, 0, -1, 0, 0, 1, 0, 1, 1, 0, 0, -1, 0, 1, -1, 1, 0,
 	0, 1, 2, 1, 0, 0, 0, -1, 2, -1, 0,
 ]);
 const LIGHT_DIR_STRIDE = 6;
 const LIGHT_DIR_COUNT = 6;
-
 
 const BFS_CAPACITY = 65536;
 
@@ -175,7 +170,6 @@ function ensureSeedCapacity(min: number): void {
 	seedLevels = levels;
 	seedCapacity = next;
 }
-
 
 import {
 	FACE_ALL,
@@ -276,7 +270,6 @@ function isTransparent(packed: number, axis: number, dir: number): boolean {
 	const closedMask = getClosedFaceMaskForPacked(packed);
 	return (closedMask & getFaceBit(axis, dir)) === 0;
 }
-
 
 export type ChunkView = {
 	chunkId: bigint;
@@ -458,7 +451,6 @@ function _tryAddNeighbour(
 	}
 }
 
-
 function getViewBlockPackedAt(view: ChunkView, idx: number): number {
 	if (view.isUniform) return view.uniformBlockId;
 	if (!view.block_array) return 0;
@@ -511,7 +503,6 @@ function clearLightByte(view: ChunkView, idx: number, isSky: boolean): boolean {
 	light[idx] = newByte;
 	return true;
 }
-
 
 function processSkyQueue(
 	registry: ChunkViewRegistry,
@@ -833,7 +824,6 @@ function processBlockQueue(
 	}
 }
 
-
 function processRemoveSkyQueue(
 	registry: ChunkViewRegistry,
 	q: LightQueue,
@@ -1082,7 +1072,6 @@ function processRemoveBlockQueue(
 		}
 	}
 }
-
 
 export function lightMutate(
 	registry: ChunkViewRegistry,

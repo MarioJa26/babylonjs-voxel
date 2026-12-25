@@ -1,4 +1,3 @@
-
 import { GLOBAL_VALUES } from "@/code/World/Settings/GLOBAL_VALUES";
 
 const LIGHT_NORMALIZE_MUL = 1 / 15;

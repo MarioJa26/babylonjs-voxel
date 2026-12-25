@@ -244,7 +244,6 @@ export class Chunk {
 		return endMutationScope();
 	}
 
-
 	public static lightHeaderBuffer: SharedArrayBuffer | null = null;
 	public static lightHeaderView: LightHeaderView | null = null;
 	private static _lightHeaderNextSlot = 0;
@@ -399,7 +398,6 @@ export class Chunk {
 		return blockId >= 0 && blockId < 256 ? Chunk._lightEmissionLUT[blockId] : 0;
 	}
 
-
 	constructor(chunkX: number, chunkY: number, chunkZ: number) {
 		this.chunkX = chunkX;
 		this.chunkY = chunkY;
@@ -428,7 +426,6 @@ export class Chunk {
 		this._la32 = null;
 		this._isDarkCached = false;
 	}
-
 
 	get block_array(): Uint8Array | Uint16Array | null {
 		return this._block_array;
@@ -464,7 +461,6 @@ export class Chunk {
 				? (byte & 0xf0) | nibble
 				: (byte & 0x0f) | (nibble << 4);
 	}
-
 
 	public loadFromStorage(
 		blocks: Uint8Array | Uint16Array | null,
@@ -608,7 +604,6 @@ export class Chunk {
 		if (scheduleRemesh) this.scheduleRemesh();
 	}
 
-
 	public getCachedLODMesh(lod: number): CachedLODMesh | null {
 		if (lod < 0 || lod > Chunk.MAX_CACHED_LOD) return null;
 		return this._cachedLODMeshes?.[lod] ?? null;
@@ -735,7 +730,6 @@ export class Chunk {
 			this.setCachedLODMeshParts(lod, opaque, water, cutout);
 		}
 	}
-
 
 	public initializeSunlight(): void {
 		const aboveChunk = this.getNeighbor(0, 1, 0);
@@ -873,7 +867,6 @@ export class Chunk {
 				((level & Chunk.BLOCK_LIGHT_MASK) << Chunk.SKY_LIGHT_SHIFT),
 		);
 	}
-
 
 	public getBlock(lx: number, ly: number, lz: number): number {
 		return unpackBlockId(this.getBlockPacked(lx, ly, lz));
@@ -1159,7 +1152,6 @@ export class Chunk {
 		this.setBlock(localX, localY, localZ, 0);
 	}
 
-
 	public scheduleRemesh(priority = false, includeNeighbors = false): void {
 		if (!this.isLoaded) {
 			return;
@@ -1186,7 +1178,6 @@ export class Chunk {
 		ChunkLifecycle.queueRemesh(this);
 		Chunk.onRequestRemesh?.(this, priority);
 	}
-
 
 	public getNeighbor(dx: number, dy: number, dz: number): Chunk | undefined {
 		if (dx === 1) return this.neighborRefs[0] ?? undefined;
@@ -1244,7 +1235,6 @@ export class Chunk {
 		return this.isModified || this.isLightDirty;
 	}
 
-
 	public computeFaceConnectivity(): number {
 		if (!this._hasVoxelData || this._isUniform) {
 			const mask =
@@ -1287,7 +1277,6 @@ export class Chunk {
 
 		this._la32 = new Uint32Array(light.buffer, light.byteOffset, wordLength);
 	}
-
 
 	public dispose(): void {
 		discardChunkEditState(this);

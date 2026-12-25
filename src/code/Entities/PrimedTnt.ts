@@ -582,8 +582,7 @@ export class PrimedTnt {
 				setShaderTexture(this.#material, "diffuseTexture", atlas);
 				this.#ensureAddedToScene();
 			},
-			() => {
-			},
+			() => {},
 		);
 	}
 

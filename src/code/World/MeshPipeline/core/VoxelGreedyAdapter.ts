@@ -1,4 +1,3 @@
-
 import type { GreedyFaceDescriptor } from "../types/MeshTypes";
 
 import { greedyMesh } from "./GreedyPipeline";

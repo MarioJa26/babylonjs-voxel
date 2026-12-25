@@ -1,4 +1,3 @@
-
 import { DEBUG_ENABLED, debugLog } from "./debugLog";
 
 type AnyFn = (...args: never[]) => unknown;

@@ -1,4 +1,3 @@
-
 import { ColyseusSDK } from "@colyseus/sdk";
 import { PLAYER_SKIN_PATH } from "../Player/Model/PlayerModel";
 import {
@@ -1087,8 +1086,7 @@ export class NetClient {
 			if (generation !== this.roomGeneration) return;
 
 			this.uploadSkin(new Uint8Array(buffer));
-		} catch {
-		}
+		} catch {}
 	}
 
 	getRemotePlayers(): Map<string, RemotePlayer> {

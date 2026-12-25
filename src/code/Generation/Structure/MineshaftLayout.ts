@@ -1,6 +1,5 @@
 import { getPRNGBySeed } from "../NoiseAndParameters/Squirrel13";
 
-
 export const MINESHAFT_GRID = 3;
 
 export const MINESHAFT_LEVELS = 3;
@@ -154,11 +153,9 @@ export type MineshaftLayout = {
 
 export type GroundSampler = (worldX: number, worldZ: number) => number;
 
-
 function hash(shaftId: number, salt: number, seed: number): number {
 	return Math.abs(getPRNGBySeed(shaftId + salt, seed));
 }
-
 
 export function mineshaftCellCenterX(centerX: number, gx: number): number {
 	return centerX + (gx - 1) * MINESHAFT_CELL_PITCH;
@@ -197,7 +194,6 @@ function levelFloorY(surfaceY: number, level: number): number {
 	return surfaceY - MINESHAFT_FIRST_DROP - level * MINESHAFT_LEVEL_DROP;
 }
 
-
 export function resolveMineshaftSite(
 	centerX: number,
 	centerZ: number,
@@ -228,7 +224,6 @@ export function resolveMineshaftSite(
 
 	return { surfaceY, minGroundY, maxGroundY, levelFloors, deepest };
 }
-
 
 function buildOccupancy(shaftId: number, seed: number): boolean[][] {
 	const mask: boolean[][] = [];
@@ -343,7 +338,6 @@ function buildCorridor(
 	};
 }
 
-
 function buildDescentStair(
 	level: number,
 	centerX: number,
@@ -378,7 +372,6 @@ function buildDescentStair(
 		dir: 1,
 	};
 }
-
 
 function buildEntrance(
 	centerX: number,
@@ -444,7 +437,6 @@ function buildEntrance(
 	};
 }
 
-
 function tierForLevel(level: number): MineshaftLootTier {
 	if (level <= 0) return "supply";
 	if (level === 1) return "stores";
@@ -490,7 +482,6 @@ function buildCrates(
 	return kept.map((crate, i) => ({ ...crate, index: i }));
 }
 
-
 export function computeMineshaftSealBox(
 	centerX: number,
 	centerZ: number,
@@ -508,7 +499,6 @@ export function computeMineshaftSealBox(
 		maxY: site.surfaceY + MINESHAFT_ENTRANCE_HEIGHT,
 	};
 }
-
 
 export function buildMineshaftLayout(
 	shaftId: number,

@@ -1,4 +1,3 @@
-
 import "@/style/settings-tabs.css";
 
 export interface SettingsTabDefinition {

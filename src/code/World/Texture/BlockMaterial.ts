@@ -1,4 +1,3 @@
-
 import { isLiquidSourceId } from "../Liquid/LiquidRegistry";
 
 export const VIRTUAL_BLOCK_ID_START = 500;

@@ -51,7 +51,6 @@ import {
 } from "./HeldItemBob";
 import { getRegisteredItemById } from "./ItemRegistry";
 
-
 const FORWARD_DIST = 0.55;
 const RIGHT_DIST = 0.3;
 const DOWN_DIST = 0.3;

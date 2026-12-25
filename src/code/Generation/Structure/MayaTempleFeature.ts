@@ -167,7 +167,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-
 	private emit(
 		layout: MayaTempleLayout,
 		placeBlock: PlaceBlockFn,
@@ -194,7 +193,6 @@ export class MayaTempleFeature implements IWorldFeature {
 	): boolean {
 		return chunkMaxY >= minY && chunkMinY <= maxY;
 	}
-
 
 	private emitPlatform(
 		b: StructureBuilder,
@@ -475,7 +473,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-
 	private emitDungeonSolid(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -605,7 +602,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		}
 	}
 
-
 	private emitDungeonAir(
 		b: StructureBuilder,
 		layout: MayaTempleLayout,
@@ -721,7 +717,6 @@ export class MayaTempleFeature implements IWorldFeature {
 		const hi = Math.max(ramp.y0, ramp.y0 + drop) + RAMP_HEIGHT + 1;
 		return chunkMaxY >= lo && chunkMinY <= hi;
 	}
-
 
 	private emitDungeonDressing(
 		b: StructureBuilder,

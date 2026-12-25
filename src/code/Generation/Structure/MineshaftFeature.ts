@@ -16,7 +16,6 @@ import {
 } from "./MineshaftSeal";
 import { chunkWorldBounds } from "./RegionFeature";
 
-
 export const MINESHAFT_LIGHT_EMITTERS: ReadonlySet<number> = new Set([
 	10, 11, 24, 94,
 ]);
@@ -97,7 +96,6 @@ export class MineshaftFeature implements IWorldFeature {
 
 		this.#write(layout, placeBlock);
 	}
-
 
 	#write(layout: MineshaftLayout, placeBlock: PlaceBlockFn): void {
 		this.#writeCells(layout, placeBlock);
@@ -210,7 +208,6 @@ export class MineshaftFeature implements IWorldFeature {
 		}
 	}
 }
-
 
 function place(
 	placeBlock: PlaceBlockFn,

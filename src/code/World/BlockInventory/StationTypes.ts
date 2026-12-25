@@ -1,6 +1,5 @@
 import { BlockType } from "@/code/World/Texture/BlockType";
 
-
 export type StationKind =
 	| "kiln"
 	| "whetstone"
@@ -279,7 +278,6 @@ export function canProcess(kind: StationKind, itemId: number): boolean {
 	const catchAll = byInput.get(0);
 	return catchAll !== undefined && catchAll.resultId === 0;
 }
-
 
 export interface StationState {
 	kind: StationKind;

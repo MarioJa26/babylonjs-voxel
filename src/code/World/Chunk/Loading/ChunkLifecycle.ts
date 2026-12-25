@@ -1,4 +1,3 @@
-
 export enum ResidencyState {
 	Absent = 0,
 	Scheduled = 1,
@@ -67,7 +66,6 @@ export interface ChunkLifecycleHost extends ChunkLifecycleQueries {
 	dequeueUnload(view: ChunkLifecycleView): void;
 }
 
-
 export function nextResidencyState(
 	from: ResidencyState,
 	transition: ResidencyTransition,
@@ -127,7 +125,6 @@ export function nextMeshState(
 			return null;
 	}
 }
-
 
 export function deriveResidencyState(
 	view: ChunkLifecycleView,
@@ -259,7 +256,6 @@ export function surveyResidencyInvariants(
 	return { count, samples };
 }
 
-
 let activeHost: ChunkLifecycleHost | null = null;
 let activeQueries: ChunkLifecycleQueries | null = null;
 let strict = false;
@@ -332,7 +328,6 @@ function requireHost(): ChunkLifecycleHost {
 }
 
 export const ChunkLifecycle = {
-
 	requestLoad(view: ChunkLifecycleView, request?: LoadRequest): ResidencyState {
 		const host = requireHost();
 		const includeVoxelData =
@@ -454,7 +449,6 @@ export const ChunkLifecycle = {
 		view.rerunRemeshAfterInflight = false;
 		return next;
 	},
-
 
 	markDirty(view: ChunkLifecycleView): MeshState {
 		const cur = deriveMeshState(view, activeQueries ?? undefined);

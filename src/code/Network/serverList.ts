@@ -1,4 +1,3 @@
-
 export interface SavedServer {
 	name: string;
 	url: string;

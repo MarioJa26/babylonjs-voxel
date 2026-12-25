@@ -8,7 +8,6 @@ import {
 } from "./MayaTempleLayout";
 import { computeRegion, type RegionConfig } from "./RegionFeature";
 
-
 export const MAYA_TEMPLE_REGION: RegionConfig = {
 	regionSize: 8,
 	magicA: 582394117,

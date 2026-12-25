@@ -1,4 +1,3 @@
-
 import { BIRD_HIT_HALF, getBirdInstancePool } from "@/code/Entities/Mobs/Bird";
 import {
 	CHICKEN_HIT_HALF,

@@ -4,7 +4,6 @@ import {
 	saveGameSettings,
 } from "@/code/UI/GameSettings";
 
-
 const DEFAULT_AMPLITUDE = 0.5;
 
 const BOB_FORWARD = 0.05;
@@ -75,8 +74,7 @@ function loadPersistedAmplitude(): void {
 			loadGameSettings().heldItemBobAmplitude,
 			DEFAULT_AMPLITUDE,
 		);
-	} catch {
-	}
+	} catch {}
 }
 
 export function getHeldItemBobAmplitude(): number {
@@ -103,8 +101,7 @@ export function setHeldItemBobAmplitude(value: number): void {
 		settings.heldItemBobAmplitude = amplitude;
 
 		saveGameSettings(settings);
-	} catch {
-	}
+	} catch {}
 }
 
 export function computeHeldItemBob(

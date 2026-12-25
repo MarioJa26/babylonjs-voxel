@@ -1,4 +1,3 @@
-
 export const FAR_TILE_Y_OFFSET = 1024;
 
 export const FAR_TILE_MAX_ORIGIN_SLOTS = 1 << 16;

@@ -1,4 +1,3 @@
-
 import { AbandonedCabinFeature } from "./Structure/AbandonedCabinFeature";
 import { AbyssalTempleFeature } from "./Structure/AbyssalTempleFeature";
 import { BadlandsSpireFeature } from "./Structure/BadlandsSpireFeature";

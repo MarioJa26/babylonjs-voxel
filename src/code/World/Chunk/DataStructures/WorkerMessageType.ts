@@ -41,8 +41,6 @@ export const enum WorkerTaskType {
 	SetWorldSeed,
 }
 
-
-
 export interface SerializedLightSeedState {
 	queue: Uint16Array;
 	length: number;
@@ -183,7 +181,6 @@ export type WorkerRequestData =
 	| VoxelRecycleBuffersRequest
 	| SetWorldSeedRequest;
 
-
 export type InitLightSharedRequest = {
 	type: WorkerTaskType.InitLightShared;
 	headerBuffer: SharedArrayBuffer;
@@ -286,7 +283,6 @@ export type LightDirtyMessage = {
 	seq: number;
 	dirtySlots: Uint32Array;
 };
-
 
 export type VoxelRegisterChunkRequest = {
 	type: WorkerTaskType.VoxelRegisterChunk;

@@ -1,4 +1,3 @@
-
 import {
 	FLAG_GREEDY,
 	FLAG_PARTIAL,

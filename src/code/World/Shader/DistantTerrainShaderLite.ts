@@ -8,7 +8,6 @@ import {
 	type Texture2D,
 } from "@/code/Engine";
 
-
 const DEEP_BLUE = `vec3<f32>(0.1, 0.2, 0.4)`;
 const LIGHT_BLUE = `vec3<f32>(0.6, 0.75, 0.95)`;
 const MID_SKY = `vec3<f32>(0.5, 0.7, 0.9)`;
@@ -16,7 +15,6 @@ const DAY_SKY = `vec3<f32>(0.1, 0.3, 0.6)`;
 const BLACK = `vec3<f32>(0.0)`;
 
 const OVERCAST_DAY_COLOR = `vec3<f32>(0.46, 0.49, 0.54)`;
-
 
 const FOG_HELPER_WGSL = `
 fn getAtmosphereColor(heightFactor : f32) -> vec3<f32> {
@@ -55,7 +53,6 @@ fn getSkyboxColor(viewDirY : f32, nightAmount : f32) -> vec3<f32> {
   );
 }
 `;
-
 
 const terrainVertexWGSL = `
 ${FOG_HELPER_WGSL}
@@ -269,7 +266,6 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-
 const waterVertexWGSL = `
 struct VSOut {
   @builtin(position) pos : vec4<f32>,
@@ -432,7 +428,6 @@ fn mainFragment(in : VSOut) -> @location(0) vec4<f32> {
 }
 `;
 
-
 const TERRAIN_UNIFORMS = [
 	{ name: "world", type: "mat4x4<f32>" },
 	{ name: "worldViewProjection", type: "mat4x4<f32>" },
@@ -474,7 +469,6 @@ const DEFAULT_FOG_INFOS: readonly [number, number, number, number] = [
 const DEFAULT_FOG_COLOR: readonly [number, number, number] = [0.6, 0.7, 0.9];
 
 const DEFAULT_FOG_INV_RANGE = 1 / 1000;
-
 
 export interface DistantTerrainMaterialOptions {
 	engine: EngineContext;

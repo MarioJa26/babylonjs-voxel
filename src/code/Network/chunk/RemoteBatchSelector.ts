@@ -1,4 +1,3 @@
-
 export interface RemoteBatchAccess<T> {
 	isLive(chunk: T): boolean;
 	isDesired(chunk: T): boolean;

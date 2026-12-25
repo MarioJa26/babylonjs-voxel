@@ -1,4 +1,3 @@
-
 import { clamp01 } from "../Generation/Caves/CaveCarver";
 import { getPRNGBySeed } from "../Generation/NoiseAndParameters/Squirrel13";
 
@@ -15,7 +14,6 @@ const RAIN_MIN_SEC = 120;
 const RAIN_MAX_SEC = 360;
 
 export const WEATHER_RAMP_SEC = 14;
-
 
 const DEFAULT_SEED = 0x02f6e2b1;
 

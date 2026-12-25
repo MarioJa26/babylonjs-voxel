@@ -8,15 +8,13 @@ function deviceOf(engine: EngineContext): GPUDevice {
 	return (engine as EngineWithDevice)._device;
 }
 
-function ignoreGpuCompletion(): void {
-}
+function ignoreGpuCompletion(): void {}
 
 export function onGpuWorkDone(engine: EngineContext): Promise<void> {
 	return deviceOf(engine)
 		.queue.onSubmittedWorkDone()
 		.then(ignoreGpuCompletion, ignoreGpuCompletion);
 }
-
 
 const GPU_PRESSURE_IDLE_MS = 8;
 

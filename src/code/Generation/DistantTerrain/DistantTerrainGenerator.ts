@@ -43,12 +43,10 @@ function cachedHeight(wx: number, wz: number): number {
 	return getFinalTerrainHeight(wx, wz);
 }
 
-
 export function setRenderDistance(value: number): void {
 	currentRenderDistance = value;
 	farTilesActive = isFarTilesEnabled();
 }
-
 
 export function initSharedBuffers(
 	positionsBuffer: SharedArrayBuffer,
@@ -93,7 +91,6 @@ export function initSharedBuffers(
 	usingSharedBuffers = true;
 	resetTracking();
 }
-
 
 export function generate(
 	centerChunkX: number,
@@ -179,7 +176,6 @@ export function generate(
 	out.centerChunkZ = centerChunkZ;
 }
 
-
 function ensureBuffers(r: number, gStep: number): void {
 	const pos = positions;
 	const nrm = normals;
@@ -242,7 +238,6 @@ export function resetCacheAndTracking(): void {
 	resetTracking();
 }
 
-
 function fullGenerate(
 	gcx: number,
 	gcz: number,
@@ -257,7 +252,6 @@ function fullGenerate(
 		}
 	}
 }
-
 
 function slideArrays(shiftX: number, shiftZ: number): void {
 	const size = rowSize;
@@ -317,7 +311,6 @@ function slideArrays(shiftX: number, shiftZ: number): void {
 	}
 }
 
-
 function regenerateEdges(
 	shiftX: number,
 	shiftZ: number,
@@ -365,7 +358,6 @@ function regenerateEdges(
 	}
 }
 
-
 function rewriteLocalXZ(
 	ccx: number,
 	ccz: number,
@@ -400,7 +392,6 @@ function rewriteLocalXZ(
 		localZ += stepWorld;
 	}
 }
-
 
 function generateVertex(
 	x: number,

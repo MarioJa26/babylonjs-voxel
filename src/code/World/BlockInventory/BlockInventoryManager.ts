@@ -38,8 +38,7 @@ function loadAll(): Map<string, SavedBlockInventory> {
 				allInventories.set(k, v);
 			}
 		}
-	} catch {
-	}
+	} catch {}
 	return allInventories;
 }
 
@@ -51,8 +50,7 @@ function saveAll(): void {
 	}
 	try {
 		localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-	} catch {
-	}
+	} catch {}
 }
 
 export function getBlockInventory(
@@ -147,8 +145,7 @@ export function buildBlockInventorySlots(
 					item.stackSize = savedItem.stackSize;
 					slot.item = item;
 					slot.divItemSlot.appendChild(item.div);
-				} catch {
-				}
+				} catch {}
 			}
 			row.push(slot);
 		}

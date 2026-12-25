@@ -85,15 +85,7 @@ const DEFAULT_BIOME = UNDERGROUND_BIOMES[0];
 const UPPER_MIN = -256;
 const DEEP_MIN = -512;
 
-const BAND_DATA = new Uint8Array([
-	1, 2,
-	0, 0,
-	3, 5,
-	2, 6,
-	0, 0,
-	4, 4,
-	3, 3,
-]);
+const BAND_DATA = new Uint8Array([1, 2, 0, 0, 3, 5, 2, 6, 0, 0, 4, 4, 3, 3]);
 
 export class UndergroundBiomeSelector {
 	private readonly biomeNoise: (x: number, z: number) => number;

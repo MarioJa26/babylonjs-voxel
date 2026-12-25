@@ -38,7 +38,6 @@ import {
 	stationProgress,
 } from "./StationTypes";
 
-
 const STATION_TITLES: Readonly<Record<StationKind, string>> = {
 	kiln: "Kiln",
 	furnace: "Furnace",
@@ -244,7 +243,6 @@ export class StationUi {
 	#onRuntimeChanged = (): void => {
 		if (this.#open) this.#refresh();
 	};
-
 
 	#remoteManager(): RemoteStationManager | null {
 		return Map1.mainPlayer?.networkManager?.stations ?? null;
@@ -580,7 +578,6 @@ export class StationUi {
 		this.#refresh();
 	}
 
-
 	#reload(): void {
 		const pos = this.#pos;
 		if (pos === null) return;
@@ -790,7 +787,6 @@ export class StationUi {
 
 		output.acceptsItem = (): boolean => false;
 	}
-
 
 	#build(): HTMLDivElement {
 		const overlay = document.createElement("div");

@@ -39,14 +39,10 @@ export const MUSHROOM_FIELDS: Biome = {
 
 		if (noiseValue < MAX_NOISE * 0.7) return MINI_MUSHROOM;
 
-		if (noiseValue < MAX_NOISE * 0.8)
-			return TINY_MUSHROOM;
-		if (noiseValue < MAX_NOISE * 0.85)
-			return SMALL_MUSHROOM;
-		if (noiseValue < MAX_NOISE * 0.9)
-			return MEDIUM_MUSHROOM;
-		if (noiseValue < MAX_NOISE * 0.96)
-			return SPHERE_MUSHROOM;
+		if (noiseValue < MAX_NOISE * 0.8) return TINY_MUSHROOM;
+		if (noiseValue < MAX_NOISE * 0.85) return SMALL_MUSHROOM;
+		if (noiseValue < MAX_NOISE * 0.9) return MEDIUM_MUSHROOM;
+		if (noiseValue < MAX_NOISE * 0.96) return SPHERE_MUSHROOM;
 
 		return GIANT_MUSHROOM;
 	},

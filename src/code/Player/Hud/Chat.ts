@@ -80,7 +80,6 @@ export class Chat {
 		this.#chat.dispose();
 	}
 
-
 	#registerCommands(): void {
 		this.#chat.registerCommand("g", (args) => {
 			const gm = this.#parseGamemode(args[0]);

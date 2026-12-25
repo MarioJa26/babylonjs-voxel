@@ -41,7 +41,6 @@ export interface ChunkLodCreationRule {
 	matches(distance: ChunkLodDistance): boolean;
 }
 
-
 export class Lod0ChunkCreationRule implements ChunkLodCreationRule {
 	public readonly lodLevel = 0;
 	public readonly allowsChunkCreation = true;

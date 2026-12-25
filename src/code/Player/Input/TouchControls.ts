@@ -116,7 +116,6 @@ export class TouchControls {
 		document.body.classList.remove("touch-mode");
 	}
 
-
 	#bindJoystick(): void {
 		this.#on<PointerEvent>(this.#joystick, "pointerdown", (event) => {
 			if (this.#joystickPointerId !== null) return;
@@ -171,7 +170,6 @@ export class TouchControls {
 		this.#joystickKeys = next;
 	}
 
-
 	#bindLook(): void {
 		this.#on<PointerEvent>(this.#canvas, "pointerdown", (event) => {
 			if (event.pointerType === "mouse") return;
@@ -197,7 +195,6 @@ export class TouchControls {
 		this.#on<PointerEvent>(this.#canvas, "pointercancel", release);
 	}
 
-
 	async #toggleFullscreen(): Promise<void> {
 		try {
 			if (document.fullscreenElement) {
@@ -205,8 +202,7 @@ export class TouchControls {
 			} else {
 				await document.documentElement.requestFullscreen();
 			}
-		} catch {
-		}
+		} catch {}
 	}
 
 	#walkingButton(button: number, down: boolean): void {

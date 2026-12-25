@@ -11,7 +11,6 @@ import {
 	SETTING_PARAMS,
 } from "@/code/World/Settings/SETTINGS_PARAMS";
 
-
 export interface GameSettings {
 	renderDistance: number;
 	verticalRenderDistance: number;

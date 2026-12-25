@@ -1,4 +1,3 @@
-
 export const MobTypeId = {
 	Chicken: 1,
 	Sheep: 2,
@@ -263,13 +262,7 @@ export function isBirdTypeId(typeId: number): boolean {
 }
 
 export const LEAF_BLOCK_IDS: ReadonlySet<number> = new Set([
-	43,
-	44,
-	74,
-	86,
-	88,
-	89,
-	93,
+	43, 44, 74, 86, 88, 89, 93,
 ]);
 
 export function isNightTimeFraction(fraction: number): boolean {

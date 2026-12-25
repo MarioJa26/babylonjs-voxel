@@ -1,4 +1,3 @@
-
 import { DroppedItem } from "../../Player/Inventory/DroppedItem";
 import { Item } from "../../Player/Inventory/Item";
 import type { NetClient } from "../NetClient";

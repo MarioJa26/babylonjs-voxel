@@ -536,8 +536,7 @@ export class BlockBreakingHandler {
 				this.#player,
 			);
 			if (packedLight !== undefined) dropped?.setInitialLight(packedLight);
-		} catch {
-		}
+		} catch {}
 	}
 
 	#breakBlock(

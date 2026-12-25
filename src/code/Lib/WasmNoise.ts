@@ -1,4 +1,3 @@
-
 import { setNoiseBackend } from "../Generation/NoiseAndParameters/FastNoise/FastNoiseFactory";
 import { createWasmNoiseBackend } from "./WasmKernels";
 
@@ -50,4 +49,3 @@ async function loadWasmNoise(url: string): Promise<boolean> {
 		return false;
 	}
 }
-

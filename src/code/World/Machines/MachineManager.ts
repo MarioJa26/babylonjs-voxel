@@ -8,7 +8,6 @@ import {
 	type MachineRecord,
 } from "./MachineTypes";
 
-
 const STORAGE_KEY = "b102.machines.v1";
 
 export type DrillSpec = { level: number; ticksPerOre: number };
@@ -154,7 +153,6 @@ export function machineKindForBlock(blockId: number): MachineKind | undefined {
 export function isMachineBlock(blockId: number): boolean {
 	return machineKindForBlock(blockId) !== undefined;
 }
-
 
 let allMachines: Map<string, MachineRecord> | null = null;
 
@@ -336,7 +334,6 @@ export function forgetMachine(x: number, y: number, z: number): void {
 		storageDirty = true;
 	}
 }
-
 
 const INDEX_KEY = "b102.machineIndex.v1";
 

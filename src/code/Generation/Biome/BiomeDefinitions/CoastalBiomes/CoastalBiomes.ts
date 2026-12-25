@@ -3,7 +3,6 @@ import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
 import { OAK_TREE } from "../TemperateBiomes/TemperateTrees";
 import { PALM_TREE } from "../TropicalBiomes/TropicalTrees";
 
-
 export const OCEAN: Biome = {
 	id: BIOME_ID.OCEAN,
 	name: "Ocean",

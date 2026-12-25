@@ -30,7 +30,6 @@ const DIRS: [number, number][] = [
 	[0, -1],
 ];
 
-
 function hasClearance(
 	x: number,
 	z: number,
@@ -49,7 +48,6 @@ function hasClearance(
 	}
 	return true;
 }
-
 
 function findWaterSurface(
 	x: number,
@@ -74,7 +72,6 @@ function findWaterSurface(
 	}
 	return null;
 }
-
 
 export function findSurface(
 	x: number,
@@ -108,7 +105,6 @@ export function findSurface(
 	if (!allowWater) return null;
 	return findWaterSurface(x, z, startGroundY, stepUp + 4, stepDown + 8, out);
 }
-
 
 export function findLandSurface(
 	x: number,
@@ -318,7 +314,6 @@ function fallbackSurface(out: SurfaceResult, groundY: number): SurfaceResult {
 	return out;
 }
 
-
 function buildPathInto(outPath: PathWaypoint[], endIndex: number): void {
 	let count = 0;
 	for (let node = endIndex; node !== -1; node = nodeParent[node]) {
@@ -347,7 +342,6 @@ function buildPathInto(outPath: PathWaypoint[], endIndex: number): void {
 		node = nodeParent[node];
 	}
 }
-
 
 export function findPathInto(
 	outPath: PathWaypoint[],

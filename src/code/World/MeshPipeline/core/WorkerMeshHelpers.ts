@@ -43,7 +43,6 @@ export type PaddedGrids = {
 	borderTopStep?: number;
 };
 
-
 const NEIGHBOR_OFFSETS_FLAT: Int8Array = (() => {
 	const table = new Int8Array(26 * 3);
 	for (let ni = 0; ni < 26; ni++) {
@@ -321,7 +320,6 @@ export class MeshBuildSession implements MeshContext {
 			clearPaddedShell(paddedLight, ps, ps2);
 		}
 
-
 		if (!skipBlockFill) {
 			if (uniformFill !== undefined) {
 				let paddedZBase = ps2;
@@ -359,7 +357,6 @@ export class MeshBuildSession implements MeshContext {
 			}
 		}
 
-
 		if (lightArray !== undefined) {
 			let source = 0;
 			let paddedZBase = ps2;
@@ -380,7 +377,6 @@ export class MeshBuildSession implements MeshContext {
 				paddedZBase += ps2;
 			}
 		}
-
 
 		for (let ni = 0, offsetBase = 0; ni < 26; ni++, offsetBase += 3) {
 			const neighbor = neighbors[ni];

@@ -8,7 +8,6 @@ import {
 	generateSlinkyTree,
 } from "../../TreeDefinition";
 
-
 export const OAK_TREE: TreeDefinition = {
 	woodId: 28,
 	leavesId: 2,
@@ -43,7 +42,6 @@ export const OAK_TREE: TreeDefinition = {
 		}
 	},
 };
-
 
 export const MAPLE_TREE: TreeDefinition = {
 	woodId: 28,

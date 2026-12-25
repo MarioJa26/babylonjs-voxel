@@ -110,7 +110,6 @@ export function getGpuExecSnapshot(engine: EngineContext): GpuExecSnapshot {
 	};
 }
 
-
 export interface BucketVisibility {
 	isFarVisible: () => boolean;
 	setFarVisible: (visible: boolean) => void;
@@ -150,8 +149,7 @@ export function getDrawnBucketFaces(
 				farFaces += far.water.faces;
 			}
 		}
-	} catch {
-	}
+	} catch {}
 	return { chunkFaces, farFaces };
 }
 
@@ -278,7 +276,6 @@ export async function runBucketBisect(
 	return phases;
 }
 
-
 interface FrameGraphWithTasks {
 	_tasks?: { name?: string }[];
 }
@@ -309,7 +306,6 @@ export async function measureSceneOverdraw(
 		return `overdraw: failed (${msg})`;
 	}
 }
-
 
 interface SortableBinding {
 	renderable: {

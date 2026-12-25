@@ -107,7 +107,6 @@ const WALK_SPEED_ZERO_EPS = 0.01;
 const WALK_AMP_SNAP_EPS = 0.002;
 const HEAD_PITCH_SNAP_EPS = 0.001;
 
-
 const LANDING_FALL_ARM_SPEED = -3;
 const LANDING_REST_SPEED = -1.5;
 const LANDING_TELEPORT_DY = 8;
@@ -576,8 +575,7 @@ export class RemotePlayerVisual {
 				this.requestFlush();
 				this.syncBillboardIfNeeded(this.player.x, this.player.y, this.player.z);
 			},
-			() => {
-			},
+			() => {},
 		);
 	}
 

@@ -1,4 +1,3 @@
-
 import { Chunk } from "@/code/World/Chunk/Chunk";
 import {
 	getBlockByWorldCoords,
@@ -190,7 +189,6 @@ export function invalidateMachineChunkAt(
 		pendingChunks.push(k);
 	}
 }
-
 
 const hostUnsubscribes = new Map<MachineHost, () => void>();
 const hostAddress: MachineAddress = {

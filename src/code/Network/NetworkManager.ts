@@ -1,4 +1,3 @@
-
 import { playExplosionSound } from "@/code/Audio/TntAudio";
 import type { Vec3 } from "@/code/Engine";
 import { spawnRemotePrimedTnt } from "@/code/Entities/PrimedTnt";
@@ -379,7 +378,6 @@ export class NetworkManager {
 
 			return;
 		}
-
 
 		const camera = this.player.playerCamera.playerCamera;
 

@@ -1,4 +1,3 @@
-
 export const BLOB_MARKER_RAW = 0x00;
 export const BLOB_MARKER_DEFLATE = 0x01;
 

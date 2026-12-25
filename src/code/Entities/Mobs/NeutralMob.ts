@@ -280,7 +280,6 @@ export abstract class NeutralMob extends BaseMob {
 					this.#stateTimer = 1 + Math.random() * 4;
 					this.#pickWanderTarget(pos);
 				}
-
 			}
 		}
 

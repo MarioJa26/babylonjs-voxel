@@ -1,6 +1,4 @@
-
 import { CHUNK_SIZE } from "@/code/Lib/VoxelMath";
-
 
 export const OCTREE_GROUP_SIZE = 4;
 export const OCTREE_GROUP_EXTENT = OCTREE_GROUP_SIZE * CHUNK_SIZE;
@@ -10,7 +8,6 @@ export const OCTREE_ROOT_CELL_SIZE = 1024;
 export const OCTREE_MAX_DEPTH = 3;
 
 const CHILD_COUNT = 8;
-
 
 export interface OctreeGroupLike {
 	groupKey: number;
@@ -32,7 +29,6 @@ export interface OctreeTraverseStats {
 	skippedCulledGroups: number;
 }
 
-
 interface OctreeNode {
 	minX: number;
 	minY: number;
@@ -53,7 +49,6 @@ interface OctreeNode {
 	_insideMask: number;
 }
 
-
 const _roots = new Map<number, OctreeNode>();
 
 let _groupCount = 0;
@@ -71,7 +66,6 @@ const _childArrayPool: (OctreeNode | null)[][] = [];
 const MAX_POOLED_OCTREE_NODES = 1024;
 const MAX_POOLED_CHILD_ARRAYS = 1024;
 
-
 export function getOctreeGroupCount(): number {
 	return _groupCount;
 }
@@ -79,7 +73,6 @@ export function getOctreeGroupCount(): number {
 export function getOctreeRootCount(): number {
 	return _roots.size;
 }
-
 
 export function groupMinX(gridX: number): number {
 	return gridX * OCTREE_GROUP_EXTENT;
@@ -201,7 +194,6 @@ function releaseChildArray(children: (OctreeNode | null)[]): void {
 		_childArrayPool.push(children);
 	}
 }
-
 
 function nodeContainsEye(
 	node: OctreeNode,
@@ -385,7 +377,6 @@ export function aabbInsidePlanes(
 	return true;
 }
 
-
 export function octreeInsert(group: OctreeGroupLike): void {
 	const minX = group.gridX * OCTREE_GROUP_EXTENT;
 	const minY = group.gridY * OCTREE_GROUP_EXTENT;
@@ -500,7 +491,6 @@ export function octreeInsert(group: OctreeGroupLike): void {
 		_pathNodes[index].dirty = true;
 	}
 }
-
 
 export function octreeRemove(group: OctreeGroupLike): void {
 	const minX = group.gridX * OCTREE_GROUP_EXTENT;
@@ -642,7 +632,6 @@ export function octreeRemove(group: OctreeGroupLike): void {
 	}
 }
 
-
 function releaseTree(node: OctreeNode): void {
 	const children = node.children;
 
@@ -724,7 +713,6 @@ export function octreeForEach(visit: (group: OctreeGroupLike) => void): void {
 		_traversalActive = false;
 	}
 }
-
 
 function emitCulledSubtree(
 	root: OctreeNode,
@@ -810,7 +798,6 @@ function emitSubtree(
 		}
 	}
 }
-
 
 export function traverseGroupOctree(
 	packedPlanes: Float32Array,

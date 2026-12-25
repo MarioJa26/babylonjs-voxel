@@ -1,4 +1,3 @@
-
 export interface LodCurrencyView {
 	readonly lodLevel: number;
 	readonly appliedMeshLod: number;

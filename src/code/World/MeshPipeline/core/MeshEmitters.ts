@@ -1,4 +1,3 @@
-
 import type { WorkerInternalMeshData } from "../../Chunk/DataStructures/WorkerInternalMeshData";
 import { emitLodBorderSkirts } from "./LodBorderSkirts";
 import { VoxelPipeline } from "./VoxelPipeline";

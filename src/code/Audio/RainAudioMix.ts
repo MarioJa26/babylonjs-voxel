@@ -1,4 +1,3 @@
-
 export const RAIN_NOISE_SECONDS = 6;
 
 export const RAIN_CROSSFADE_SECONDS = 0.25;
@@ -26,7 +25,6 @@ export const RAIN_OPEN_BUS_GAIN = 1;
 export const RAIN_MUFFLED_BUS_GAIN = 0.55;
 
 export const UNDERWATER_EXPOSURE = 0.2;
-
 
 const SKY_LIGHT_MAX = 15;
 const INVERSE_SKY_LIGHT_MAX = 1 / SKY_LIGHT_MAX;

@@ -1,4 +1,3 @@
-
 export type EquipmentGroup = "armor" | "underarmor" | "necklace" | "ring";
 
 export const ARMOR_SLOT_IDS = ["head", "chest", "legs", "feet"] as const;

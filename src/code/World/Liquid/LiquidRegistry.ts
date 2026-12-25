@@ -1,9 +1,6 @@
-
 import { BlockType } from "../Texture/BlockType";
 
-export type LiquidRenderBucket =
-	| "water"
-	| "cutout";
+export type LiquidRenderBucket = "water" | "cutout";
 
 export interface LiquidReaction {
 	readonly with: LiquidDefinition;
@@ -28,7 +25,6 @@ export interface LiquidDefinition {
 	readonly fogEnd: number;
 	readonly reaction?: LiquidReaction;
 }
-
 
 export const WATER_LIQUID: LiquidDefinition = {
 	key: "water",
@@ -121,7 +117,6 @@ export const LIQUIDS: readonly LiquidDefinition[] = [
 	LAVA_LIQUID,
 	OIL_LIQUID,
 ];
-
 
 const MAX_SOURCE_ID = 1024;
 const VIRTUAL_BLOCK_ID_START = 500;

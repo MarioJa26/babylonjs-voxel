@@ -44,7 +44,6 @@ const DEFAULT_ARROW_ITEM_ID = ARROW_TYPES[0]!.itemId;
 
 const ARROW_SPAWN_OFFSET = 0.3;
 
-
 export const BOW_DRAW_TIME = 0.8;
 
 export const BOW_MIN_DRAW_TIME = 0.2;
@@ -397,7 +396,6 @@ function useFood(player: Player): void {
 		inventory.removeItems(item.itemId, 1);
 	}
 }
-
 
 const EMPTY_BUCKET_ITEM_ID = 1018;
 

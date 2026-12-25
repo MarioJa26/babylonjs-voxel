@@ -1,4 +1,3 @@
-
 import { BIOME_ID } from "../Biome/BiomeTypes";
 import { GenerationParams } from "../NoiseAndParameters/GenerationParams";
 import {
@@ -8,7 +7,6 @@ import {
 } from "./TerrainHeightMap";
 
 export type HeightSampler = (x: number, z: number) => number;
-
 
 const REGION_SIZE = 128;
 const MARGIN = 64;
@@ -46,7 +44,6 @@ function isBogBiome(biomeId: number): boolean {
 	return biomeId === BIOME_ID.PEAT_BOG || biomeId === BIOME_ID.PERMAFROST_BOG;
 }
 
-
 let _trueSurface: HeightSampler | null = null;
 let _influenceRange = 32;
 
@@ -59,7 +56,6 @@ export function configureLakeGeneration(
 	resetLakeCache();
 }
 
-
 const _reach = new Int32Array(PADDED_AREA);
 const _reachStamp = new Uint32Array(PADDED_AREA);
 const _heightScratch = new Int32Array(PADDED_AREA);
@@ -70,7 +66,6 @@ let _stamp = 0;
 
 const NEIGHBOUR_DX = [-1, 1, 0, 0];
 const NEIGHBOUR_DZ = [0, 0, -1, 1];
-
 
 export type LakeBasin = {
 	level: number;
@@ -252,7 +247,6 @@ export function descendToLocalMin(
 	return { x: cx, z: cz, height: ch };
 }
 
-
 type LakeSeed = { x: number; z: number; h2d: number };
 
 function seedHash(regionX: number, regionZ: number, k: number, seed: number) {
@@ -312,7 +306,6 @@ function getSeedPoints(regionX: number, regionZ: number): LakeSeed[] {
 	_seedPointCache.set(key, seeds);
 	return seeds;
 }
-
 
 type LakeRegion = {
 	map: Uint8Array;
@@ -466,7 +459,6 @@ function getRegion(regionX: number, regionZ: number): LakeRegion {
 	_regionCache.set(key, built);
 	return built;
 }
-
 
 export function getLakeWaterLevelAt(x: number, z: number): number {
 	const regionX = Math.floor(x / REGION_SIZE);

@@ -1,4 +1,3 @@
-
 export type WeatherCommandAction = "show" | "rain" | "clear";
 
 export type WeatherCommandDeps = {

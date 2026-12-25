@@ -5,7 +5,6 @@ import { DEAD_TREE } from "../HotBiomes/HotTrees";
 import { OAK_TREE } from "../TemperateBiomes/TemperateTrees";
 import { ICE_SPIKE_COLUMN } from "./ColdTrees";
 
-
 export const TUNDRA: Biome = {
 	id: BIOME_ID.TUNDRA,
 	name: "Tundra",
@@ -53,7 +52,6 @@ export const TUNDRA_MOUNTAINS: Biome = {
 		return null;
 	},
 };
-
 
 export const FROZEN_OCEAN: Biome = {
 	id: BIOME_ID.FROZEN_OCEAN,

@@ -1,4 +1,3 @@
-
 export interface CrosshairVisualOptions {
 	crosshairId: string;
 	crosshairSize: number;

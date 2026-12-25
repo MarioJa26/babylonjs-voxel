@@ -1,4 +1,3 @@
-
 import type { GreedyFaceDescriptor } from "../types/MeshTypes";
 import type { MeshBuildSession } from "./WorkerMeshHelpers";
 

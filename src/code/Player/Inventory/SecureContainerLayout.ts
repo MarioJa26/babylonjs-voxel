@@ -1,4 +1,3 @@
-
 export const SECURE_SLOT_COUNT = 4;
 
 export const SECURE_ROW_BASE = 200;

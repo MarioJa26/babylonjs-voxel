@@ -44,7 +44,6 @@ const CAVE_GRID = 8;
 const _shapeGrid = new Float32Array(GRID_CELLS);
 const _caveGrid = new Float32Array(CAVE_GRID * CAVE_GRID);
 
-
 const shapeNoiseResult = createFastNoise3DWithInstance({
 	seed: 42,
 	frequency: NOISE_FREQ,
@@ -60,7 +59,6 @@ const caveNoiseResult = createFastNoise3DWithInstance({
 });
 caveNoiseResult.instance.SetFractalOctaves(CAVE_OCTAVES);
 const caveNoise = caveNoiseResult.fn;
-
 
 const LAYERS: readonly number[] = [
 	BlockType.TerracottaBlock,

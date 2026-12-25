@@ -11,7 +11,6 @@ import {
 	worldSeedFor,
 } from "@/code/World/Core/WorldContext";
 
-
 export const LOCATE_MAX_DISTANCE = 12_000;
 
 const TELEPORT_ARG = "tp";

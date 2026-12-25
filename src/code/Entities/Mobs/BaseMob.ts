@@ -273,8 +273,7 @@ export abstract class BaseMob implements Mob {
 		return {};
 	}
 
-	use(_player: Player): void {
-	}
+	use(_player: Player): void {}
 
 	dispose(): void {
 		if (this.#isDisposed) return;

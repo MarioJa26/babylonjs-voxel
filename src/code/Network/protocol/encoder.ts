@@ -1,4 +1,3 @@
-
 import { readChatStringsInto } from "@b102/chat/protocol";
 import { deflate } from "../../World/Storage/BlobCompression";
 import type { RemoteChunkData } from "../chunk/RemoteChunkProvider";
@@ -842,7 +841,6 @@ export function decodeWorldConfigInto(
 	return target;
 }
 
-
 const CHUNK_FLAG_UNIFORM = 1 << 0;
 const CHUNK_FLAG_PALETTE = 1 << 1;
 const CHUNK_FLAG_DENSE_U16 = 1 << 2;
@@ -1185,8 +1183,6 @@ export function decodeChunkUnchangedBatchInto(
 	return count;
 }
 
-
-
 export interface DeflatedChunk {
 	chunkX: number;
 	chunkY: number;
@@ -1320,7 +1316,6 @@ export function decodeChunkDataDeflatedBatchEach(
 	return count;
 }
 
-
 export function encodeYawByte(yaw: number): number {
 	const normalized = ((yaw % 360) + 360) % 360;
 	return Math.round((normalized / 360) * 255) & 0xff;
@@ -1338,7 +1333,6 @@ export function decodeYawByte(byte: number): number {
 export function decodePitchByte(byte: number): number {
 	return (byte / 255) * 180 - 90;
 }
-
 
 export function encodeSpawnPosition(
 	x: number,
@@ -1368,7 +1362,6 @@ export function decodeSpawnPositionInto(
 	target.pitch = dec.readFloat32();
 	return target;
 }
-
 
 export function encodeMobSpawn(
 	mobId: number,
@@ -1445,7 +1438,6 @@ export function decodeMobDespawn(buffer: Uint8Array): number {
 	return dec.readUint16();
 }
 
-
 export function encodeMobSpawnRequest(data: MobSpawnRequestData): Uint8Array {
 	const enc = new BinaryEncoder(1 + 1 + 4 * 3);
 	enc.writeUint8(MessageType.MobSpawnRequest);
@@ -1467,7 +1459,6 @@ export function decodeMobSpawnRequestInto(
 	return target;
 }
 
-
 export function encodeMobDamage(data: MobDamageData): Uint8Array {
 	const enc = new BinaryEncoder(1 + 2 + 4);
 	enc.writeUint8(MessageType.MobDamage);
@@ -1484,7 +1475,6 @@ export function decodeMobDamageInto(
 	target.damage = dec.readFloat32();
 	return target;
 }
-
 
 export function encodeMobImpact(data: MobImpactData): Uint8Array {
 	const enc = new BinaryEncoder(1 + 2 + 4 * 4);
@@ -1508,7 +1498,6 @@ export function decodeMobImpactInto(
 	target.fallDistance = dec.readFloat32();
 	return target;
 }
-
 
 export function encodeArrowShoot(data: ArrowTrajectoryData): Uint8Array {
 	return encodeArrowTrajectory(MessageType.ArrowShoot, data);
@@ -1562,7 +1551,6 @@ export function decodeArrowTrajectoryInto(
 	return target;
 }
 
-
 export function encodeExplosion(data: ExplosionData): Uint8Array {
 	const enc = new BinaryEncoder(1 + 4 * 4);
 	enc.writeUint8(MessageType.Explosion);
@@ -1583,7 +1571,6 @@ export function decodeExplosionInto(
 	target.radius = dec.readFloat32();
 	return target;
 }
-
 
 export function encodeExplosionBroadcast(data: ExplosionData): Uint8Array {
 	const enc = new BinaryEncoder(EXPLOSION_BROADCAST_BYTES);
@@ -1612,7 +1599,6 @@ export function decodeExplosionBroadcastInto(
 	return target;
 }
 
-
 export function encodeTntIgnite(data: TntIgniteData): Uint8Array {
 	const enc = new BinaryEncoder(1 + 4 * 5);
 	enc.writeUint8(MessageType.TntIgnite);
@@ -1635,7 +1621,6 @@ export function decodeTntIgniteInto(
 	target.radius = dec.readFloat32();
 	return target;
 }
-
 
 export function encodeItemDrop(data: ItemDropData): Uint8Array {
 	const enc = new BinaryEncoder(1 + 2 + 2 + 4 * 6);
@@ -1771,7 +1756,6 @@ export function decodeItemPickupRejectedInto(
 	target.reason = dec.readUint8();
 	return target;
 }
-
 
 export const MAX_CONTAINER_SLOTS = 64;
 
@@ -1944,7 +1928,6 @@ export function decodeContainerRejectedInto(
 	target.reason = dec.readUint8();
 	return target;
 }
-
 
 export function encodeStationOpen(data: StationOpenData): Uint8Array {
 	const enc = new BinaryEncoder(13);

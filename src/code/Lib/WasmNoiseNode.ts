@@ -1,4 +1,3 @@
-
 import { installWasmNoise } from "./WasmNoise";
 
 export const KERNELS_WASM_PATH = "src/code/wasm/kernels.wasm";

@@ -1,4 +1,3 @@
-
 import { TILE_SIZE } from "@/code/World/Texture/AtlasPacker";
 import { getAtlasTile } from "@/code/World/Texture/BlockTextures";
 

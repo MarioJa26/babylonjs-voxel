@@ -40,7 +40,6 @@ const OPFS_ROOT = "b102";
 const OPFS_WORLDS = "worlds";
 const MULTIPLAYER_SERVER_KEY = "b102.mpServer";
 
-
 const IDB_WORLD_PREFIX = "b102:worlds:";
 const WORLD_LS_PREFIX = "b102.world.";
 
@@ -77,8 +76,7 @@ async function listIndexedDbWorlds(): Promise<string[]> {
 				names.push(db.name.slice(IDB_WORLD_PREFIX.length));
 			}
 		}
-	} catch {
-	}
+	} catch {}
 	return names;
 }
 
@@ -91,8 +89,7 @@ async function listOpfsWorlds(): Promise<string[]> {
 		for await (const [name, handle] of worlds.entries()) {
 			if (handle.kind === "directory") names.push(name);
 		}
-	} catch {
-	}
+	} catch {}
 	return names;
 }
 
@@ -105,8 +102,7 @@ function listLocalStorageWorlds(): string[] {
 			const name = worldNameFromLocalStorageKey(key);
 			if (name !== null) names.push(name);
 		}
-	} catch {
-	}
+	} catch {}
 	return names;
 }
 
@@ -140,8 +136,7 @@ async function deleteWorld(name: string): Promise<void> {
 		const b102 = await root.getDirectoryHandle(OPFS_ROOT);
 		const worlds = await b102.getDirectoryHandle(OPFS_WORLDS);
 		await worlds.removeEntry(name, { recursive: true });
-	} catch {
-	}
+	} catch {}
 
 	await deleteIndexedDbWorld(name);
 
@@ -151,8 +146,7 @@ async function deleteWorld(name: string): Promise<void> {
 			const key = localStorage.key(i);
 			if (key?.startsWith(prefix)) localStorage.removeItem(key);
 		}
-	} catch {
-	}
+	} catch {}
 }
 
 function getRandomWorldName(): string {
@@ -819,7 +813,6 @@ export class MainMenu {
 		this.container.remove();
 	}
 
-
 	private async createWorld(): Promise<void> {
 		const raw = this.nameInput.value;
 		const name = sanitizeWorldName(raw);
@@ -911,7 +904,6 @@ export class MainMenu {
 			button.innerText = "Delete";
 		}
 	}
-
 
 	private normalizeServerUrl(raw: string): string {
 		const trimmed = raw.trim();
@@ -1196,10 +1188,8 @@ export class MainMenu {
 		return row;
 	}
 
-	private addStyles(): void {
-	}
+	private addStyles(): void {}
 }
-
 
 function setStatus(el: HTMLElement, msg: string, isError = false): void {
 	el.innerText = msg;

@@ -30,7 +30,6 @@ function disposeGroupMesh(mesh: Mesh): void {
 	disposePackedMesh(mesh);
 }
 
-
 export interface ChunkMemberData {
 	chunkId: number;
 	chunk: Chunk;
@@ -135,7 +134,6 @@ export class MergedMeshMeta {
 	isMerged = true;
 	__lodLevel = 0;
 }
-
 
 const GROUP_SIZE = 4;
 const MAX_GROUP_MEMBERS = GROUP_SIZE * GROUP_SIZE * GROUP_SIZE;
@@ -289,7 +287,6 @@ const _opaqueFaceCounts = new Uint32Array(MAX_GROUP_MEMBERS);
 const _waterFaceCounts = new Uint32Array(MAX_GROUP_MEMBERS);
 const _cutoutFaceCounts = new Uint32Array(MAX_GROUP_MEMBERS);
 
-
 const FACE_BYTES = 12;
 const FACE_WORDS = 3;
 const MIN_SLOT_FACES = 32;
@@ -346,7 +343,6 @@ interface SlotResult {
 	faces: number;
 }
 
-
 const _slotHolePool: SlotHole[] = [];
 const MAX_POOLED_SLOT_HOLES = 1024;
 
@@ -377,7 +373,6 @@ function clearSlotHoleArray(array: SlotHole[]): void {
 
 	array.length = 0;
 }
-
 
 const _memberDataPool: ChunkMemberData[] = [];
 const MAX_POOLED_MEMBER_DATA = 1024;
@@ -577,7 +572,6 @@ function slotWasteFaces(st: SlotLayerState): number {
 	return sum;
 }
 
-
 const MAX_POOLED_ARRAYS_PER_SIZE = 4;
 const MAX_POOLED_U8_BYTES = 32 * 1024 * 1024;
 
@@ -627,7 +621,6 @@ function releasePooledU8(array: Uint8Array | null): void {
 	_uint8PoolBytes += bytes;
 }
 
-
 function copyFaceBytes(
 	destination: Uint8Array,
 	source: Uint8Array,
@@ -650,7 +643,6 @@ function copyPrefix(
 	destination.set(source.subarray(0, byteCount), 0);
 }
 
-
 function slotClassFor(count: number, maximumFaces: number): number {
 	let size = MIN_SLOT_FACES;
 
@@ -670,7 +662,6 @@ function slotClassFor(count: number, maximumFaces: number): number {
 
 	return size;
 }
-
 
 const _rangePool: MergedFaceRange[] = [];
 const MAX_POOLED_RANGES = 4096;
@@ -877,7 +868,6 @@ function markGroupDirty(group: MergedMeshGroup): void {
 	_requestFlush?.();
 }
 
-
 const _precomputedOffsets = (() => {
 	const offsets = new Float32Array(MAX_GROUP_MEMBERS * 3);
 	for (let i = 0; i < MAX_GROUP_MEMBERS; i++) {
@@ -943,7 +933,6 @@ export function getAllGroups(): MergedMeshGroup[] {
 export function getGroupCount(): number {
 	return groups.size;
 }
-
 
 export function assignChunkToGroup(
 	chunk: Chunk,
@@ -1515,8 +1504,6 @@ export function disposeAll(): void {
 	_statFullExtentUploads = 0;
 }
 
-
-
 function ensureLayerMergedCapacity(
 	group: MergedMeshGroup,
 	kind: 0 | 1 | 2,
@@ -1626,7 +1613,6 @@ function getValidatedFaceCount(
 	return derived;
 }
 
-
 function shrinkGroupLayer(
 	group: MergedMeshGroup,
 	kind: 0 | 1 | 2,
@@ -1735,7 +1721,6 @@ function maybeShrinkGroupLayers(group: MergedMeshGroup): void {
 	shrinkGroupLayer(group, 2, group.cutoutSlots.appendedFaces);
 }
 
-
 function exposeLayerData(
 	vertexData: MergedVertexData | null,
 	backing: Uint8Array,
@@ -1763,7 +1748,6 @@ function exposeLayerData(
 	vertexData.faceCount = faceCount;
 	return vertexData;
 }
-
 
 function newSlotLayerState(): SlotLayerState {
 	return { holes: [], released: [], appendedFaces: 0 };

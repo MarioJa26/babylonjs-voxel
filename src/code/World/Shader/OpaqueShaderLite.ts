@@ -449,7 +449,7 @@ function buildChunkMaterial(
 				: DIFFUSE_ONLY_SAMPLERS,
 		storageBuffers,
 
-		backFaceCulling: isOpaque,
+		backFaceCulling: isOpaque || isCutout,
 
 		needAlphaBlending: isTransparent,
 		needAlphaTesting: isCutout,

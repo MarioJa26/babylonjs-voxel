@@ -1,4 +1,3 @@
-
 export interface Ingredient {
 	itemId: number;
 	count: number;

@@ -1,4 +1,3 @@
-
 import type { TrackedMachine } from "./MachineState";
 import {
 	activeMachines,

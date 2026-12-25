@@ -1,7 +1,5 @@
 import { addVec3InPlace, type Vec3, type Vec4, vec3 } from "@/code/Engine";
 
-
-
 export function vec3Zero(): Vec3 {
 	return vec3(0, 0, 0);
 }

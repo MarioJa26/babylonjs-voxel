@@ -4,7 +4,6 @@ import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
 import { PALM_TREE } from "../TropicalBiomes/TropicalTrees";
 import { BAOBAB_TREE, CACTUS, DEAD_TREE } from "./HotTrees";
 
-
 export const DESERT: Biome = {
 	id: BIOME_ID.DESERT,
 	name: "Desert",
@@ -98,7 +97,6 @@ export const BASALT_DELTAS: Biome = {
 		return DEAD_TREE;
 	},
 };
-
 
 export const BADLANDS: Biome = {
 	id: BIOME_ID.BADLANDS,

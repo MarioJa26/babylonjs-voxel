@@ -147,7 +147,6 @@ export class BeltUi {
 		return inventory[0][this.player.playerHud.selectedHotbarSlot]?.item ?? null;
 	}
 
-
 	#blockAt(x: number, z: number): number {
 		return this.#host !== null
 			? this.#host.getBlockLocal(x, this.#localY, z)

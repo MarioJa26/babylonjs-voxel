@@ -1,4 +1,3 @@
-
 import { getItemMaxStack } from "@/code/Player/Inventory/ItemRegistry";
 import {
 	getBlockInventory,

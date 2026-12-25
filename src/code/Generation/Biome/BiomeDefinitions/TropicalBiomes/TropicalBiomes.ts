@@ -2,7 +2,6 @@ import { GenerationParams } from "../../../NoiseAndParameters/GenerationParams";
 import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
 import { JUNGLE_TREE, MANGROVE_TREE, PALM_TREE } from "./TropicalTrees";
 
-
 export const JUNGLE: Biome = {
 	id: BIOME_ID.JUNGLE,
 	name: "Jungle",
@@ -26,7 +25,6 @@ export const JUNGLE: Biome = {
 		return null;
 	},
 };
-
 
 export const MANGROVE: Biome = {
 	id: BIOME_ID.MANGROVE,

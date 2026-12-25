@@ -1,5 +1,3 @@
-
-
 import {
 	unpackBlockId,
 	unpackBlockState,
@@ -35,7 +33,6 @@ import {
 } from "../../Texture/BlockMaterial";
 import { type BlockShapeInfo, MaterialType } from "../types/MeshTypes";
 
-
 export const FLAG_SOLID = 1 << 0;
 export const FLAG_TRANSPARENT = 1 << 1;
 export const FLAG_PARTIAL = 1 << 2;
@@ -44,7 +41,6 @@ export const FLAG_WATER_GLASS = 1 << 4;
 export const FLAG_CUSTOM_CROSS = 1 << 5;
 export const FLAG_CUSTOM_CROSS_DIAGONAL = 1 << 6;
 export const FLAG_CUSTOM_FENCE = 1 << 7;
-
 
 const DENSE_CACHE_SIZE = 1 << 16;
 const DENSE_CACHE_MASK = DENSE_CACHE_SIZE - 1;
@@ -73,7 +69,6 @@ function canUseDenseCache(packed: number): boolean {
 	return packed >= 0 && packed <= DENSE_CACHE_MASK;
 }
 
-
 const GLASS_BLOCK_IDS = new Set([60, 61]);
 export const GLASS_ID_LUT = (() => {
 	const lut = new Uint8Array(2048);
@@ -94,7 +89,6 @@ export function isGlassBlock(blockId: number): boolean {
 	}
 	return isGlassBlockId(id);
 }
-
 
 const TINT_BUCKET_LUT_SIZE = 2048;
 const TINT_BUCKET_LUT: Uint8Array = new Uint8Array(TINT_BUCKET_LUT_SIZE).fill(
@@ -153,6 +147,14 @@ for (const id of [WATER_BLOCK_ID, LAVA_BLOCK_ID, OIL_BLOCK_ID, 60, 61]) {
 	}
 }
 MATERIAL_TYPE_LUT[FIRE_BLOCK_ID] = MaterialType.Cutout;
+for (const id of [64, 66, 91]) {
+	MATERIAL_TYPE_LUT[id] = MaterialType.Cutout;
+	for (const virtualId of getVirtualBlockIdsForSource(id)) {
+		if (virtualId >= 0 && virtualId < MATERIAL_TYPE_LUT_SIZE) {
+			MATERIAL_TYPE_LUT[virtualId] = MaterialType.Cutout;
+		}
+	}
+}
 
 export function getMaterialType(blockId: number): MaterialType {
 	if (typeof blockId !== "number" || !Number.isFinite(blockId)) {
@@ -173,10 +175,16 @@ export function getMaterialType(blockId: number): MaterialType {
 	) {
 		return MaterialType.WaterOrGlass;
 	}
-	if (source === FIRE_BLOCK_ID) return MaterialType.Cutout;
+	if (
+		source === FIRE_BLOCK_ID ||
+		source === 64 ||
+		source === 66 ||
+		source === 91
+	) {
+		return MaterialType.Cutout;
+	}
 	return MaterialType.Default;
 }
-
 
 const EPS = 1e-6;
 
@@ -545,7 +553,6 @@ export const ENTRY_IS_CUBE = FIC_ISCUBE;
 export function getFullBlockEntry(packed: number): number {
 	return getEntry(packed);
 }
-
 
 export function getCachedFlagsAndId(packed: number): number {
 	return getEntry(packed) & (FIC_FLAGS_MASK | FIC_ID_MASK);

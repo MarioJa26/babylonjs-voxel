@@ -1,4 +1,3 @@
-
 import { MeshEmitters } from "../../MeshPipeline/core/MeshEmitters";
 import {
 	createEmptyWorkerInternalMeshData,
@@ -56,7 +55,6 @@ const _pendingMetadata = new Map<
 >();
 
 const _voxelRegistrations = new Map<bigint, VoxelRegistration>();
-
 
 const NEIGHBOR_DX = new Int8Array(26);
 const NEIGHBOR_DY = new Int8Array(26);
@@ -126,7 +124,6 @@ function presenceFromMask(mask: number): (Uint16Array | undefined)[] {
 	_presenceMaskCache.set(normalizedMask, presence);
 	return presence;
 }
-
 
 function createVoxelRegistration(args: {
 	blockSAB?: SharedArrayBuffer | null;
@@ -254,7 +251,6 @@ function unregisterVoxel(chunkX: number, chunkY: number, chunkZ: number): void {
 	_voxelRegistrations.delete(key);
 	_pendingChannelData.delete(key);
 	_pendingMetadata.delete(key);
-
 }
 
 function _handleVoxelUnregister(req: VoxelUnregisterChunkRequest): void {
@@ -303,7 +299,6 @@ function _handleVoxelUpdateBuffers(req: VoxelUpdateChunkBuffersRequest): void {
 		}),
 	);
 }
-
 
 function extractBlockBorder(
 	reg: VoxelRegistration,
@@ -530,7 +525,6 @@ function buildNeighborArrays(
 	}
 }
 
-
 type DecodedBlocksEntry = {
 	generation: number;
 	blockRevision: number;
@@ -730,7 +724,6 @@ function givePooledMeshBuffer(buf: Uint8Array): void {
 	_recyclePoolCount++;
 }
 
-
 function copyMeshBytes(
 	source: Uint8Array,
 	target: Uint8Array,
@@ -836,7 +829,6 @@ function postMeshResponse(
 	if (water) _meshShellPool.push(water);
 	if (cutout) _meshShellPool.push(cutout);
 }
-
 
 self.onmessage = (event: MessageEvent<VoxelWorkerRequest>): void => {
 	const data = event.data;

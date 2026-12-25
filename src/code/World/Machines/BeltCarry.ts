@@ -1,4 +1,3 @@
-
 import { BlockType } from "@/code/World/Texture/BlockType";
 import {
 	beltFacingForBlock,

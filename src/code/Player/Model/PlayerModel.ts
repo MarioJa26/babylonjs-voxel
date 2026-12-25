@@ -81,7 +81,6 @@ export function setRigHeldItemTransform(
 	item.rotation.set(theta, yaw, 0);
 }
 
-
 const RIG_VERTEX_WGSL = `
 struct VSOut {
     @builtin(position) pos : vec4<f32>,
@@ -227,7 +226,6 @@ export const PLAYER_SKIN_PATH = "/texture/player/skin.png";
 
 export const PLAYER_LIGHT_SAMPLE_Y_OFFSET = 0.5;
 
-
 type UvRect = readonly [u0: number, v0: number, u1: number, v1: number];
 
 interface UvSet {
@@ -276,7 +274,6 @@ const ARM_L_UV = createLimbUv(32, 48);
 const ARM_R_UV = createLimbUv(40, 16);
 const LEG_L_UV = createLimbUv(16, 48);
 const LEG_R_UV = createLimbUv(0, 16);
-
 
 type PartMeta = readonly [partId: number, pivotY: number, swingSign: number];
 
@@ -708,7 +705,6 @@ export function buildFloorSlabData(
 	return toMeshData(output);
 }
 
-
 export function createPlayerRigMesh(
 	engine: EngineContext,
 	name: string,
@@ -770,8 +766,7 @@ export function loadPlayerSkin(engine: EngineContext): Promise<Texture2D> {
 	return promise;
 }
 
-function ignoreError(): void {
-}
+function ignoreError(): void {}
 
 const REST_ANIM: readonly number[] = [0, 0, 1, 1];
 
@@ -823,7 +818,6 @@ export function applyRigSkin(
 			}
 		});
 }
-
 
 const WHITE_LIGHT_COLOR: readonly [number, number, number] = [1, 1, 1];
 
@@ -941,7 +935,6 @@ function setRigSunUniforms(material: ShaderMaterial): void {
 	setShaderUniform(material, "sunLightIntensity", sun.intensity);
 	setShaderUniform(material, "brightness", SETTING_PARAMS.BRIGHTNESS);
 }
-
 
 export const WALK_STRIDE_FACTOR = 1.8;
 

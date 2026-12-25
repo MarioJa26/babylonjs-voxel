@@ -1,4 +1,3 @@
-
 function isDebugEnabled(): boolean {
 	if (typeof process !== "undefined" && typeof process.env !== "undefined") {
 		const v = process.env.DEBUG;

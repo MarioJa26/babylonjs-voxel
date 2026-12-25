@@ -820,7 +820,6 @@ export function createMeshFromData(
 		return;
 	}
 
-
 	assignChunkToGroup(chunk, opaqueMeshData, waterMeshData, cutoutMeshData);
 }
 

@@ -478,7 +478,6 @@ export class ChunkWorker {
 		this.terrain().postMessage(message);
 	}
 
-
 	public initWorkerChannel(port: MessagePort): void {
 		this.terrain().postMessage(
 			{ type: WorkerTaskType.InitWorkerChannel, port },
@@ -674,7 +673,6 @@ export class ChunkWorker {
 		msg.seq = req.seq;
 		this.terrain().postMessage(msg, [req.seedQueue.buffer]);
 	}
-
 
 	public postVoxelRegisterChunk(req: {
 		chunkId: bigint;

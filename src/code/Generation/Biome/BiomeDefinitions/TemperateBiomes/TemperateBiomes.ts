@@ -12,7 +12,6 @@ import {
 	TEMPERATE_RAINFOREST_TREE,
 } from "./TemperateTrees";
 
-
 export const FOREST: Biome = {
 	id: BIOME_ID.FOREST,
 	name: "Forest",
@@ -235,7 +234,6 @@ export const GRASS_LAND: Biome = {
 		return null;
 	},
 };
-
 
 export const TEMPERATE_RAINFOREST: Biome = {
 	id: BIOME_ID.TEMPERATE_RAINFOREST,

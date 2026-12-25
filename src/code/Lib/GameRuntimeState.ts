@@ -1,4 +1,3 @@
-
 let _isInCave = false;
 
 type CaveStateListener = (inCave: boolean) => void;
@@ -43,7 +42,6 @@ export const enum UiFocus {
 const _openUi = new Set<UiFocus>();
 
 let _onAllUiClosed: (() => void) | null = null;
-
 
 type UiFocusListener = (uiOpen: boolean, paused: boolean) => void;
 

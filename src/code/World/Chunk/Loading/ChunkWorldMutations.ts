@@ -164,12 +164,12 @@ function fillMutationContext(
 	return ctx;
 }
 
+const max = Chunk.SIZE - 1;
 function isBoundaryLocalCoord(
 	localX: number,
 	localY: number,
 	localZ: number,
 ): boolean {
-	const max = Chunk.SIZE - 1;
 	return (
 		localX === 0 ||
 		localY === 0 ||
@@ -206,7 +206,7 @@ export class ChunkWorldMutations {
 	): BlockAndStateLoadedOut {
 		const coords = resolveCoords(worldX, worldY, worldZ);
 		const chunk = coords.chunk;
-		if (chunk && chunk.isLoaded && chunk.hasVoxelData) {
+		if (chunk?.isLoaded && chunk.hasVoxelData) {
 			out.blockId = chunk.getBlock(coords.localX, coords.localY, coords.localZ);
 			out.blockState = chunk.getBlockState(
 				coords.localX,

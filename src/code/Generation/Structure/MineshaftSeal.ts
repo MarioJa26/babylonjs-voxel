@@ -9,7 +9,6 @@ import {
 } from "./MineshaftLayout";
 import { computeRegion, type RegionConfig } from "./RegionFeature";
 
-
 export const MINESHAFT_REGION: RegionConfig = {
 	regionSize: 6,
 	magicA: 472348763,

@@ -1,4 +1,3 @@
-
 export interface ChunkPriorityContext {
 	playerX: number;
 	playerY: number;

@@ -3,7 +3,6 @@ import { GenerationParams } from "../../../NoiseAndParameters/GenerationParams";
 import { BIOME_ID, type Biome, type TreeDefinition } from "../../BiomeTypes";
 import { CONIFER_TREE } from "./MountainTrees";
 
-
 export const ALPINE_MEADOW: Biome = {
 	id: BIOME_ID.ALPINE_MEADOW,
 	name: "Alpine_Meadow",

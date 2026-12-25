@@ -1,10 +1,11 @@
-
 export const CHUNK_SIZE = 32;
 
 export const CHUNK_SHIFT = 5;
 
 if (CHUNK_SIZE <= 0 || (CHUNK_SIZE & (CHUNK_SIZE - 1)) !== 0) {
-	throw new Error(`CHUNK_SIZE must be a positive power of two, got ${CHUNK_SIZE}`);
+	throw new Error(
+		`CHUNK_SIZE must be a positive power of two, got ${CHUNK_SIZE}`,
+	);
 }
 if (CHUNK_SHIFT !== Math.log2(CHUNK_SIZE)) {
 	throw new Error("CHUNK_SHIFT must equal log2(CHUNK_SIZE)");
@@ -56,7 +57,6 @@ export function idx2(x: number, z: number, size: number): number {
 export function chunkColumnIndex(x: number, z: number): number {
 	return x + z * CHUNK_SIZE;
 }
-
 
 export const LIGHT_NIBBLE_SHIFT = 4;
 

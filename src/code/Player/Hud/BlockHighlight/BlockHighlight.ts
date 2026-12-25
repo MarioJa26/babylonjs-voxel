@@ -91,7 +91,6 @@ export class BlockHighlight {
 		this.#currentHit = hit;
 	}
 
-
 	#update(): void {
 		const hit = this.#currentHit;
 		const visible = hit !== null;
@@ -120,7 +119,6 @@ export class BlockHighlight {
 			this.#prevDynamicContext = hit.dynamicContext;
 		}
 	}
-
 
 	#ensureShape(blockId: number, blockState: number): void {
 		if (
@@ -186,7 +184,6 @@ export class BlockHighlight {
 		this.#mesh.parent = null;
 		this.#mesh.position.set(hit.x, hit.y, hit.z);
 	}
-
 
 	#createMesh(name: string, geo: BoxesGeometry): Mesh {
 		const mesh = createMeshFromData(

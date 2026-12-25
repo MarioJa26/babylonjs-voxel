@@ -1,4 +1,3 @@
-
 import { type Recipe, Recipes } from "@/code/Player/Crafting/CraftingManager";
 import {
 	getDroppedBlockId,

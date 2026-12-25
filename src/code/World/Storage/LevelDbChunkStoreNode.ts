@@ -1,4 +1,3 @@
-
 export async function openLevelDb(dbPath: string): Promise<any> {
 	const { Level } = await import("level");
 	const { existsSync, mkdirSync } = await import("node:fs");

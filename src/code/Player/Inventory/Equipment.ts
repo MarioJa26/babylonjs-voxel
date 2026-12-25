@@ -16,7 +16,6 @@ import { getRegisteredItemById } from "./ItemRegistry";
 import { ItemSlot } from "./ItemSlot";
 import type { SavedEquipmentState } from "./Types/InventoryTypes";
 
-
 const EQUIPMENT_ROW_BASE = 100;
 
 export type { EquipmentGroup };
@@ -68,7 +67,6 @@ export class Equipment {
 		return true;
 	}
 
-
 	public get armorValue(): number {
 		let total = 0;
 
@@ -90,7 +88,6 @@ export class Equipment {
 	public get mitigation(): number {
 		return mitigationForArmorValue(this.armorValue);
 	}
-
 
 	public getSavedState(): SavedEquipmentState {
 		const slots: { id: string; itemId: number; durability?: number }[] = [];

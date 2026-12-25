@@ -1,4 +1,3 @@
-
 import type { MachineHost } from "./MachineHost";
 import { type MachineKind, type MachineRecord, packPos } from "./MachineTypes";
 
@@ -56,7 +55,6 @@ export const tracked = new Map<number, TrackedMachine>();
 export const key = packPos;
 
 export const activeMachines: TrackedMachine[] = [];
-
 
 let beltTopologyDirty = true;
 let powerStructureDirty = true;

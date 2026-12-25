@@ -21,7 +21,6 @@ export class Crosshair {
 		this.#highlight.setHit(hit);
 	}
 
-
 	setCrosshair(id: string): void {
 		this.#ui.setCrosshair(id);
 	}

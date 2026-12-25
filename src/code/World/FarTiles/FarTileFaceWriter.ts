@@ -8,9 +8,7 @@ export class FaceWriter {
 	public constructor(initialFaceCapacity = 4096) {
 		const capacity = Math.floor(initialFaceCapacity);
 
-		this.faces = new Uint32Array(
-			(capacity > 0 ? capacity : 1) << 2,
-		);
+		this.faces = new Uint32Array((capacity > 0 ? capacity : 1) << 2);
 	}
 
 	public emit(

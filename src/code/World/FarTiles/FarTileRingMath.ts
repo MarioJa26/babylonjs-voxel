@@ -1,4 +1,3 @@
-
 export const FAR_TILE_UNLOAD_MARGIN_CHUNKS = 16;
 
 export interface FarTileWindow {
@@ -53,7 +52,6 @@ export function tileChebyshevDistanceChunks(
 	return dx > dz ? dx : dz;
 }
 
-
 export const FAR_TILE_KEY_LEVEL_BITS = 4;
 export const FAR_TILE_MAX_LEVEL_INDEX = 2 ** FAR_TILE_KEY_LEVEL_BITS - 1;
 export const FAR_TILE_KEY_AXIS_BITS = 24;
@@ -91,7 +89,6 @@ export function farTileKeyTileZ(key: number): number {
 		FAR_TILE_KEY_AXIS_SIZE
 	);
 }
-
 
 export function farTileRingTileCount(
 	innerChunks: number,

@@ -1,4 +1,3 @@
-
 export class IdleWorkerTracker {
 	private indices: number[] = [];
 

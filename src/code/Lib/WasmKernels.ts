@@ -8,7 +8,6 @@ import type {
 	RotationType3D,
 } from "../Generation/NoiseAndParameters/FastNoise/FastNoiseLite";
 
-
 export const NOISE_TYPE_OPEN_SIMPLEX_2 = 1;
 
 export function transformTypeFor(

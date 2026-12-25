@@ -1,4 +1,3 @@
-
 import { createWorldFeatures } from "../WorldFeatures";
 import type { IWorldFeature } from "./IWorldFeature";
 

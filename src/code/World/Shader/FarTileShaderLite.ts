@@ -10,7 +10,6 @@ import {
 	type Texture2D,
 } from "@/code/Engine";
 
-
 const FOG_HELPER_WGSL = `
 fn ftAtmosphereColor(heightFactor : f32) -> vec3<f32> {
     let sun = shaderUniforms.sunLightIntensity;
@@ -54,7 +53,6 @@ fn ftSkyboxColor(
     );
 }
 `;
-
 
 const FACE_EXPAND_WGSL = `
 const FAR_TILE_Y_OFFSET : f32 = 1024.0;
@@ -164,7 +162,6 @@ fn axisBases(axis : u32) -> AxisBasis {
 }
 `;
 
-
 const FRUSTUM_CULL_WGSL = `
 fn ftFrustumCulled(
     center : vec3<f32>,
@@ -209,7 +206,6 @@ fn ftFrustumCulled(
     return false;
 }
 `;
-
 
 const terrainVertexWGSL = `
 ${FACE_EXPAND_WGSL}
@@ -433,7 +429,6 @@ fn mainFragment(
 }
 `;
 
-
 const waterVertexWGSL = `
 ${FACE_EXPAND_WGSL}
 ${FOG_HELPER_WGSL}
@@ -653,7 +648,6 @@ fn mainFragment(
 }
 `;
 
-
 const TERRAIN_UNIFORMS = [
 	{ name: "world", type: "mat4x4<f32>" },
 	{ name: "worldViewProjection", type: "mat4x4<f32>" },
@@ -698,7 +692,6 @@ const DEFAULT_FOG_INFOS: readonly [number, number, number, number] = [
 const DEFAULT_FOG_COLOR: readonly [number, number, number] = [0.6, 0.7, 0.9];
 
 const DEFAULT_FOG_INV_RANGE = 1 / 1000;
-
 
 export interface FarTileMaterialOptions {
 	engine: EngineContext;
