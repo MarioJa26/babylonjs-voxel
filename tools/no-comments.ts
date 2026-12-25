@@ -486,6 +486,32 @@ function main(): number {
 		return 0;
 	}
 
+	if (args[0] === "--strip") {
+		// Bulk R5 deletion: remove every non-directive comment under the given
+		// roots, in place. Safe for typechecking (comments are never
+		// load-bearing). Re-run --emit-baseline afterwards.
+		const targets = args.slice(1);
+		const roots = targets.length > 0 ? targets : ["src"];
+		let totalRemoved = 0;
+		let filesStripped = 0;
+		for (const root of roots) {
+			const files = statSync(root).isDirectory() ? collectFiles(root) : [root];
+			for (const file of files) {
+				const src = readFileSync(file, "utf8");
+				const { code, removed } = stripComments(src);
+				if (code !== src) {
+					writeFileSync(file, code);
+					filesStripped++;
+				}
+				totalRemoved += removed;
+			}
+		}
+		console.log(
+			`no-comments: stripped ${totalRemoved} comment(s) from ${filesStripped} file(s)`,
+		);
+		return 0;
+	}
+
 	if (args[0] === "--check") {
 		const targets = args.slice(1);
 		const roots = targets.length > 0 ? targets : ["src"];
