@@ -29,8 +29,8 @@ import {
  * holding position.
  */
 
-/** Default bob amplitude: 1 is the full effect. */
-const DEFAULT_AMPLITUDE = 1;
+/** Default bob amplitude: 0.5 (50%); 1 is the full effect. */
+const DEFAULT_AMPLITUDE = 0.5;
 
 /** Peak forward/back travel at amplitude 1, in meters. */
 const BOB_FORWARD = 0.05;

@@ -103,7 +103,7 @@ const DEFAULTS: GameSettings = {
 	crosshairColor: DEFAULT_CROSSHAIR_OPTIONS.crosshairColor,
 	crosshairVisible: DEFAULT_CROSSHAIR_OPTIONS.crosshairVisible,
 	hitmarkerEnabled: DEFAULT_CROSSHAIR_OPTIONS.hitmarkerEnabled,
-	heldItemBobAmplitude: 1,
+	heldItemBobAmplitude: 0.5,
 	brightness: SETTING_PARAMS.BRIGHTNESS,
 	lodOffsets: {},
 	distantRenderDistance: SETTING_PARAMS.DISTANT_RENDER_DISTANCE,

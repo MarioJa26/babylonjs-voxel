@@ -1,8 +1,8 @@
 diff --git a/node_modules/@babylonjs/lite/index.d.ts b/node_modules/@babylonjs/lite/index.d.ts
-index 06785f1..e4a941f 100644
+index 1811b39..c9253af 100644
 --- a/node_modules/@babylonjs/lite/index.d.ts
 +++ b/node_modules/@babylonjs/lite/index.d.ts
-@@ -16089,6 +16089,16 @@ declare const storageBufferBrand: unique symbol;
+@@ -16996,6 +16996,16 @@ export declare interface StorageBufferClear {
   *  Writable/vertex/index/indirect allocations keep no CPU mirror and require recreation after device loss. */
  export declare interface StorageBufferOptions {
      readonly label?: string;
@@ -208,7 +208,7 @@ index 12a18f9..7ac0d35 100644
  			}
  		}
 diff --git a/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js b/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js
-index dc3d437..0b49c05 100644
+index 7516da9..cd3783f 100644
 --- a/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js
 +++ b/node_modules/@babylonjs/lite/lib/resource/storage-buffer.js
 @@ -11,7 +11,17 @@ import { createMappedBuffer } from "./mapped-buffer.js";
@@ -229,10 +229,10 @@ index dc3d437..0b49c05 100644
 +	}
  	const isByteLength = typeof source === "number";
  	const requested = isByteLength ? source : source.byteLength;
- 	if (!Number.isSafeInteger(requested) || requested < 0) ThrowLiteError(859, requested);
+ 	if (!Number.isSafeInteger(requested) || requested < 0) ThrowLiteError(902, requested);
 @@ -19,8 +29,14 @@ function createStorageBuffer(engine, source, labelOrOptions) {
  	const maxBufferSize = engine._device.limits.maxBufferSize;
- 	if (!Number.isSafeInteger(byteLength) || byteLength > maxBufferSize) ThrowLiteError(860, byteLength, maxBufferSize);
+ 	if (!Number.isSafeInteger(byteLength) || byteLength > maxBufferSize) ThrowLiteError(903, byteLength, maxBufferSize);
  	const usage = BU.STORAGE | (vertex ? BU.VERTEX : 0) | (index ? BU.INDEX : 0) | (indirect ? BU.INDIRECT : 0) | (writable ? BU.COPY_SRC : 0);
 -	const bytes = usage === BU.STORAGE ? new Uint8Array(byteLength) : null;
 -	if (bytes && !isByteLength) bytes.set(new Uint8Array(source.buffer, source.byteOffset, source.byteLength));
