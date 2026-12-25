@@ -1,5 +1,5 @@
 #!/usr/bin/env tsx
-import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
 type Comment = {
@@ -42,6 +42,12 @@ const KEYWORDS_BEFORE_REGEX = new Set([
 	"yield",
 	"await",
 ]);
+
+// Phrases that mark comments as history/narration (R5: delete) or as
+// unenforced invariants (R1-R4: convert). --check reports them so they are
+// findable without grepping.
+const RED_FLAG_RE =
+	/\bTODO\b|\bFIXME\b|\bHACK\b|\bXXX\b|\bmust never\b|\bmakes sure\b|\bpreviously\b|\bformerly\b|\bused to\b|\binstead of\b|\bwere previously\b|\bretained for\b|\bno longer\b|\boriginally\b/i;
 
 function regexAllowed(prevSig: string): boolean {
 	if (prevSig === "") return true;
@@ -259,13 +265,14 @@ function collectFiles(root: string): string[] {
 	return found;
 }
 
-function checkSource(src: string): Array<{ line: number; text: string }> {
+function checkSource(src: string): Array<{ line: number; text: string; flagged: boolean }> {
 	const comments: Comment[] = [];
 	scanComments(src, (c) => comments.push(c));
 	const bad = comments.filter((c) => !isDirectiveComment(c) && !isLabelComment(c));
 	return bad.map((c) => ({
 		line: src.slice(0, c.start).split("\n").length,
 		text: c.text.replace(/\s+/g, " ").slice(0, 80),
+		flagged: RED_FLAG_RE.test(c.text),
 	}));
 }
 
@@ -379,9 +386,92 @@ function selftest(): number {
 	return failed === 0 ? 0 : 1;
 }
 
+// Counts the same comments --check reports (non-directive, non-label), so the
+// baseline and the final zero-gate agree.
+function countFileComments(file: string): number {
+	return checkSource(readFileSync(file, "utf8")).length;
+}
+
+function emitBaseline(roots: string[]): number {
+	const files = new Map<string, number>();
+	for (const root of roots) {
+		const list = statSync(root).isDirectory() ? collectFiles(root) : [root];
+		for (const file of list) {
+			const rel = relative(process.cwd(), file);
+			files.set(rel, countFileComments(file));
+		}
+	}
+	const sorted = [...files.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+	const payload = {
+		generated: new Date().toISOString(),
+		total: sorted.reduce((s, [, n]) => s + n, 0),
+		files: Object.fromEntries(sorted),
+	};
+	writeFileSync("tools/no-comments-baseline.json", JSON.stringify(payload, null, "\t") + "\n");
+	console.log(
+		`no-comments: baseline written, ${sorted.length} file(s), ${payload.total} comment(s)`,
+	);
+	return 0;
+}
+
+function checkBaseline(roots: string[]): number {
+	const path = "tools/no-comments-baseline.json";
+	if (!existsSync(path)) {
+		console.error("no-comments: no baseline file (run --emit-baseline first)");
+		return 2;
+	}
+	const payload = JSON.parse(readFileSync(path, "utf8")) as {
+		total: number;
+		files: Record<string, number>;
+	};
+	let filesChecked = 0;
+	let total = 0;
+	const perFile = new Map<string, number>();
+	for (const root of roots) {
+		const list = statSync(root).isDirectory() ? collectFiles(root) : [root];
+		for (const file of list) {
+			filesChecked++;
+			const rel = relative(process.cwd(), file);
+			const n = countFileComments(file);
+			perFile.set(rel, n);
+			total += n;
+		}
+	}
+	const grown = [...perFile.entries()].filter(
+		([f, n]) => n > (payload.files[f] ?? 0),
+	);
+	let failed = 0;
+	for (const [f, n] of grown) {
+		const before = payload.files[f] ?? 0;
+		console.log(`${f}: ${before} -> ${n} (+${n - before})`);
+		failed++;
+	}
+	console.log(
+		`no-comments: ${filesChecked} file(s) checked, ${total} comment(s) (baseline ${payload.total})`,
+	);
+	if (grown.length > 0) {
+		console.log(
+			`no-comments: FAIL — ${grown.length} file(s) grew. New comments are not allowed;`,
+		);
+		console.log(`no-comments: delete old comments instead, then re-run --emit-baseline.`);
+		return 1;
+	}
+	return 0;
+}
+
 function main(): number {
 	const args = process.argv.slice(2);
 	if (args[0] === "--selftest") return selftest();
+
+	if (args[0] === "--emit-baseline") {
+		const roots = args.slice(1);
+		return emitBaseline(roots.length > 0 ? roots : ["src"]);
+	}
+
+	if (args[0] === "--check-baseline") {
+		const roots = args.slice(1);
+		return checkBaseline(roots.length > 0 ? roots : ["src"]);
+	}
 
 	if (args[0] === "--file") {
 		const path = args[1];
@@ -410,7 +500,9 @@ function main(): number {
 				const src = readFileSync(file, "utf8");
 				const bad = checkSource(src);
 				for (const b of bad) {
-					console.log(`${relative(process.cwd(), file)}:${b.line}: ${b.text}`);
+					console.log(
+						`${b.flagged ? "[FLAG] " : ""}${relative(process.cwd(), file)}:${b.line}: ${b.text}`,
+					);
 				}
 				total += bad.length;
 			}
@@ -422,7 +514,7 @@ function main(): number {
 	}
 
 	console.error(
-		"usage: no-comments.ts --check [paths...]\n       no-comments.ts --file <path>\n       no-comments.ts --selftest",
+		"usage: no-comments.ts --check [paths...]\n       no-comments.ts --check-baseline [paths...]\n       no-comments.ts --emit-baseline [paths...]\n       no-comments.ts --file <path>\n       no-comments.ts --selftest",
 	);
 	return 2;
 }
