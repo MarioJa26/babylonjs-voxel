@@ -287,19 +287,6 @@
 	border-color: var(--hud-accent);
 }
 
-/* While the inventory pane is scrolling, kill hover/hit-testing so the
-   cursor sweeping across slots does not promote each item to its own
-   compositor layer (which caused ~1.8s of Layerize during scroll).
-   pointer-events:none blocks :hover + the per-slot mouseover listeners;
-   the transform override guarantees no layer promotion mid-scroll. */
-.inventory-container.is-scrolling .inventory-slot {
-	pointer-events: none;
-}
-
-.inventory-container.is-scrolling .inventory-item {
-	transform: none;
-}
-
 /* Zoom the item, not the slot: the border frame stays anchored (no moving
    layout box over neighbours), and the animated surface is just the icon.
    Deliberately not clipped — the zoomed icon may overflow the slot.
@@ -314,6 +301,25 @@
 	.inventory-slot:hover .inventory-item {
 		transform: none;
 	}
+}
+
+/* While the inventory pane is scrolling, kill hover/hit-testing so the
+   cursor sweeping across slots does not promote each item to its own
+   compositor layer (which caused ~1.8s of Layerize during scroll).
+   pointer-events:none blocks :hover + the per-slot mouseover listeners;
+   the transform/will-change override guarantees no layer promotion mid-scroll. */
+.inventory-container.is-scrolling .inventory-slot,
+.station-inventory-main.is-scrolling .inventory-slot {
+	pointer-events: none;
+	border-color: var(--hud-frame);
+}
+
+.inventory-container.is-scrolling .inventory-slot:hover .inventory-item,
+.station-inventory-main.is-scrolling .inventory-slot:hover .inventory-item,
+.inventory-container.is-scrolling .inventory-item,
+.station-inventory-main.is-scrolling .inventory-item {
+	will-change: auto;
+	transform: none;
 }
 
 /* ─── Hotbar ──────────────────────────────────────────────────────────────── */

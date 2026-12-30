@@ -27,6 +27,7 @@
 		"selftest:emit": "node --import tsx scripts/maya-temple-emit-test.ts",
 		"bench:chunks": "node --import tsx benchmarks/chunk-load-perf.ts",
 		"bench:codec": "node --import tsx benchmarks/blob-codec-bench.ts",
+		"bench:inventory": "node benchmarks/inventory-scroll-bench.mjs",
 		"ts7:version": "tsc --version",
 		"typecheck:ts7": "tsc --noEmit",
 		"build:test-ts7": "tsc --noEmit && vite build && node scripts/prune-dist.mjs",

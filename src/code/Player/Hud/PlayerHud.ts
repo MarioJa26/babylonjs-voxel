@@ -40,6 +40,10 @@ import { MasonRecipes } from "../Crafting/CraftingManager";
 import { CraftMenu } from "../Crafting/CraftMenu/CraftMenu";
 import { CreativePalette } from "../Inventory/CreativePalette";
 import { Equipment } from "../Inventory/Equipment";
+import {
+	InventoryScrollState,
+	setInventoryScrollStartHandler,
+} from "../Inventory/InventoryScrollState";
 import { Item } from "../Inventory/Item";
 import type { ItemSlot } from "../Inventory/ItemSlot";
 import { PlayerInventory } from "../Inventory/PlayerInventory";
@@ -131,6 +135,7 @@ export class PlayerHud {
 	#overlayDiv: HTMLDivElement;
 	#craftingContainer!: HTMLDivElement;
 	#mainInventoryContainer!: HTMLDivElement;
+	#disposeInventoryScroll: (() => void) | null = null;
 	#creativePalette: CreativePalette | null = null;
 	#playerPreview = new PlayerPreview(() => {
 		const p = this.#player.position;
@@ -301,6 +306,9 @@ export class PlayerHud {
 			this.#armorPanel.dispose();
 			this.#creativePalette?.dispose();
 			this.#creativePalette = null;
+			this.#disposeInventoryScroll?.();
+			this.#disposeInventoryScroll = null;
+			setInventoryScrollStartHandler(null);
 			overlayDiv.remove();
 			document.exitPointerLock();
 		});
@@ -328,6 +336,9 @@ export class PlayerHud {
 		const inventoryContainer = document.createElement("div");
 		inventoryContainer.classList.add("inventory-container");
 		this.#mainInventoryContainer = inventoryContainer;
+		this.#disposeInventoryScroll = InventoryScrollState.observe(
+			inventoryContainer,
+		);
 
 		const inventory = PlayerHud.#inventory.inventory;
 
@@ -1845,9 +1856,16 @@ export class PlayerHud {
 		PlayerHud.itemTooltipDiv = tooltip;
 
 		document.addEventListener("mousemove", PlayerHud.#onTooltipMouseMove);
+
+		setInventoryScrollStartHandler(() => {
+			PlayerInventory.currentlyHoveredSlot = null;
+			PlayerHud.hideItemTooltip();
+		});
 	}
 
 	public static showItemTooltip(text: string, event: MouseEvent): void {
+		if (InventoryScrollState.isActive()) return;
+
 		const tooltip = PlayerHud.itemTooltipDiv;
 		if (!tooltip) return;
 

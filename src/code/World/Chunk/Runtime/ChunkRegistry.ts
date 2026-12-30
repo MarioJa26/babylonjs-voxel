@@ -15,7 +15,7 @@ const FAST_SET_SHIFT = 2;
 if (
 	(FAST_SET_COUNT & FAST_SET_MASK) !== 0 ||
 	(FAST_WAYS & FAST_WAY_MASK) !== 0 ||
-	FAST_SET_COUNT !== 1 << FAST_SET_SHIFT
+	FAST_WAYS !== 1 << FAST_SET_SHIFT
 ) {
 	throw new Error("fast cache sizing must use powers of two");
 }

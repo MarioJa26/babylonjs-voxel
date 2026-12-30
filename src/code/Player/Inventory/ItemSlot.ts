@@ -1,6 +1,7 @@
 import { isUiOpen } from "@/code/Lib/GameRuntimeState";
 import { PlayerHud } from "../Hud/PlayerHud";
 import { CursorStack } from "./CursorStack";
+import { InventoryScrollState } from "./InventoryScrollState";
 import { Item } from "./Item";
 import { PlayerInventory } from "./PlayerInventory";
 
@@ -16,6 +17,8 @@ export class ItemSlot implements EventListenerObject {
 	static #session: CursorSession | null = null;
 
 	static #slotsByElement = new Map<HTMLElement, ItemSlot>();
+
+	static #modifierWheelActive = false;
 
 	#item: Item | null = null;
 	#divItemSlot: HTMLDivElement;
@@ -160,7 +163,6 @@ export class ItemSlot implements EventListenerObject {
 		div.addEventListener("mouseout", this);
 		div.addEventListener("pointerdown", this);
 		div.addEventListener("contextmenu", this);
-		div.addEventListener("wheel", this, { passive: false });
 
 		ItemSlot.#slotsByElement.set(div, this);
 
@@ -212,10 +214,6 @@ export class ItemSlot implements EventListenerObject {
 
 			case "contextmenu":
 				if (isUiOpen()) event.preventDefault();
-				return;
-
-			case "wheel":
-				this.#handleWheel(event as WheelEvent);
 				return;
 		}
 	}
@@ -298,6 +296,7 @@ export class ItemSlot implements EventListenerObject {
 	}
 
 	#handleMouseOver(event: MouseEvent): void {
+		if (InventoryScrollState.isScrolling(this.#divItemSlot)) return;
 		if (this.#isInternalPointerTransition(event.relatedTarget)) {
 			return;
 		}
@@ -397,22 +396,6 @@ export class ItemSlot implements EventListenerObject {
 		}
 
 		this.onDraggedOut?.(this);
-	}
-
-	#handleWheel(event: WheelEvent): void {
-		if (!isUiOpen()) return;
-		if (this.#destroysDroppedItems) return;
-
-		const withModifier = event.shiftKey || event.getModifierState("CapsLock");
-		if (!withModifier || event.deltaY === 0) return;
-
-		event.preventDefault();
-		event.stopPropagation();
-
-		const changed =
-			event.deltaY < 0 ? this.#takeOneFromSlot() : this.#placeFromCursor(1) > 0;
-
-		if (changed) CursorStack.commit();
 	}
 
 	#takeOneFromSlot(): boolean {
@@ -669,7 +652,6 @@ export class ItemSlot implements EventListenerObject {
 		div.removeEventListener("mouseout", this);
 		div.removeEventListener("pointerdown", this);
 		div.removeEventListener("contextmenu", this);
-		div.removeEventListener("wheel", this);
 
 		ItemSlot.#slotsByElement.delete(div);
 
@@ -693,5 +675,54 @@ export class ItemSlot implements EventListenerObject {
 		}
 
 		div.replaceChildren(item.div);
+	}
+
+	static #syncModifierWheel = (event: KeyboardEvent): void => {
+		const active = event.shiftKey || event.getModifierState("CapsLock");
+		if (active === ItemSlot.#modifierWheelActive) return;
+
+		ItemSlot.#modifierWheelActive = active;
+		if (active) {
+			window.addEventListener("wheel", ItemSlot.#onModifierWheel, {
+				capture: true,
+				passive: false,
+			});
+		} else {
+			window.removeEventListener("wheel", ItemSlot.#onModifierWheel, true);
+		}
+	};
+
+	static #disableModifierWheel = (): void => {
+		if (!ItemSlot.#modifierWheelActive) return;
+
+		ItemSlot.#modifierWheelActive = false;
+		window.removeEventListener("wheel", ItemSlot.#onModifierWheel, true);
+	};
+
+	static #onModifierWheel = (event: WheelEvent): void => {
+		if (!isUiOpen() || event.deltaY === 0) return;
+
+		const target = event.target;
+		if (!(target instanceof Element)) return;
+
+		const slotElement = target.closest<HTMLElement>(".inventory-slot");
+		if (slotElement === null) return;
+
+		const slot = ItemSlot.#slotsByElement.get(slotElement);
+		if (slot === undefined || slot.#destroysDroppedItems) return;
+
+		event.preventDefault();
+		event.stopPropagation();
+
+		const changed =
+			event.deltaY < 0 ? slot.#takeOneFromSlot() : slot.#placeFromCursor(1) > 0;
+
+		if (changed) CursorStack.commit();
+	};
+
+	static {
+		window.addEventListener("keydown", ItemSlot.#syncModifierWheel, true);
+		window.addEventListener("keyup", ItemSlot.#syncModifierWheel, true);
+		window.addEventListener("blur", ItemSlot.#disableModifierWheel);
 	}
 }

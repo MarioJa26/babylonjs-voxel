@@ -11,6 +11,7 @@ import type {
 	RemoteStationSlotUpdate,
 	RemoteStationState,
 } from "@/code/Network/Remote/RemoteStationManager";
+import { InventoryScrollState } from "@/code/Player/Inventory/InventoryScrollState";
 import { Item } from "@/code/Player/Inventory/Item";
 import { getItemMaxStack } from "@/code/Player/Inventory/ItemRegistry";
 import { ItemSlot } from "@/code/Player/Inventory/ItemSlot";
@@ -169,6 +170,7 @@ export class StationUi {
 	#repairFill: HTMLDivElement | null = null;
 
 	#inventoryGrid: HTMLDivElement | null = null;
+	#disposeInventoryScroll: (() => void) | null = null;
 	#hotbarGrid: HTMLDivElement | null = null;
 	#inventoryBorrowed = false;
 	#borrowedSlots: {
@@ -394,6 +396,8 @@ export class StationUi {
 	public dispose(): void {
 		this.#disposed = true;
 		this.#close(false);
+		this.#disposeInventoryScroll?.();
+		this.#disposeInventoryScroll = null;
 		this.#div?.remove();
 		this.#div = null;
 		this.#panel = null;
@@ -935,6 +939,7 @@ export class StationUi {
 		const main = document.createElement("div");
 		main.className = "station-inventory-main";
 		this.#inventoryGrid = main;
+		this.#disposeInventoryScroll = InventoryScrollState.observe(main);
 
 		const hotbar = document.createElement("div");
 		hotbar.className = "station-hotbar-row";
