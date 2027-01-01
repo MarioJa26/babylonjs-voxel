@@ -74,6 +74,9 @@ type Visual = {
 	baseZ: number;
 	dx: number;
 	dz: number;
+	entryOx: number;
+	entryOz: number;
+	entryValid: boolean;
 	host: MachineHost | null;
 	lx: number;
 	ly: number;
@@ -91,7 +94,7 @@ type Visual = {
 const DIFFUSE_ATLAS_URL = "/texture/diffuse_atlas.png";
 const MARKER_SCALE = 0.5;
 const MARKER_Y_OFFSET = 1.25;
-const GLIDE_SPAN = 1.0;
+const EDGE_OFFSET = 0.5;
 const COAST_MAX_SEC = 0.12;
 const COAST_DT_MAX_SEC = 0.2;
 const ROTATION_EPSILON = 1e-3;
@@ -99,6 +102,20 @@ const ROTATION_EPSILON = 1e-3;
 const items = new Map<object, Visual>();
 const list: Visual[] = [];
 const hopTargets = new Map<object, BeltItemSource>();
+
+type HopEntry = {
+	belt: BeltItemSource;
+	entryOx: number;
+	entryOz: number;
+};
+
+const hopEntries = new Map<object, HopEntry>();
+
+function sameBeltPos(a: BeltItemSource, b: BeltItemSource): boolean {
+	if (a.host !== b.host) return false;
+	if (b.host !== null) return a.lx === b.lx && a.ly === b.ly && a.lz === b.lz;
+	return a.x === b.x && a.y === b.y && a.z === b.z;
+}
 const spriteSpecCache = new Map<number, SpriteSpec>();
 const readyTextures = new Map<string, IconTexture>();
 
@@ -202,25 +219,48 @@ function setMarkerPosition(visual: Visual): void {
 		return;
 	}
 	visual.lastProgress = progress;
-	const offset = (progress - 0.5) * GLIDE_SPAN;
+
+	let relX: number;
+	let relZ: number;
+	if (progress < 0.5) {
+		const k = 1 - progress * 2;
+		relX = visual.entryOx * k;
+		relZ = visual.entryOz * k;
+	} else {
+		const k = progress - 0.5;
+		relX = visual.dx * k;
+		relZ = visual.dz * k;
+	}
 
 	let targetX: number;
 	let targetY: number;
 	let targetZ: number;
 	if (host === null) {
-		targetX = visual.baseX + visual.dx * offset;
+		targetX = visual.baseX + relX;
 		targetY = visual.mesh.position.y;
-		targetZ = visual.baseZ + visual.dz * offset;
+		targetZ = visual.baseZ + relZ;
 	} else {
 		host.localToWorldCenterToRef(
-			visual.lx + visual.dx * offset,
+			visual.lx + relX,
 			visual.ly + MARKER_Y_OFFSET - 0.5,
-			visual.lz + visual.dz * offset,
+			visual.lz + relZ,
 			markerWorld,
 		);
 		targetX = markerWorld.x;
 		targetY = markerWorld.y;
 		targetZ = markerWorld.z;
+	}
+
+	if (import.meta.env?.DEV && !coasted && progress < 0.12) {
+		console.warn("[beltEntry] start write", {
+			belt: [visual.belt.x, visual.belt.y, visual.belt.z],
+			entry: [visual.entryOx, visual.entryOz],
+			dir: [visual.dx, visual.dz],
+			progress,
+			rel: [relX, relZ],
+			target: [targetX, targetZ],
+			hosted: host !== null,
+		});
 	}
 
 	if (
@@ -254,6 +294,7 @@ function setMarkerPosition(visual: Visual): void {
 }
 
 function bindBelt(visual: Visual, belt: BeltItemSource): void {
+	const prev = visual.belt;
 	visual.belt = belt;
 	const facing =
 		beltFacingForBlock(belt.blockId) ??
@@ -262,6 +303,54 @@ function bindBelt(visual: Visual, belt: BeltItemSource): void {
 	const [dx, dz] = facingDelta(facing);
 	visual.dx = dx;
 	visual.dz = dz;
+	let hopEntry = hopEntries.get(visual.stack);
+	if (hopEntry !== undefined && !sameBeltPos(hopEntry.belt, belt)) {
+		hopEntries.delete(visual.stack);
+		hopEntry = undefined;
+	}
+	if (hopEntry !== undefined) {
+		visual.entryOx = hopEntry.entryOx;
+		visual.entryOz = hopEntry.entryOz;
+		visual.entryValid = true;
+	} else if (!visual.entryValid || !sameBeltPos(prev, belt)) {
+		let entryOx = -dx * EDGE_OFFSET;
+		let entryOz = -dz * EDGE_OFFSET;
+		let deltaX = 0;
+		let deltaZ = 0;
+		let adjacent = false;
+		if (belt.host !== null || prev.host !== null) {
+			if (belt.host === prev.host && belt.ly === prev.ly) {
+				deltaX = belt.lx - prev.lx;
+				deltaZ = belt.lz - prev.lz;
+				adjacent = true;
+			}
+		} else if (belt.y === prev.y) {
+			deltaX = belt.x - prev.x;
+			deltaZ = belt.z - prev.z;
+			adjacent = true;
+		}
+		if (
+			adjacent &&
+			Math.abs(deltaX) + Math.abs(deltaZ) === 1 &&
+			!(deltaX === -dx && deltaZ === -dz)
+		) {
+			entryOx = -deltaX * EDGE_OFFSET;
+			entryOz = -deltaZ * EDGE_OFFSET;
+		}
+		visual.entryOx = entryOx;
+		visual.entryOz = entryOz;
+		visual.entryValid = true;
+		if (import.meta.env?.DEV && !sameBeltPos(prev, belt)) {
+			console.warn("[beltEntry] bind fallback", {
+				prev: [prev.x, prev.y, prev.z],
+				belt: [belt.x, belt.y, belt.z],
+				adjacent,
+				delta: [deltaX, deltaZ],
+				entry: [entryOx, entryOz],
+				dir: [dx, dz],
+			});
+		}
+	}
 	visual.baseX = belt.x + 0.5;
 	visual.baseZ = belt.z + 0.5;
 	visual.host = belt.host;
@@ -275,8 +364,24 @@ function bindBelt(visual: Visual, belt: BeltItemSource): void {
 	visual.coastAge = 0;
 }
 
-export function noteBeltHop(stack: object, target: BeltItemSource): void {
+export function noteBeltHop(
+	stack: object,
+	target: BeltItemSource,
+	entryOx?: number,
+	entryOz?: number,
+): void {
 	hopTargets.set(stack, target);
+	if (entryOx !== undefined && entryOz !== undefined) {
+		hopEntries.set(stack, { belt: target, entryOx, entryOz });
+	}
+	if (import.meta.env?.DEV) {
+		console.warn("[beltEntry] hop", {
+			item: (stack as { itemId: number }).itemId,
+			target: [target.x, target.y, target.z],
+			hosted: target.host !== null,
+			entry: [entryOx, entryOz],
+		});
+	}
 }
 
 function updateBillboardRotation(): void {
@@ -370,6 +475,9 @@ function createVisual(
 		baseZ: 0,
 		dx: 0,
 		dz: 0,
+		entryOx: 0,
+		entryOz: 0,
+		entryValid: false,
 		host: null,
 		lx: 0,
 		ly: 0,
@@ -404,6 +512,7 @@ function createVisual(
 }
 
 function disposeVisual(visual: Visual): void {
+	hopEntries.delete(visual.stack);
 	const last = list.pop() as Visual;
 	if (last !== visual) {
 		list[visual.index] = last;

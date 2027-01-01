@@ -157,7 +157,12 @@ export function stepBeltsCompiled(
 	order: readonly BeltNode[],
 	ticks: number,
 	handOff: (node: BeltNode, stack: ItemStack, outputIndex: number) => number,
-	onHop?: (stack: ItemStack, target: BeltNode) => void,
+	onHop?: (
+		stack: ItemStack,
+		target: BeltNode,
+		source: BeltNode,
+		outputIndex: number,
+	) => void,
 ): void {
 	for (let i = 0; i < order.length; i++) {
 		const node = order[i];
@@ -188,7 +193,7 @@ export function stepBeltsCompiled(
 				if (next.altOffset !== undefined) {
 					target.targetId = splitterEntryLane(node, next, outputIndex);
 				}
-				onHop?.(carried, next);
+				onHop?.(carried, next, node, outputIndex);
 				record.carried = null;
 				record.carriedProgress = 0;
 				if (isSplitter) {

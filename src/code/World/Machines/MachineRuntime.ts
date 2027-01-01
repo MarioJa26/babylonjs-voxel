@@ -338,9 +338,46 @@ function scheduleFlush(): void {
 const beltHopTicks = (blockId: number): number =>
 	BELT_HOP_TICKS[blockId as keyof typeof BELT_HOP_TICKS] ?? 10;
 
-function beltHop(stack: ItemStack, target: BeltNode): void {
+function beltHop(
+	stack: ItemStack,
+	target: BeltNode,
+	source: BeltNode,
+	outputIndex: number,
+): void {
 	const owner = target.owner;
-	if (owner !== undefined) noteBeltHop(stack, owner as TrackedMachine);
+	if (owner === undefined) return;
+	const targetMachine = owner as TrackedMachine;
+	const sourceMachine = source.owner as TrackedMachine | undefined;
+	let entryOx: number | undefined;
+	let entryOz: number | undefined;
+	if (sourceMachine !== undefined) {
+		const [offX, offZ] =
+			outputIndex === 1 && source.altOffset !== undefined
+				? source.altOffset
+				: facingDelta(source.facing);
+		let relX: number | undefined;
+		let relZ: number | undefined;
+		if (sourceMachine.host !== null || targetMachine.host !== null) {
+			if (sourceMachine.host === targetMachine.host) {
+				relX = sourceMachine.lx + offX - targetMachine.lx;
+				relZ = sourceMachine.lz + offZ - targetMachine.lz;
+			}
+		} else {
+			relX = sourceMachine.x + offX - targetMachine.x;
+			relZ = sourceMachine.z + offZ - targetMachine.z;
+		}
+		if (relX !== undefined && relZ !== undefined) {
+			const [tdx, tdz] = facingDelta(target.facing);
+			if (relX === 0 && relZ === 0 && offX === -tdx && offZ === -tdz) {
+				entryOx = -tdx * 0.5;
+				entryOz = -tdz * 0.5;
+			} else {
+				entryOx = relX - offX * 0.5;
+				entryOz = relZ - offZ * 0.5;
+			}
+		}
+	}
+	noteBeltHop(stack, targetMachine, entryOx, entryOz);
 }
 
 function beltInsert(

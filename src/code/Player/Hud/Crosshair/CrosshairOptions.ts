@@ -11,7 +11,7 @@ export const CROSSHAIR_MIN_SIZE = 16;
 export const CROSSHAIR_MAX_SIZE = 96;
 
 export const DEFAULT_CROSSHAIR_OPTIONS: CrosshairVisualOptions = {
-	crosshairId: "172",
+	crosshairId: "173",
 	crosshairSize: 48,
 	crosshairColor: "#ffffff",
 	crosshairVisible: true,
