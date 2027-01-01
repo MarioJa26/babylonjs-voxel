@@ -11,7 +11,7 @@ export const CROSSHAIR_MIN_SIZE = 16;
 export const CROSSHAIR_MAX_SIZE = 96;
 
 export const DEFAULT_CROSSHAIR_OPTIONS: CrosshairVisualOptions = {
-	crosshairId: "179",
+	crosshairId: "172",
 	crosshairSize: 48,
 	crosshairColor: "#ffffff",
 	crosshairVisible: true,
@@ -19,7 +19,7 @@ export const DEFAULT_CROSSHAIR_OPTIONS: CrosshairVisualOptions = {
 };
 
 const CROSSHAIR_TEXTURE_BASE =
-	"/texture/gui/kenney_crosshair-pack/PNG/Outline Retina/crosshair";
+	"/texture/gui/kenney_crosshair-pack/PNG/Light Retina/crosshair";
 const CROSSHAIR_TEXTURE_EXT = ".png";
 
 export function normalizeCrosshairId(value: unknown): string {

@@ -25,6 +25,9 @@ const ANVIL_END_EAST_TILE_INDEX = 249;
 const ANVIL_TOP_TILE_INDEX = 250;
 const ANVIL_BOTTOM_TILE_INDEX = 251;
 
+const TORCH_TOP_TILE_INDEX = 245;
+const TORCH_BOTTOM_TILE_INDEX = 244;
+
 export const BlockTextures: (BlockTextureDef | null)[] = buildBlockTextures(
 	MAX_BLOCK_TYPE_ID,
 	TEXTURE_CAPACITY,
@@ -112,6 +115,19 @@ function buildBlockTextures(
 		FaceName.Bottom,
 		ANVIL_BOTTOM_TILE_INDEX & 15,
 		ANVIL_BOTTOM_TILE_INDEX >> 4,
+	);
+
+	writeFaceDirect(
+		BlockType.Torch,
+		FaceName.Top,
+		TORCH_TOP_TILE_INDEX & 15,
+		TORCH_TOP_TILE_INDEX >> 4,
+	);
+	writeFaceDirect(
+		BlockType.Torch,
+		FaceName.Bottom,
+		TORCH_BOTTOM_TILE_INDEX & 15,
+		TORCH_BOTTOM_TILE_INDEX >> 4,
 	);
 
 	const BELT_ARROW_TILE_START = 182;

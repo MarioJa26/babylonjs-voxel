@@ -221,7 +221,7 @@ export class MainMenu {
 	private optCrosshairVisible!: { row: HTMLElement; getValue: () => boolean };
 	private optHitmarker!: { row: HTMLElement; getValue: () => boolean };
 	private optHeldItemBob!: { row: HTMLElement; getValue: () => number };
-	private crosshairId = "179";
+	private crosshairId = "172";
 	private crosshairColor = "#ffffff";
 	private crosshairGrid?: CrosshairGrid;
 	private crosshairSwatches?: CrosshairSwatches;
